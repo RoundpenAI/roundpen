@@ -31,4 +31,4 @@ service_port          = 9527
 checkport             = true
 ctl_stop              = true
 disable_authorization_path = false
-changelog             = 修复点推荐问法会发出两条相同用户消息的问题。
+changelog             = 修复 worker 会话对话页闪动；并修复点推荐问法重复发送。

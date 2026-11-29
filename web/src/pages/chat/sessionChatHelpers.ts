@@ -163,13 +163,12 @@ function replyCoveredByFresh(live: AgentMessage, fresh: AgentMessage[]): boolean
 }
 
 function optimisticUserSuperseded(m: AgentMessage, fresh: AgentMessage[]): boolean {
-  if (m.role !== 'user') return false
-  const cid =
-    (isOptimisticClientMsgId(m.id) ? m.id : undefined) ?? m.meta?.clientMsgId
+  if (m.role !== 'user' || !isOptimisticClientMsgId(m.id)) return false
+  const cid = m.id
   const text = (m.content || '').trim()
   return fresh.some((f) => {
     if (f.role !== 'user') return false
-    if (cid && f.meta?.clientMsgId === cid) return true
+    if (f.meta?.clientMsgId === cid) return true
     if (text && (f.content || '').trim() === text && f.id !== m.id) return true
     return false
   })
@@ -200,10 +199,7 @@ export function reconcileRefetch(
     // row lands; keeping a completed stream-* next to the persisted assistant
     // is what doubled the answer after Stop.
     if (isEphemeralMessageId(m.id)) return false
-    if (
-      m.role === 'user' &&
-      (isOptimisticClientMsgId(m.id) || optimisticUserSuperseded(m, fresh))
-    ) {
+    if (m.role === 'user' && isOptimisticClientMsgId(m.id)) {
       return false
     }
     if (m.createdAt < oldestFresh.createdAt) return true

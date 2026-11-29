@@ -321,7 +321,7 @@ export function connectChatSocket(
           } else {
             setPerm(null)
           }
-        } else {
+        } else if (busyRef.current) {
           setBusy(false)
           setStatusHint(null)
           setPerm(null)

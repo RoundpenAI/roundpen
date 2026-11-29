@@ -332,6 +332,36 @@ describe('reconcileRefetch', () => {
     assert.equal(out[0]?.id, 'db-u1')
   })
 
+  it('keeps persisted user rows that share text with the refetch window', () => {
+    const olderUser: AgentMessage = {
+      id: 'u-old',
+      sessionId: 's',
+      role: 'user',
+      content: '继续推进',
+      createdAt: '2026-01-01T00:00:00.000Z',
+    }
+    const repeatInFresh: AgentMessage = {
+      id: 'u-mid',
+      sessionId: 's',
+      role: 'user',
+      content: '继续推进',
+      createdAt: '2026-01-01T00:00:10.000Z',
+    }
+    const assistant: AgentMessage = {
+      id: 'a1',
+      sessionId: 's',
+      role: 'assistant',
+      content: 'ok',
+      createdAt: '2026-01-01T00:00:11.000Z',
+    }
+    const out = reconcileRefetch(
+      [olderUser, repeatInFresh, assistant],
+      [repeatInFresh, assistant],
+    )
+    assert.equal(out.length, 3)
+    assert.equal(out[0]?.id, 'u-old')
+  })
+
   it('keeps an optimistic user bubble until the server row lands', () => {
     const optimistic: AgentMessage = {
       id: 'c-mock-2',
