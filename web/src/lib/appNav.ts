@@ -19,7 +19,6 @@ export const PRIMARY_MENUS: PrimaryMenu[] = [
   { id: 'assistants', to: '/a', labelKey: 'nav.assistants' },
   { id: 'projects', to: '/projects', labelKey: 'nav.projects' },
   { id: 'workspace', to: '/workspace', labelKey: 'nav.workspace' },
-  { id: 'feedback', to: '/feedback', labelKey: 'nav.feedbackPage' },
   { id: 'settings', to: '/settings', labelKey: 'nav.settings' },
   { id: 'admin', to: '/admin/settings', labelKey: 'nav.admin', admin: true },
 ]

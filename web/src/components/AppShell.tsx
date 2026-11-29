@@ -26,7 +26,7 @@ import {
 
 const { Sider, Content } = Layout
 
-/** Expanded rail must fit zh nav labels + 4 chrome icons on one row. */
+/** Expanded rail must fit zh nav labels + footer chrome icons on one row. */
 const PRIMARY_RAIL_EXPANDED_PX = 188
 const PRIMARY_RAIL_COLLAPSED_PX = 64
 
@@ -39,7 +39,6 @@ export function useOpenAppMenu(): () => void {
 function menuIcon(id: PrimaryMenuId) {
   if (id === 'projects') return <IconApps />
   if (id === 'workspace') return <IconFolder />
-  if (id === 'feedback') return <IconComment />
   if (id === 'settings') return <IconSetting />
   if (id === 'admin') return <IconServer />
   return <IconUser />
@@ -154,16 +153,32 @@ export function AppShell() {
           gap: 4,
         }}
       >
+        <Button
+          className="rp-app-primary-nav-btn"
+          theme={active === 'feedback' ? 'light' : 'borderless'}
+          type={active === 'feedback' ? 'primary' : 'tertiary'}
+          icon={<IconComment />}
+          style={{
+            justifyContent: opts.collapsedView ? 'center' : 'flex-start',
+            width: '100%',
+          }}
+          onClick={() => {
+            opts.onNavigate?.()
+            navigate('/feedback')
+          }}
+        >
+          {opts.collapsedView ? null : t('nav.feedbackPage')}
+        </Button>
         <div
           style={{
             display: 'flex',
             justifyContent: opts.collapsedView ? 'center' : 'flex-start',
             width: '100%',
             minWidth: 0,
-            padding: opts.collapsedView ? '4px 0' : '4px 4px 0',
+            padding: opts.collapsedView ? '4px 0' : '0 4px',
           }}
         >
-          <UiChromeStrip compact={opts.collapsedView} />
+          <UiChromeStrip compact={opts.collapsedView} showFeedback={false} />
         </div>
         {user && (
           <Button

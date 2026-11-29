@@ -20,7 +20,6 @@ describe('visiblePrimaryMenus', () => {
       'assistants',
       'projects',
       'workspace',
-      'feedback',
       'settings',
     ])
   })
@@ -31,7 +30,6 @@ describe('visiblePrimaryMenus', () => {
       'assistants',
       'projects',
       'workspace',
-      'feedback',
       'settings',
       'admin',
     ])
