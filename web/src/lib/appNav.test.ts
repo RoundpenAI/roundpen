@@ -20,6 +20,7 @@ describe('visiblePrimaryMenus', () => {
       'assistants',
       'projects',
       'workspace',
+      'feedback',
       'settings',
     ])
   })
@@ -30,6 +31,7 @@ describe('visiblePrimaryMenus', () => {
       'assistants',
       'projects',
       'workspace',
+      'feedback',
       'settings',
       'admin',
     ])
@@ -56,7 +58,7 @@ describe('settings sections', () => {
     assert.deepEqual(
       ADMIN_SETTINGS_SECTIONS.map((s) => s.key),
       [
-        'product',
+        'prompts',
         'llmgw',
         'webtools',
         'browser',
@@ -191,6 +193,7 @@ describe('matchPrimaryMenu', () => {
     assert.equal(matchPrimaryMenu('/projects/PRJ-1'), 'projects')
     assert.equal(matchPrimaryMenu('/issues/ISS-1'), 'projects')
     assert.equal(matchPrimaryMenu('/a/x'), 'assistants')
+    assert.equal(matchPrimaryMenu('/feedback'), 'feedback')
   })
 
   it('matches the admin area ahead of the settings area', () => {

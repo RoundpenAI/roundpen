@@ -16,7 +16,21 @@ export const en = {
   'nav.language': 'Language',
   'nav.theme': 'Toggle dark mode',
   'nav.github': 'GitHub repository',
-  'nav.feedback': 'Feedback (Issues)',
+  'nav.feedback': 'Feedback',
+  'nav.feedbackPage': 'Feedback',
+
+  'feedback.title': 'User feedback',
+  'feedback.intro':
+    'Roundpen is open source. Reach the maintainer on GitHub—report bugs, share ideas, or contribute code.',
+  'feedback.voiceDefaultTitle': 'From the maintainer',
+  'feedback.action.repoTitle': 'GitHub repository',
+  'feedback.action.repoHint': 'Read the source, roadmap, and release notes.',
+  'feedback.action.starTitle': 'Star the project',
+  'feedback.action.starHint': 'Stars help more people discover Roundpen.',
+  'feedback.action.issuesTitle': 'Open an issue',
+  'feedback.action.issuesHint': 'Best for bugs and feature requests.',
+  'feedback.action.contribTitle': 'Contribute',
+  'feedback.action.contribHint': 'Pull requests and docs are welcome.',
 
   'login.subtitle': 'Sign in to your agent sandbox',
   'login.userLabel': 'Username or email',
@@ -133,16 +147,11 @@ export const en = {
   'settings.section.appearance': 'Appearance',
   'settings.section.password': 'Password',
   'settings.section.notifications': 'Notifications',
-  'settings.section.product': 'Product',
+  'settings.section.prompts': 'Suggested prompts',
   'settings.appearance.title': 'Appearance',
   'settings.appearance.hint':
     'Language and color mode sync with the controls in the app menu.',
   'settings.appearance.controls': 'Language & theme',
-  'settings.product.feedbackTitle': 'User feedback',
-  'settings.product.feedbackHint':
-    'Paste a Feishu intelligent-form share link. The feedback icon appears beside language/theme when set.',
-  'settings.product.feedbackUrl': 'Feedback form URL',
-  'settings.product.feedbackUrlPlaceholder': 'https://…',
   'settings.product.promptsTitle': 'Suggested prompts',
   'settings.product.promptsHint':
     'Server-delivered starter chips for empty chats. Kind-specific lists override global. Leave empty to let the model suggest.',

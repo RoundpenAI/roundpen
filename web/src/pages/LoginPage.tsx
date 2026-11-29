@@ -110,7 +110,7 @@ export function LoginPage() {
           gap: 8,
         }}
       >
-        <UiChromeStrip compact />
+        <UiChromeStrip compact feedbackPage={false} />
       </div>
       <div style={{ width: '100%', maxWidth: 360 }}>
         <Typography.Title heading={2} style={{ textAlign: 'center', margin: 0 }}>

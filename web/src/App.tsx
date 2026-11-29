@@ -21,6 +21,7 @@ import { AdminSettingsPage } from './pages/settings/AdminSettingsPage'
 import { PersonalSettingsPage } from './pages/settings/PersonalSettingsPage'
 import { WorkbenchPage } from './pages/WorkbenchPage'
 import { WorkspacePage } from './pages/WorkspacePage'
+import { FeedbackPage } from './pages/FeedbackPage'
 
 export default function App() {
   return (
@@ -65,6 +66,7 @@ export default function App() {
             <Route path=":section" element={<AdminSettingsPage />} />
           </Route>
           <Route path="/workspace" element={<WorkspacePage />} />
+          <Route path="/feedback" element={<FeedbackPage />} />
           <Route path="/projects" element={<ProjectsPage />} />
           <Route path="/projects/:key" element={<ProjectDetailPage />} />
           <Route path="/issues" element={<Navigate to="/projects" replace />} />

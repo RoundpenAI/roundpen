@@ -5,6 +5,7 @@ import {
   IconMoon,
   IconSun,
 } from '@douyinfe/semi-icons'
+import { useNavigate } from 'react-router-dom'
 import { useUiPreference } from './SemiAppProvider'
 import { useT } from '../i18n'
 import type { UiLocale } from '../lib/uiPreference'
@@ -25,18 +26,30 @@ export function UiChromeStrip({
   compact = false,
   /** @deprecated Use showLinks */
   showFeedback = true,
+  /** Open in-app feedback page instead of GitHub Issues (when signed in). */
+  feedbackPage = true,
 }: {
   showLinks?: boolean
   /** Icon-only row (sidebar footer / login). */
   compact?: boolean
   showFeedback?: boolean
+  feedbackPage?: boolean
 }) {
   const t = useT()
+  const navigate = useNavigate()
   const { preference, setLocale, setTheme } = useUiPreference()
   const linksOn = showLinks && showFeedback
 
   const dark = preference.theme === 'dark'
   const nextLocale: UiLocale = preference.locale === 'zh_CN' ? 'en' : 'zh_CN'
+
+  const openFeedback = () => {
+    if (feedbackPage) {
+      navigate('/feedback')
+      return
+    }
+    openInNewTab(GITHUB_ISSUES_URL)
+  }
 
   return (
     <div
@@ -86,7 +99,7 @@ export function UiChromeStrip({
             icon={<IconComment />}
             aria-label={t('nav.feedback')}
             title={t('nav.feedback')}
-            onClick={() => openInNewTab(GITHUB_ISSUES_URL)}
+            onClick={openFeedback}
           />
         </>
       ) : null}

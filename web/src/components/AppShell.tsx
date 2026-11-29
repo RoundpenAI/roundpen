@@ -4,6 +4,7 @@ import { Button, Layout, SideSheet, Typography } from '@douyinfe/semi-ui-19'
 import {
   IconApps,
   IconExit,
+  IconComment,
   IconFolder,
   IconMenu,
   IconServer,
@@ -34,6 +35,7 @@ export function useOpenAppMenu(): () => void {
 function menuIcon(id: PrimaryMenuId) {
   if (id === 'projects') return <IconApps />
   if (id === 'workspace') return <IconFolder />
+  if (id === 'feedback') return <IconComment />
   if (id === 'settings') return <IconSetting />
   if (id === 'admin') return <IconServer />
   return <IconUser />
