@@ -53,12 +53,16 @@ export function UiChromeStrip({
 
   return (
     <div
+      className={compact ? 'rp-ui-chrome-strip is-compact' : 'rp-ui-chrome-strip'}
       style={{
         display: 'flex',
         alignItems: 'center',
-        gap: compact ? 2 : 4,
-        flexWrap: 'wrap',
+        gap: compact ? 4 : 6,
+        flexWrap: 'nowrap',
+        flexDirection: compact ? 'column' : 'row',
         justifyContent: compact ? 'center' : 'flex-start',
+        width: compact ? 'auto' : '100%',
+        minWidth: 0,
       }}
     >
       <Button

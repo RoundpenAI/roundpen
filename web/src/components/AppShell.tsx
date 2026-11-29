@@ -26,6 +26,10 @@ import {
 
 const { Sider, Content } = Layout
 
+/** Expanded rail must fit zh nav labels + 4 chrome icons on one row. */
+const PRIMARY_RAIL_EXPANDED_PX = 188
+const PRIMARY_RAIL_COLLAPSED_PX = 64
+
 const OpenAppMenuContext = createContext<(() => void) | null>(null)
 
 export function useOpenAppMenu(): () => void {
@@ -124,11 +128,13 @@ export function AppShell() {
         {menus.map((m) => (
           <Button
             key={m.id}
+            className="rp-app-primary-nav-btn"
             theme={active === m.id ? 'light' : 'borderless'}
             type={active === m.id ? 'primary' : 'tertiary'}
             icon={menuIcon(m.id)}
             style={{
               justifyContent: opts.collapsedView ? 'center' : 'flex-start',
+              width: '100%',
             }}
             onClick={() => {
               opts.onNavigate?.()
@@ -152,6 +158,8 @@ export function AppShell() {
           style={{
             display: 'flex',
             justifyContent: opts.collapsedView ? 'center' : 'flex-start',
+            width: '100%',
+            minWidth: 0,
             padding: opts.collapsedView ? '4px 0' : '4px 4px 0',
           }}
         >
@@ -159,12 +167,14 @@ export function AppShell() {
         </div>
         {user && (
           <Button
+            className="rp-app-primary-signout"
             theme="borderless"
             type="tertiary"
             icon={<IconExit />}
             style={{
               justifyContent: opts.collapsedView ? 'center' : 'flex-start',
               width: '100%',
+              maxWidth: '100%',
             }}
             aria-label={t('nav.signOutUser', { user: user.username })}
             onClick={() => void doLogout().then(() => navigate('/login'))}
@@ -206,9 +216,9 @@ export function AppShell() {
       <Sider
         className="rp-app-primary-desktop"
         style={{
-          width: collapsed ? 64 : 120,
-          maxWidth: collapsed ? 64 : 120,
-          minWidth: collapsed ? 64 : 120,
+          width: collapsed ? PRIMARY_RAIL_COLLAPSED_PX : PRIMARY_RAIL_EXPANDED_PX,
+          maxWidth: collapsed ? PRIMARY_RAIL_COLLAPSED_PX : PRIMARY_RAIL_EXPANDED_PX,
+          minWidth: collapsed ? PRIMARY_RAIL_COLLAPSED_PX : PRIMARY_RAIL_EXPANDED_PX,
           background: 'var(--semi-color-bg-1)',
           borderRight: '1px solid var(--semi-color-border)',
           display: 'none',

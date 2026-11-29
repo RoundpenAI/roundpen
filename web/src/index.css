@@ -1814,4 +1814,24 @@ html.keyboard-open .chat-composer-dock {
   }
 }
 
+/* Primary app rail (desktop left menu) */
+.rp-app-primary-nav-btn,
+.rp-app-primary-signout {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.rp-app-primary-nav-btn .semi-button-content,
+.rp-app-primary-signout .semi-button-content {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.rp-ui-chrome-strip .semi-button {
+  flex-shrink: 0;
+}
+
 
