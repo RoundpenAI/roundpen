@@ -203,7 +203,7 @@ export DOCKER_CONFIG="${DOCKER_CONFIG:-$ROOT/.docker}"
 if [[ "${ROUNDPEN_BACKEND}" == "docker" ]] && need_cmd docker; then
 	if ! docker image inspect roundpen-code-agent:local >/dev/null 2>&1; then
 		echo "Building roundpen-code-agent:local (git/ssh/curl) ..."
-		docker build -t roundpen-code-agent:local images/code-agent
+		docker build --build-arg USE_CN_APT_MIRROR=1 -t roundpen-code-agent:local images/code-agent
 	fi
 fi
 

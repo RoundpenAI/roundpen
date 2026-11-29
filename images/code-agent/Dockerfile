@@ -20,19 +20,23 @@ ENV DEBIAN_FRONTEND=noninteractive \
     CLAUDE_AGENT_ACP_VERSION=0.77.0
 
 # Ubuntu 22.04 still uses sources.list; 24.04-style DEB822 is handled if present.
-# HTTP USTC: the base image may not have a CA bundle yet.
+# USE_CN_APT_MIRROR=1: HTTP USTC for slow CN builds (dev-up). CI keeps 0 because
+# mirrors.ustc.edu.cn often 403s from GitHub-hosted runners (see v2.5.21 image job).
+ARG USE_CN_APT_MIRROR=0
 RUN set -eux; \
-    if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then \
-      sed -i \
-        -e 's|https\?://archive.ubuntu.com/ubuntu|http://mirrors.ustc.edu.cn/ubuntu|g' \
-        -e 's|https\?://security.ubuntu.com/ubuntu|http://mirrors.ustc.edu.cn/ubuntu|g' \
-        /etc/apt/sources.list.d/ubuntu.sources; \
-    fi; \
-    if [ -f /etc/apt/sources.list ]; then \
-      sed -i \
-        -e 's|https\?://archive.ubuntu.com/ubuntu|http://mirrors.ustc.edu.cn/ubuntu|g' \
-        -e 's|https\?://security.ubuntu.com/ubuntu|http://mirrors.ustc.edu.cn/ubuntu|g' \
-        /etc/apt/sources.list; \
+    if [ "$USE_CN_APT_MIRROR" = "1" ]; then \
+      if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then \
+        sed -i \
+          -e 's|https\?://archive.ubuntu.com/ubuntu|http://mirrors.ustc.edu.cn/ubuntu|g' \
+          -e 's|https\?://security.ubuntu.com/ubuntu|http://mirrors.ustc.edu.cn/ubuntu|g' \
+          /etc/apt/sources.list.d/ubuntu.sources; \
+      fi; \
+      if [ -f /etc/apt/sources.list ]; then \
+        sed -i \
+          -e 's|https\?://archive.ubuntu.com/ubuntu|http://mirrors.ustc.edu.cn/ubuntu|g' \
+          -e 's|https\?://security.ubuntu.com/ubuntu|http://mirrors.ustc.edu.cn/ubuntu|g' \
+          /etc/apt/sources.list; \
+      fi; \
     fi; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
