@@ -1188,6 +1188,9 @@ export const en = {
   'onboarding.title': 'Welcome — a quick setup',
   'onboarding.subtitle':
     'Three steps so chat works well: model, folders you can read, and a browser for the agent.',
+  'onboarding.githubHint': 'Open source — issues and code review welcome on GitHub:',
+  'onboarding.githubRepo': 'RoundpenAI/roundpen',
+  'onboarding.githubIssues': 'Issues',
   'onboarding.later': 'Later',
   'onboarding.back': 'Back',
   'onboarding.next': 'Next',

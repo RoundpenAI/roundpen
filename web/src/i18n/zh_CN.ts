@@ -1149,6 +1149,9 @@ export const zh_CN: Record<MessageKey, string> = {
   'onboarding.title': '欢迎使用 — 先完成三项配置',
   'onboarding.subtitle':
     '配好模型、授权可访问目录、启用浏览器，对话和 Agent 才能顺利工作。',
+  'onboarding.githubHint': '开源项目，欢迎在 GitHub 提 Issue、参与代码 Review：',
+  'onboarding.githubRepo': 'RoundpenAI/roundpen',
+  'onboarding.githubIssues': 'Issues',
   'onboarding.later': '稍后再说',
   'onboarding.back': '上一步',
   'onboarding.next': '下一步',

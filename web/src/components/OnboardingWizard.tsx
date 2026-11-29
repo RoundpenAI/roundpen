@@ -11,6 +11,7 @@ import {
   Toast,
   Typography,
 } from '@douyinfe/semi-ui-19'
+import { IconGithubLogo } from '@douyinfe/semi-icons'
 import {
   ApiError,
   environments,
@@ -34,6 +35,8 @@ type StepKey = 'llm' | 'folders' | 'browser'
 const STEPS: StepKey[] = ['llm', 'folders', 'browser']
 
 const LLM_BIND_SLOTS = ['llm.default', 'llm.agent', 'llm.sysagent'] as const
+
+const GITHUB_REPO = 'https://github.com/RoundpenAI/roundpen'
 
 /**
  * First-run guide: model → folder grants → browser. 「完成」才记一次；
@@ -334,6 +337,39 @@ export function OnboardingWizard() {
         <Typography.Text type="secondary">
           {t('onboarding.subtitle')}
         </Typography.Text>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'flex-start',
+            gap: 8,
+            flexWrap: 'wrap',
+          }}
+        >
+          <IconGithubLogo
+            style={{ flexShrink: 0, marginTop: 2, color: 'var(--semi-color-text-2)' }}
+            aria-hidden
+          />
+          <Typography.Text type="tertiary" size="small">
+            {t('onboarding.githubHint')}{' '}
+            <a
+              href={GITHUB_REPO}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{ color: 'var(--semi-color-link)' }}
+            >
+              {t('onboarding.githubRepo')}
+            </a>
+            {' · '}
+            <a
+              href={`${GITHUB_REPO}/issues`}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{ color: 'var(--semi-color-link)' }}
+            >
+              {t('onboarding.githubIssues')}
+            </a>
+          </Typography.Text>
+        </div>
         <Steps type="basic" current={stepIndex} size="small">
           <Steps.Step
             title={t('onboarding.step.llm')}
