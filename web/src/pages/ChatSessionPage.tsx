@@ -255,13 +255,17 @@ export function ChatSessionPage() {
   const composerContentsRef = useRef<SendContent[] | undefined>(undefined)
   const composerExtensions = useMemo(() => [composerEditorBridge()], [])
   const composerRef = useRef<AIChatInput | null>(null)
-  const fillSuggestion = (text: string) => {
-    const safe = text
-      .replaceAll('&', '&amp;')
-      .replaceAll('<', '&lt;')
-      .replaceAll('>', '&gt;')
-    composerRef.current?.setContent(`<p>${safe}</p>`)
-    composerRef.current?.focusEditor?.('end')
+  const sendSuggestion = (text: string) => {
+    const trimmed = text.trim()
+    if (!trimmed || !wsCanSendProp(wsStatus)) return
+    const clientMsgId = newClientMsgId()
+    if (busy) {
+      appendLocalUser(trimmed, clientMsgId)
+      sendAction({ type: 'prompt', text: trimmed, clientMsgId })
+      setStatusHint('已排队')
+      return
+    }
+    sendPrompt(trimmed, clientMsgId)
   }
   const busyRef = useRef(false)
   const messagesRef = useRef(messages)
@@ -1015,11 +1019,13 @@ export function ChatSessionPage() {
               .join(' ')}
           >
             <div className="chat-composer-dock-inner">
-              {chats.length === 0 && !composerHasText && !generating && (
+              {!composerHasText && !generating && (
                 <RoutineSuggestions
                   assistant={chatAssistant}
                   sessionId={id}
-                  onPick={fillSuggestion}
+                  emptyChat={chats.length === 0}
+                  disabled={!wsCanSendProp(wsStatus)}
+                  onSend={sendSuggestion}
                 />
               )}
               <DeliveryActionBar

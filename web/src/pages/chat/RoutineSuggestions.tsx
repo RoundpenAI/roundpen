@@ -23,23 +23,24 @@ const SUGGESTIONS: SuggestSlot[] = [
 
 type AssistantWithID = SuggestAssistant & { id?: string }
 
-/** Example prompts above an empty composer, tailored to the current assistant.
- * Prefers server/LLM prompts; falls back to i18n templates. */
+/** Example prompts above the composer — empty chat or server follow-ups. */
 export function RoutineSuggestions({
   assistant,
   sessionId,
-  onPick,
+  emptyChat,
+  disabled,
+  onSend,
 }: {
   assistant?: AssistantWithID | null
   sessionId?: string
-  onPick: (text: string) => void
+  /** True when the dialogue has no user/assistant turns yet. */
+  emptyChat: boolean
+  disabled?: boolean
+  onSend: (text: string) => void
 }) {
   const t = useT()
   const ctx = suggestContextFor(assistant, t('chat.suggest.defaultName'))
   const vars = { name: ctx.name, bio: ctx.bio }
-  const hintKey: MessageKey = ctx.hasBio
-    ? 'chat.suggest.hintBio'
-    : 'chat.suggest.hint'
 
   const [remote, setRemote] = useState<string[] | null>(null)
 
@@ -69,10 +70,24 @@ export function RoutineSuggestions({
     const key = ctx.hasBio ? slot.withBio : slot.empty
     return { key, text: t(key, vars) }
   })
+
+  const loaded = remote !== null
+  const followUpOnly = !emptyChat
+
+  if (followUpOnly) {
+    if (!loaded || remote.length === 0) return null
+  }
+
   const prompts =
-    remote && remote.length > 0
+    followUpOnly && remote
       ? remote.map((text, i) => ({ key: `remote-${i}`, text }))
-      : i18nPrompts
+      : remote && remote.length > 0
+        ? remote.map((text, i) => ({ key: `remote-${i}`, text }))
+        : i18nPrompts
+
+  const hintKey: MessageKey = followUpOnly
+    ? 'chat.suggest.followUpHint'
+    : 'chat.suggest.hint'
 
   return (
     <div
@@ -84,7 +99,7 @@ export function RoutineSuggestions({
       }}
     >
       <Typography.Text type="tertiary" size="small">
-        {t(hintKey, vars)}
+        {t(hintKey)}
       </Typography.Text>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         {prompts.map((p) => (
@@ -92,7 +107,8 @@ export function RoutineSuggestions({
             key={p.key}
             theme="light"
             type="tertiary"
-            onClick={() => onPick(p.text)}
+            disabled={disabled}
+            onClick={() => onSend(p.text)}
             style={{
               height: 'auto',
               justifyContent: 'flex-start',

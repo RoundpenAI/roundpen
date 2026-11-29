@@ -1114,10 +1114,8 @@ export const en = {
     'auto mode classifier unavailable: {detail}',
 
   'chat.suggest.defaultName': 'Assistant',
-  'chat.suggest.hint':
-    'Try these with {name} — edit before sending if you like.',
-  'chat.suggest.hintBio':
-    'Try these with {name} ({bio}) — edit before sending if you like.',
+  'chat.suggest.hint': 'Suggested prompts — tap to send.',
+  'chat.suggest.followUpHint': 'Continue the thread — tap to send.',
   'chat.suggest.intro':
     '{name}, introduce how you can help me based on your role',
   'chat.suggest.introBio':
