@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
+  dequeueOutboxText,
   drainOutbox,
   enqueueOutbox,
   outboxWaitingHint,
@@ -24,5 +25,11 @@ describe('sessionOutbox', () => {
   it('waiting hint only when queued', () => {
     assert.equal(outboxWaitingHint(0), null)
     assert.equal(outboxWaitingHint(1), '连接后发送…')
+  })
+
+  it('dequeues one matching line after send', () => {
+    const q = ['first', 'second', 'first']
+    assert.deepEqual(dequeueOutboxText(q, 'first'), ['second', 'first'])
+    assert.deepEqual(dequeueOutboxText(q, 'missing'), q)
   })
 })

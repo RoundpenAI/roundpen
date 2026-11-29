@@ -59,7 +59,11 @@ import {
   wsStatusLabel,
   type WsUiStatus,
 } from '../lib/sessionWsUi'
-import { enqueueOutbox, outboxWaitingHint } from '../lib/sessionOutbox'
+import {
+  dequeueOutboxText,
+  enqueueOutbox,
+  outboxWaitingHint,
+} from '../lib/sessionOutbox'
 import {
   buildSendPayload,
   contentsHaveSendableText,
@@ -556,6 +560,7 @@ export function ChatSessionPage() {
         sessionId: id,
         role: 'user',
         content: text,
+        meta: clientMsgId ? { type: 'user', clientMsgId } : { type: 'user' },
         createdAt: nowIso(),
       },
     ])
@@ -565,6 +570,7 @@ export function ChatSessionPage() {
     setBusy(true)
     setStatusHint('Working…')
     setError(null)
+    outboxRef.current = dequeueOutboxText(outboxRef.current, text)
     appendLocalUser(text, clientMsgId)
     sendAction({ type: 'prompt', text, clientMsgId })
   }
@@ -602,6 +608,7 @@ export function ChatSessionPage() {
       return
     }
     if (busy) {
+      outboxRef.current = dequeueOutboxText(outboxRef.current, out.text)
       appendLocalUser(out.text, clientMsgId)
       if (mode === 'steer' && steerCap !== false) {
         // The server falls back to the queue when the provider cannot steer;

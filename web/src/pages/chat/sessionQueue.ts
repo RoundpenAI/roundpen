@@ -64,6 +64,10 @@ export function newClientMsgId(): string {
   return `c-${Date.now().toString(36)}-${seq}`
 }
 
+export function isOptimisticClientMsgId(id: string): boolean {
+  return /^c-/.test(id)
+}
+
 export function queueHint(count: number): string | null {
   return count > 0 ? `已排队 ${count} 条` : null
 }
