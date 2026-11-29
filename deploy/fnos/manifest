@@ -31,4 +31,4 @@ service_port          = 9527
 checkport             = true
 ctl_stop              = true
 disable_authorization_path = false
-changelog             = 加宽桌面左侧主菜单，底部语言/主题/GitHub/反馈图标单行显示，退出按钮用户名不再被裁切。
+changelog             = 接入 Microsoft Clarity 站点分析（会话录屏与热图，见 clarity.microsoft.com）。
