@@ -31,4 +31,4 @@ service_port          = 9527
 checkport             = true
 ctl_stop              = true
 disable_authorization_path = false
-changelog             = 用户反馈页入口卡片增加悬停与焦点样式，更像可点击链接。
+changelog             = Clarity 改为外链脚本并放宽 CSP，修复控制台 inline script 被拦截。
