@@ -22,13 +22,11 @@ export function RoutineSuggestions({
   assistant,
   sessionId,
   emptyChat,
-  disabled,
   onSend,
 }: {
   assistant?: AssistantWithID | null
   sessionId?: string
   emptyChat: boolean
-  disabled?: boolean
   onSend: (text: string) => void
 }) {
   const t = useT()
@@ -97,7 +95,6 @@ export function RoutineSuggestions({
             key={p.key}
             theme="light"
             type="tertiary"
-            disabled={disabled}
             onClick={() => onSend(p.text)}
             style={{
               height: 'auto',

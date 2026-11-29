@@ -1078,7 +1078,7 @@ export const zh_CN: Record<MessageKey, string> = {
   'chat.perm.reason.classifier_unavailable': '自动模式分类器不可用：{detail}',
 
   'chat.suggest.defaultName': '助手',
-  'chat.suggest.hint': '推荐问法，点一下即发。',
+  'chat.suggest.hint': '你可以这样问',
   'chat.suggest.followUpHint': '下一步可以这样继续，点一下即发。',
   'chat.suggest.intro': '{name}，先介绍一下你能帮我做什么',
   'chat.suggest.introBio':

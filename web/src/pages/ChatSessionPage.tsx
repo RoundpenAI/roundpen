@@ -55,7 +55,6 @@ import {
   type SemiChatMessage,
 } from '../lib/semiChatAdapter'
 import {
-  wsCanSendProp,
   wsInputPlaceholder,
   wsStatusLabel,
   type WsUiStatus,
@@ -255,18 +254,6 @@ export function ChatSessionPage() {
   const composerContentsRef = useRef<SendContent[] | undefined>(undefined)
   const composerExtensions = useMemo(() => [composerEditorBridge()], [])
   const composerRef = useRef<AIChatInput | null>(null)
-  const sendSuggestion = (text: string) => {
-    const trimmed = text.trim()
-    if (!trimmed || !wsCanSendProp(wsStatus)) return
-    const clientMsgId = newClientMsgId()
-    if (busy) {
-      appendLocalUser(trimmed, clientMsgId)
-      sendAction({ type: 'prompt', text: trimmed, clientMsgId })
-      setStatusHint('已排队')
-      return
-    }
-    sendPrompt(trimmed, clientMsgId)
-  }
   const busyRef = useRef(false)
   const messagesRef = useRef(messages)
   useEffect(() => {
@@ -627,6 +614,12 @@ export function ChatSessionPage() {
       return
     }
     sendPrompt(out.text, clientMsgId)
+  }
+
+  const sendSuggestion = (text: string) => {
+    const trimmed = text.trim()
+    if (!trimmed) return
+    dispatchOutgoing({ kind: 'text', text: trimmed }, 'queue')
   }
 
   /** Send whatever is in the composer; the busy-state key routes here. */
@@ -1024,29 +1017,20 @@ export function ChatSessionPage() {
                   assistant={chatAssistant}
                   sessionId={id}
                   emptyChat={chats.length === 0}
-                  disabled={!wsCanSendProp(wsStatus)}
                   onSend={sendSuggestion}
                 />
               )}
               <DeliveryActionBar
                 need={deliveryNeed}
-                disabled={!wsCanSendProp(wsStatus)}
-                onSend={(text) => {
-                  const clientMsgId = `${Date.now()}-delivery`
-                  if (busy) {
-                    appendLocalUser(text, clientMsgId)
-                    sendAction({ type: 'prompt', text, clientMsgId })
-                    setStatusHint('已排队')
-                    return
-                  }
-                  sendPrompt(text, clientMsgId)
-                }}
+                onSend={(text) =>
+                  dispatchOutgoing({ kind: 'text', text: text.trim() }, 'queue')
+                }
               />
               <AIChatInput
                 ref={composerRef}
                 keepSkillAfterSend={false}
                 generating={generating}
-                canSend={wsCanSendProp(wsStatus) && composerHasText}
+                canSend={composerHasText}
                 showUploadButton={false}
                 showUploadFile={false}
                 showReference={false}
