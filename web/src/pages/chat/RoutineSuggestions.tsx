@@ -6,18 +6,12 @@ import {
   suggestContextFor,
   type SuggestAssistant,
 } from '../../lib/sessionPromptSuggestions'
+import { pickSuggestionChips, type RemoteLoad } from './suggestionPick'
 
-type SuggestSlot = {
-  empty: MessageKey
-  withBio: MessageKey
-}
-
-const SUGGESTIONS: SuggestSlot[] = [
+/** Built-in empty-session templates when server has no config/LLM. Keys: chat.suggest.* */
+const SUGGESTION_SLOTS: { empty: MessageKey; withBio: MessageKey }[] = [
   { empty: 'chat.suggest.intro', withBio: 'chat.suggest.introBio' },
-  {
-    empty: 'chat.suggest.prioritize',
-    withBio: 'chat.suggest.prioritizeBio',
-  },
+  { empty: 'chat.suggest.prioritize', withBio: 'chat.suggest.prioritizeBio' },
   { empty: 'chat.suggest.digest', withBio: 'chat.suggest.digestBio' },
 ]
 
@@ -33,7 +27,6 @@ export function RoutineSuggestions({
 }: {
   assistant?: AssistantWithID | null
   sessionId?: string
-  /** True when the dialogue has no user/assistant turns yet. */
   emptyChat: boolean
   disabled?: boolean
   onSend: (text: string) => void
@@ -42,52 +35,49 @@ export function RoutineSuggestions({
   const ctx = suggestContextFor(assistant, t('chat.suggest.defaultName'))
   const vars = { name: ctx.name, bio: ctx.bio }
 
-  const [remote, setRemote] = useState<string[] | null>(null)
+  const assistantId = assistant?.id?.trim() ?? ''
+  const [remote, setRemote] = useState<RemoteLoad>(() =>
+    assistantId ? { state: 'loading' } : { state: 'skip' },
+  )
 
   useEffect(() => {
-    const id = assistant?.id?.trim()
-    if (!id) {
-      setRemote(null)
+    if (!assistantId) {
+      setRemote({ state: 'skip' })
       return
     }
     let cancelled = false
+    setRemote({ state: 'loading' })
     void assistantsApi
-      .suggestedPrompts(id, sessionId)
+      .suggestedPrompts(assistantId, sessionId)
       .then((res) => {
         if (cancelled) return
         const prompts = (res.prompts ?? []).map((p) => p.trim()).filter(Boolean)
-        setRemote(prompts.length > 0 ? prompts : [])
+        setRemote({ state: 'ready', prompts })
       })
       .catch(() => {
-        if (!cancelled) setRemote([])
+        if (!cancelled) setRemote({ state: 'ready', prompts: [] })
       })
     return () => {
       cancelled = true
     }
-  }, [assistant?.id, sessionId])
+  }, [assistantId, sessionId])
 
-  const i18nPrompts = SUGGESTIONS.map((slot) => {
+  const i18nPrompts = SUGGESTION_SLOTS.map((slot) => {
     const key = ctx.hasBio ? slot.withBio : slot.empty
     return { key, text: t(key, vars) }
   })
 
-  const loaded = remote !== null
-  const followUpOnly = !emptyChat
+  const { visible, prompts } = pickSuggestionChips({
+    emptyChat,
+    remote,
+    i18n: i18nPrompts,
+  })
 
-  if (followUpOnly) {
-    if (!loaded || remote.length === 0) return null
-  }
+  if (!visible) return null
 
-  const prompts =
-    followUpOnly && remote
-      ? remote.map((text, i) => ({ key: `remote-${i}`, text }))
-      : remote && remote.length > 0
-        ? remote.map((text, i) => ({ key: `remote-${i}`, text }))
-        : i18nPrompts
-
-  const hintKey: MessageKey = followUpOnly
-    ? 'chat.suggest.followUpHint'
-    : 'chat.suggest.hint'
+  const hintKey: MessageKey = emptyChat
+    ? 'chat.suggest.hint'
+    : 'chat.suggest.followUpHint'
 
   return (
     <div

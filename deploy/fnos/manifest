@@ -31,4 +31,4 @@ service_port          = 9527
 checkport             = true
 ctl_stop              = true
 disable_authorization_path = false
-changelog             = 助手对话：推荐问法点按即发；文案更短；有后续步骤时显示快捷继续。
+changelog             = 推荐问法：等远端返回再展示，失败再用内置三条，避免先默认后刷新的闪动。
