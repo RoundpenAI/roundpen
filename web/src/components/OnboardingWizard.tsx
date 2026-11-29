@@ -455,10 +455,14 @@ export function OnboardingWizard() {
                   >
                     {t('onboarding.llm.saveByok')}
                   </Button>
-                  <Link to="/admin/settings/llmgw" onClick={closeLater}>
-                    <Typography.Text type="tertiary" size="small">
+                  <Link
+                    to="/admin/settings/llmgw"
+                    onClick={closeLater}
+                    style={{ textDecoration: 'none' }}
+                  >
+                    <Button theme="borderless" type="tertiary" size="small">
                       {t('onboarding.llm.openSettings')}
-                    </Typography.Text>
+                    </Button>
                   </Link>
                 </div>
               </div>
@@ -548,7 +552,11 @@ export function OnboardingWizard() {
                   >
                     {t('onboarding.browser.enableLocal')}
                   </Button>
-                  <Link to="/admin/settings/browser" onClick={closeLater}>
+                  <Link
+                    to="/admin/settings/browser"
+                    onClick={closeLater}
+                    style={{ textDecoration: 'none' }}
+                  >
                     <Button theme="light">{t('onboarding.browser.openSettings')}</Button>
                   </Link>
                 </div>
