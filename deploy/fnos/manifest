@@ -31,4 +31,4 @@ service_port          = 9527
 checkport             = true
 ctl_stop              = true
 disable_authorization_path = false
-changelog             = 推荐问法文案改为「你可以这样问」；修复芯片点不动（与输入框同样支持排队发送）。
+changelog             = 修复点推荐问法会发出两条相同用户消息的问题。
