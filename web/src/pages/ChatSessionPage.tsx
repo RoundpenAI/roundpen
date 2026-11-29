@@ -335,6 +335,28 @@ export function ChatSessionPage() {
     hasMoreRef.current = hasMoreHistory
   }, [hasMoreHistory])
 
+  // Drop live runner UI before paint when switching sessions / assistants.
+  useLayoutEffect(() => {
+    busyRef.current = false
+    setBusy(false)
+    setStatusHint(null)
+    setPerm(null)
+    setPermSelected([])
+    setBrowserSeen(false)
+    setShowBrowser(false)
+    setWsStatus('connecting')
+    setWsDetail(null)
+    setMessages([])
+    setSession(null)
+    setHistReady(false)
+    setHasMoreHistory(false)
+    setLoadingMore(false)
+    outboxRef.current = []
+    setQueueItems([])
+    setCancelledIds(new Set())
+    setSteerCap(null)
+  }, [id])
+
   useEffect(() => {
     let cancelled = false
     setHistReady(false)
@@ -362,13 +384,6 @@ export function ChatSessionPage() {
     return () => {
       cancelled = true
     }
-  }, [id])
-
-  useEffect(() => {
-    outboxRef.current = []
-    setQueueItems([])
-    setCancelledIds(new Set())
-    setSteerCap(null)
   }, [id])
 
   const handleUnqueue = useCallback(

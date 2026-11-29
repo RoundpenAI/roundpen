@@ -31,4 +31,4 @@ service_port          = 9527
 checkport             = true
 ctl_stop              = true
 disable_authorization_path = false
-changelog             = 修复对话吸顶时问题折叠露半行、与正文重叠。
+changelog             = 切换助手时不再继承上一个会话的「工作中」状态。

@@ -181,6 +181,7 @@ export function connectChatSocket(
   }
 
   const flushOutbox = () => {
+    if (disposed) return
     const { remaining, items } = drainOutbox(outboxRef.current)
     outboxRef.current = remaining
     for (const text of items) {
@@ -279,7 +280,11 @@ export function connectChatSocket(
     })
   }
 
+  const ownsStream = (handle: ChatStreamHandle) =>
+    !disposed && wsRef.current === handle
+
   const handleFrame = (handle: ChatStreamHandle, raw: string) => {
+    if (!ownsStream(handle)) return
     if (markOpen(handle)) {
       void agents
         .sessionAction(id, { type: 'auto', mode: readPermMode() })
