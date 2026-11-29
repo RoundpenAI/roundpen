@@ -1,5 +1,6 @@
 /** FREE LLM relay: rp1 install auth → rate limit → OpenAI-compatible upstream (SSE passthrough). */
 
+import { teeUsageStream, type UsageDelta } from './usage.ts'
 import type { Env } from './types'
 
 const LLM_PREFIX = '/llm'
@@ -58,6 +59,8 @@ export async function forwardLLM(
     upstreamBase: string
     apiKey: string
     mappedModel: string
+    userId?: string
+    onUsage?: (u: UsageDelta) => void
   },
 ): Promise<Response> {
   const url = new URL(req.url)
@@ -87,5 +90,12 @@ export async function forwardLLM(
   out.delete('connection')
   out.set('cache-control', 'no-store')
   out.set('x-roundpen-install', opts.installId)
-  return new Response(upstream.body, { status: upstream.status, headers: out })
+  const onUsage = opts.onUsage
+  const respBody =
+    upstream.ok && onUsage
+      ? teeUsageStream(upstream.body, (u) => {
+          if (u.total_tokens > 0) onUsage(u)
+        })
+      : upstream.body
+  return new Response(respBody, { status: upstream.status, headers: out })
 }

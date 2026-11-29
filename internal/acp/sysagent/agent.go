@@ -361,6 +361,9 @@ func (a *Agent) turn(ctx context.Context, s *session, userText string) error {
 		var streamed bool
 		streamOnce := func() (chatMessage, string, error) {
 			cfg := a.deps.LLM
+			if u := strings.TrimSpace(a.deps.Actor.Username); u != "" {
+				cfg.UserID = u
+			}
 			cfg.OnUsage = func(u TokenUsage) {
 				a.mu.Lock()
 				a.tokensUsed += u.Total

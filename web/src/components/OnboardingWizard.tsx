@@ -367,6 +367,7 @@ export function OnboardingWizard() {
             <LlmSetupChooser
               status={llm}
               isAdmin={isAdmin}
+              hideByokCard
               onReady={(s) => {
                 setLlm(s)
               }}

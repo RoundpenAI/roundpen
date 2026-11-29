@@ -23,7 +23,12 @@ import (
 //	GET /v1/llmgw/logs
 //	GET /v1/llmgw/logs/{id}
 //	GET /v1/llmgw/stats
+//	GET /v1/llmgw/free-usage
 //	GET /v1/llmgw/setup
+//
+// Session auth:
+//
+//	GET /v1/me/free-usage
 func (g *Gateway) Mount(mux *http.ServeMux) {
 	mux.HandleFunc("/llmgw/", g.serveRelay)
 
@@ -32,7 +37,9 @@ func (g *Gateway) Mount(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/llmgw/logs", auth.RequireAdmin(g.handleLogs))
 	mux.HandleFunc("GET /v1/llmgw/logs/{id}", auth.RequireAdmin(g.handleLogDetail))
 	mux.HandleFunc("GET /v1/llmgw/stats", auth.RequireAdmin(g.handleStats))
+	mux.HandleFunc("GET /v1/llmgw/free-usage", auth.RequireAdmin(g.handleAdminFreeUsage))
 	mux.HandleFunc("GET /v1/llmgw/setup", auth.RequireAdmin(g.handleSetup))
+	mux.HandleFunc("GET /v1/me/free-usage", g.handleMyFreeUsage)
 }
 
 func (g *Gateway) handleVendors(w http.ResponseWriter, _ *http.Request) {
@@ -95,6 +102,38 @@ func (g *Gateway) handleLogDetail(w http.ResponseWriter, r *http.Request) {
 		detail.UpstreamRequestTruncated = bodies.UpstreamRequestTruncated
 	}
 	httpx.WriteJSON(w, http.StatusOK, detail)
+}
+
+func (g *Gateway) handleMyFreeUsage(w http.ResponseWriter, r *http.Request) {
+	u := auth.GetUser(r.Context())
+	if u == nil {
+		httpx.WriteErr(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	usage, err := g.store.GetFreeUsage(r.Context(), u.Username)
+	if err != nil {
+		httpx.WriteErr(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, usage)
+}
+
+func (g *Gateway) handleAdminFreeUsage(w http.ResponseWriter, r *http.Request) {
+	if user := strings.TrimSpace(r.URL.Query().Get("user")); user != "" {
+		usage, err := g.store.GetFreeUsage(r.Context(), user)
+		if err != nil {
+			httpx.WriteErr(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, usage)
+		return
+	}
+	list, err := g.store.ListFreeUsage(r.Context(), parseIntDefault(r.URL.Query().Get("limit"), 200))
+	if err != nil {
+		httpx.WriteErr(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, list)
 }
 
 func (g *Gateway) handleStats(w http.ResponseWriter, r *http.Request) {

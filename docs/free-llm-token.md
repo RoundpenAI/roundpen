@@ -42,6 +42,17 @@ relaying to the `roundpen-free` provider (`authMode=install_identity`).
    accept the new key, increment `reinstallCount` for that `install_id`, then verify.
 5. Rate-limit by `install_id` (and optionally IP). Return HTTP 429 when over quota;
    Roundpen surfaces that to the UI as a cue to switch to BYOK.
+6. Parse upstream `usage` from each completion and accumulate token totals:
+   - Cloud Worker: per `install_id`, and per `X-Roundpen-User` when present.
+   - NAS `llmgw` relay: per transaction row plus running totals in
+     `llmgw_free_usage` (keyed by Roundpen username).
+
+Attribution uses `X-Roundpen-User` on relayed FREE requests. Control-plane
+chat sends it from the signed-in user; Docker agents are attributed via their
+per-user virtual key name (`agent-<username>`).
+
+Session API: `GET /v1/me/free-usage`. Admin: `GET /v1/llmgw/free-usage` (optional
+`?user=` or list all).
 
 ## Test vector
 

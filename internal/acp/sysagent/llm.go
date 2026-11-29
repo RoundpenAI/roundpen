@@ -34,6 +34,8 @@ type LLMConfig struct {
 	Model        string
 	DefaultModel func() string
 	HTTPClient   *http.Client
+	// UserID is sent as X-Roundpen-User on relayed FREE completions for per-user accounting.
+	UserID string
 	// OnUsage is called once per completion when the upstream reports token usage.
 	OnUsage func(TokenUsage)
 }
@@ -211,6 +213,9 @@ func (c LLMConfig) chatStreamOnce(ctx context.Context, url string, body []byte, 
 	req.Header.Set("Accept", "text/event-stream")
 	if c.APIKey != "" {
 		req.Header.Set("Authorization", "Bearer "+c.APIKey)
+	}
+	if u := strings.TrimSpace(c.UserID); u != "" {
+		req.Header.Set("X-Roundpen-User", u)
 	}
 	resp, err := c.streamClient().Do(req)
 	if err != nil {

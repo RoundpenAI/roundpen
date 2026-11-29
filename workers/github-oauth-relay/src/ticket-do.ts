@@ -80,6 +80,9 @@ export class InstallDO {
     if (req.method === 'POST' && url.pathname === '/rate') {
       return this.rate(req)
     }
+    if (req.method === 'POST' && url.pathname === '/usage') {
+      return this.usage(req)
+    }
     if (req.method === 'POST' && (url.pathname === '/bind' || url.pathname === '/check' || url.pathname === '/unbind')) {
       return this.refresh(req, url.pathname)
     }
@@ -130,6 +133,43 @@ export class InstallDO {
       rotated: true,
       reinstallCount: decision.reinstallCount,
     })
+  }
+
+  /** Cumulative FREE token totals per install and optional Roundpen user. */
+  private async usage(req: Request): Promise<Response> {
+    const body = (await req.json().catch(() => null)) as {
+      installId?: string
+      userId?: string
+      prompt_tokens?: number
+      completion_tokens?: number
+      total_tokens?: number
+    } | null
+    const installId = (body?.installId || '').trim()
+    const userId = (body?.userId || '').trim()
+    const prompt = Number(body?.prompt_tokens || 0)
+    const completion = Number(body?.completion_tokens || 0)
+    let total = Number(body?.total_tokens || 0)
+    if (total <= 0) {
+      total = prompt + completion
+    }
+    if (!installId || total <= 0) {
+      return json({ error: 'installId and positive token total required' }, 400)
+    }
+    const inc = async (prefix: string) => {
+      const p = (await this.ctx.storage.get<number>(`${prefix}:prompt`)) || 0
+      const c = (await this.ctx.storage.get<number>(`${prefix}:completion`)) || 0
+      const t = (await this.ctx.storage.get<number>(`${prefix}:total`)) || 0
+      await this.ctx.storage.put(`${prefix}:prompt`, p + prompt)
+      await this.ctx.storage.put(`${prefix}:completion`, c + completion)
+      await this.ctx.storage.put(`${prefix}:total`, t + total)
+      return { prompt: p + prompt, completion: c + completion, total: t + total }
+    }
+    const installTotals = await inc(`tok:install:${installId}`)
+    let userTotals: { prompt: number; completion: number; total: number } | undefined
+    if (userId) {
+      userTotals = await inc(`tok:user:${installId}:${userId}`)
+    }
+    return json({ ok: true, install: installTotals, user: userTotals })
   }
 
   /** Sliding hour bucket: {installId, limit} → allow or 429. */
