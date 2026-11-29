@@ -5,14 +5,11 @@ import {
   IconLikeHeart,
   IconComment,
   IconExport,
+  IconChevronRight,
 } from '@douyinfe/semi-icons'
 import { developerVoiceApi, type DeveloperVoiceBlock } from '../api'
 import { useT } from '../i18n'
 import { GITHUB_ISSUES_URL, GITHUB_REPO_URL } from '../lib/githubLinks'
-
-function open(url: string) {
-  window.open(url, '_blank', 'noopener,noreferrer')
-}
 
 function VoiceBlock({ block }: { block: DeveloperVoiceBlock }) {
   if (block.type === 'markdown') {
@@ -41,7 +38,7 @@ function VoiceBlock({ block }: { block: DeveloperVoiceBlock }) {
     )
   }
   return (
-    <Button theme="light" onClick={() => open(block.href)}>
+    <Button theme="light" onClick={() => window.open(block.href, '_blank', 'noopener,noreferrer')}>
       {block.label}
     </Button>
   )
@@ -75,28 +72,28 @@ export function FeedbackPage() {
       icon: <IconGithubLogo />,
       title: t('feedback.action.repoTitle'),
       hint: t('feedback.action.repoHint'),
-      onClick: () => open(GITHUB_REPO_URL),
+      href: GITHUB_REPO_URL,
     },
     {
       key: 'star',
       icon: <IconLikeHeart />,
       title: t('feedback.action.starTitle'),
       hint: t('feedback.action.starHint'),
-      onClick: () => open(GITHUB_REPO_URL),
+      href: GITHUB_REPO_URL,
     },
     {
       key: 'issues',
       icon: <IconComment />,
       title: t('feedback.action.issuesTitle'),
       hint: t('feedback.action.issuesHint'),
-      onClick: () => open(GITHUB_ISSUES_URL),
+      href: GITHUB_ISSUES_URL,
     },
     {
       key: 'contribute',
       icon: <IconExport />,
       title: t('feedback.action.contribTitle'),
       hint: t('feedback.action.contribHint'),
-      onClick: () => open(`${GITHUB_REPO_URL}#contributing`),
+      href: `${GITHUB_REPO_URL}#contributing`,
     },
   ]
 
@@ -128,20 +125,15 @@ export function FeedbackPage() {
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         {actions.map((a) => (
-          <div
+          <a
             key={a.key}
-            role="button"
-            tabIndex={0}
-            onClick={a.onClick}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault()
-                a.onClick()
-              }
-            }}
+            className="rp-feedback-action"
+            href={a.href}
+            target="_blank"
+            rel="noopener noreferrer"
           >
-            <Card bodyStyle={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
-              <div style={{ paddingTop: 2, color: 'var(--semi-color-text-2)' }}>{a.icon}</div>
+            <Card bodyStyle={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+              <div className="rp-feedback-action-icon">{a.icon}</div>
               <div style={{ minWidth: 0, flex: 1 }}>
                 <Typography.Text strong style={{ display: 'block' }}>
                   {a.title}
@@ -150,8 +142,9 @@ export function FeedbackPage() {
                   {a.hint}
                 </Typography.Text>
               </div>
+              <IconChevronRight className="rp-feedback-action-chevron" aria-hidden />
             </Card>
-          </div>
+          </a>
         ))}
       </div>
 

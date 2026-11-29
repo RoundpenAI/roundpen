@@ -1834,4 +1834,65 @@ html.keyboard-open .chat-composer-dock {
   flex-shrink: 0;
 }
 
+.rp-feedback-action {
+  display: block;
+  text-decoration: none;
+  color: inherit;
+  border-radius: var(--semi-border-radius-medium);
+  cursor: pointer;
+  outline: none;
+}
+
+.rp-feedback-action .semi-card {
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.rp-feedback-action:hover .semi-card {
+  border-color: var(--semi-color-primary);
+  background: var(--semi-color-fill-0);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.06);
+}
+
+.rp-feedback-action:hover .rp-feedback-action-icon {
+  color: var(--semi-color-primary);
+}
+
+.rp-feedback-action:hover .rp-feedback-action-chevron {
+  color: var(--semi-color-primary);
+  transform: translateX(2px);
+}
+
+.rp-feedback-action:focus-visible .semi-card {
+  border-color: var(--semi-color-primary);
+  box-shadow: 0 0 0 2px var(--semi-color-primary-light-default);
+}
+
+.rp-feedback-action:active .semi-card {
+  background: var(--semi-color-fill-1);
+}
+
+.rp-feedback-action-icon {
+  padding-top: 2px;
+  color: var(--semi-color-text-2);
+  transition: color 0.15s ease;
+  flex-shrink: 0;
+}
+
+.rp-feedback-action-chevron {
+  flex-shrink: 0;
+  color: var(--semi-color-text-2);
+  opacity: 0.55;
+  transition:
+    color 0.15s ease,
+    transform 0.15s ease,
+    opacity 0.15s ease;
+}
+
+.rp-feedback-action:hover .rp-feedback-action-chevron {
+  opacity: 1;
+}
+
 
