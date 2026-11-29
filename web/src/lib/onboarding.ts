@@ -1,5 +1,26 @@
-/** Per-user first-run wizard completion (local to this browser). 「稍后再说」不写这里. */
+/** Per-user first-run wizard completion (local to this browser). */
 const KEY_PREFIX = 'roundpen.onboarding.v1.'
+
+export type OnboardingConfigSnapshot = {
+  llmReady: boolean
+  fnos: boolean
+  foldersEnabled: boolean
+  accessibleFolderCount: number
+  workspaceBound: boolean
+  isAdmin: boolean
+  browserConfigured: boolean
+}
+
+/** True when the three onboarding steps are satisfied for this user/environment. */
+export function isOnboardingConfigComplete(s: OnboardingConfigSnapshot): boolean {
+  const foldersOk =
+    !s.fnos ||
+    !s.foldersEnabled ||
+    s.accessibleFolderCount > 0 ||
+    s.workspaceBound
+  const browserOk = !s.isAdmin || s.browserConfigured
+  return s.llmReady && foldersOk && browserOk
+}
 
 export function onboardingStorageKey(username: string): string {
   return KEY_PREFIX + encodeURIComponent(username.trim() || 'anon')

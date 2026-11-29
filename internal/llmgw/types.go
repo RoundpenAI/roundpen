@@ -59,8 +59,21 @@ type Transaction struct {
 	RequestBytes  int64     `json:"request_bytes"`
 	ResponseBytes int64     `json:"response_bytes"`
 	DurationMS    int64     `json:"duration_ms"`
-	Error         string    `json:"error,omitempty"`
-	CreatedAt     time.Time `json:"created_at"`
+	Error           string    `json:"error,omitempty"`
+	UserID          string    `json:"user_id,omitempty"`
+	PromptTokens    int       `json:"prompt_tokens,omitempty"`
+	CompletionTokens int      `json:"completion_tokens,omitempty"`
+	TotalTokens     int       `json:"total_tokens,omitempty"`
+	CreatedAt       time.Time `json:"created_at"`
+}
+
+// FreeUsage is cumulative built-in FREE token usage for one user.
+type FreeUsage struct {
+	UserID           string    `json:"user_id"`
+	PromptTokens     int64     `json:"prompt_tokens"`
+	CompletionTokens int64     `json:"completion_tokens"`
+	TotalTokens      int64     `json:"total_tokens"`
+	UpdatedAt        time.Time `json:"updated_at"`
 }
 
 // ListOptions filters transaction queries.
@@ -78,4 +91,7 @@ type Stats struct {
 	TotalResponseBytes int64   `json:"total_response_bytes"`
 	AvgDurationMS      float64 `json:"avg_duration_ms"`
 	ErrorCount         int64   `json:"error_count"`
+	TotalTokens        int64   `json:"total_tokens,omitempty"`
+	PromptTokens       int64   `json:"prompt_tokens,omitempty"`
+	CompletionTokens   int64   `json:"completion_tokens,omitempty"`
 }

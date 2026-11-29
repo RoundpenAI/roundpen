@@ -124,7 +124,19 @@ CREATE TABLE IF NOT EXISTS llmgw_transactions (
     request_truncated           BOOLEAN NOT NULL DEFAULT false,
     response_truncated          BOOLEAN NOT NULL DEFAULT false,
     upstream_request_truncated  BOOLEAN NOT NULL DEFAULT false,
+    user_id                     TEXT NOT NULL DEFAULT '',
+    prompt_tokens               INTEGER NOT NULL DEFAULT 0,
+    completion_tokens           INTEGER NOT NULL DEFAULT 0,
+    total_tokens                INTEGER NOT NULL DEFAULT 0,
     created_at                  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS llmgw_free_usage (
+    user_id             TEXT PRIMARY KEY,
+    prompt_tokens       BIGINT NOT NULL DEFAULT 0,
+    completion_tokens   BIGINT NOT NULL DEFAULT 0,
+    total_tokens        BIGINT NOT NULL DEFAULT 0,
+    updated_at          TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 CREATE INDEX IF NOT EXISTS llmgw_tx_created_idx ON llmgw_transactions (created_at DESC);

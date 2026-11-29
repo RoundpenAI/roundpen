@@ -44,6 +44,9 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (req.method === 'GET' && url.pathname === '/health') {
     return json({ ok: true, llm: Boolean(env.LLM_UPSTREAM_API_KEY) })
   }
+  if (req.method === 'GET' && url.pathname === '/v1/developer-voice') {
+    return developerVoice(req, env)
+  }
   if (isLLMPath(url.pathname)) {
     return llm(req, env)
   }
@@ -95,11 +98,22 @@ async function llm(req: Request, env: Env): Promise<Response> {
       return new Response('rate limiter unavailable', { status: 503 })
     }
   }
+  const userId = (req.headers.get('X-Roundpen-User') || '').trim()
   return forwardLLM(req, env, {
     installId: inst.installId,
     upstreamBase: (env.LLM_UPSTREAM_BASE || 'https://openrouter.ai/api/v1').replace(/\/+$/, ''),
     apiKey: env.LLM_UPSTREAM_API_KEY,
     mappedModel: env.LLM_UPSTREAM_MODEL || 'openrouter/free',
+    userId,
+    onUsage: (u) => {
+      void installFetch(env, '/usage', {
+        installId: inst.installId,
+        userId,
+        prompt_tokens: u.prompt_tokens,
+        completion_tokens: u.completion_tokens,
+        total_tokens: u.total_tokens,
+      })
+    },
   })
 }
 
@@ -394,6 +408,27 @@ function loadProvider(env: Env, id: string): Provider {
     throw new Error(`worker secrets for ${provider.id} and STATE_SECRET are not set`)
   }
   return provider
+}
+
+/** Optional KV `DEVELOPER_VOICE` payload for donations / contact copy (future). */
+async function developerVoice(req: Request, env: Env): Promise<Response> {
+  await verifyInstall(req, env)
+  const kv = (env as Env & { DEVELOPER_VOICE?: { get: (k: string) => Promise<string | null> } })
+    .DEVELOPER_VOICE
+  if (kv) {
+    const raw = await kv.get('payload').catch(() => null)
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw) as unknown
+        if (parsed && typeof parsed === 'object') {
+          return json(parsed)
+        }
+      } catch {
+        /* ignore malformed */
+      }
+    }
+  }
+  return json({ version: 1, blocks: [] })
 }
 
 function bearer(req: Request): string {

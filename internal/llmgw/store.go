@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/RoundpenAI/roundpen/internal/secretbox"
@@ -142,17 +143,23 @@ func (s *Store) InsertTransaction(ctx context.Context, tx Transaction, bodies *T
 			request_id, virtual_key, virtual_name, provider, method, path, upstream_url,
 			status_code, request_bytes, response_bytes, duration_ms, error,
 			request_body, response_body, upstream_request_body,
-			request_truncated, response_truncated, upstream_request_truncated, created_at
+			request_truncated, response_truncated, upstream_request_truncated,
+			user_id, prompt_tokens, completion_tokens, total_tokens,
+			created_at
 		) VALUES (
 			$1,$2,$3,$4,$5,$6,$7,
 			$8,$9,$10,$11,$12,
 			$13,$14,$15,
-			$16,$17,$18,$19
+			$16,$17,$18,
+			$19,$20,$21,$22,
+			$23
 		)`,
 		tx.RequestID, tx.VirtualKey, tx.VirtualName, tx.Provider, tx.Method, tx.Path, tx.UpstreamURL,
 		tx.StatusCode, tx.RequestBytes, tx.ResponseBytes, tx.DurationMS, tx.Error,
 		reqBody, respBody, upBody,
-		reqTrunc, respTrunc, upTrunc, tx.CreatedAt.UTC(),
+		reqTrunc, respTrunc, upTrunc,
+		tx.UserID, tx.PromptTokens, tx.CompletionTokens, tx.TotalTokens,
+		tx.CreatedAt.UTC(),
 	)
 	return err
 }
@@ -171,7 +178,8 @@ func (s *Store) ListTransactions(ctx context.Context, opts ListOptions) ([]Trans
 
 	rows, err := s.db.SQL.QueryContext(ctx, `
 		SELECT id, request_id, virtual_key, virtual_name, provider, method, path, upstream_url,
-			status_code, request_bytes, response_bytes, duration_ms, error, created_at
+			status_code, request_bytes, response_bytes, duration_ms, error,
+			user_id, prompt_tokens, completion_tokens, total_tokens, created_at
 		FROM llmgw_transactions
 		WHERE ($1 = '' OR virtual_key = $1)
 		  AND ($2 = '' OR provider = $2)
@@ -191,7 +199,8 @@ func (s *Store) ListTransactions(ctx context.Context, opts ListOptions) ([]Trans
 		if err := rows.Scan(
 			&tx.ID, &tx.RequestID, &tx.VirtualKey, &tx.VirtualName, &tx.Provider,
 			&tx.Method, &tx.Path, &tx.UpstreamURL, &tx.StatusCode,
-			&tx.RequestBytes, &tx.ResponseBytes, &tx.DurationMS, &tx.Error, &created,
+			&tx.RequestBytes, &tx.ResponseBytes, &tx.DurationMS, &tx.Error,
+			&tx.UserID, &tx.PromptTokens, &tx.CompletionTokens, &tx.TotalTokens, &created,
 		); err != nil {
 			return nil, err
 		}
@@ -252,7 +261,10 @@ func (s *Store) Stats(ctx context.Context, virtualKey string) (Stats, error) {
 			COALESCE(SUM(request_bytes), 0)::bigint,
 			COALESCE(SUM(response_bytes), 0)::bigint,
 			COALESCE(AVG(duration_ms), 0)::float8,
-			COUNT(*) FILTER (WHERE status_code >= 400 OR error <> '')::bigint
+			COUNT(*) FILTER (WHERE status_code >= 400 OR error <> '')::bigint,
+			COALESCE(SUM(total_tokens), 0)::bigint,
+			COALESCE(SUM(prompt_tokens), 0)::bigint,
+			COALESCE(SUM(completion_tokens), 0)::bigint
 		FROM llmgw_transactions
 		WHERE ($1 = '' OR virtual_key = $1)`, virtualKey)
 
@@ -260,8 +272,86 @@ func (s *Store) Stats(ctx context.Context, virtualKey string) (Stats, error) {
 	if err := row.Scan(
 		&st.TotalRequests, &st.TotalRequestBytes, &st.TotalResponseBytes,
 		&st.AvgDurationMS, &st.ErrorCount,
+		&st.TotalTokens, &st.PromptTokens, &st.CompletionTokens,
 	); err != nil {
 		return Stats{}, err
 	}
 	return st, nil
 }
+
+// AddFreeUsage atomically increments a user's cumulative FREE token totals.
+func (s *Store) AddFreeUsage(ctx context.Context, userID string, delta TokenCounts) (FreeUsage, error) {
+	userID = strings.TrimSpace(userID)
+	if userID == "" || delta.Total <= 0 {
+		return FreeUsage{}, nil
+	}
+	row := s.db.SQL.QueryRowContext(ctx, `
+		INSERT INTO llmgw_free_usage (user_id, prompt_tokens, completion_tokens, total_tokens, updated_at)
+		VALUES ($1, $2, $3, $4, now())
+		ON CONFLICT (user_id) DO UPDATE SET
+			prompt_tokens = llmgw_free_usage.prompt_tokens + EXCLUDED.prompt_tokens,
+			completion_tokens = llmgw_free_usage.completion_tokens + EXCLUDED.completion_tokens,
+			total_tokens = llmgw_free_usage.total_tokens + EXCLUDED.total_tokens,
+			updated_at = now()
+		RETURNING user_id, prompt_tokens, completion_tokens, total_tokens, updated_at`,
+		userID, delta.Prompt, delta.Completion, delta.Total,
+	)
+	var fu FreeUsage
+	var updated time.Time
+	if err := row.Scan(&fu.UserID, &fu.PromptTokens, &fu.CompletionTokens, &fu.TotalTokens, &updated); err != nil {
+		return FreeUsage{}, err
+	}
+	fu.UpdatedAt = updated.UTC()
+	return fu, nil
+}
+
+// GetFreeUsage returns cumulative FREE usage for one user (zero when unknown).
+func (s *Store) GetFreeUsage(ctx context.Context, userID string) (FreeUsage, error) {
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return FreeUsage{}, errors.New("llmgw: empty user id")
+	}
+	row := s.db.SQL.QueryRowContext(ctx, `
+		SELECT user_id, prompt_tokens, completion_tokens, total_tokens, updated_at
+		FROM llmgw_free_usage WHERE user_id = $1`, userID)
+	var fu FreeUsage
+	var updated time.Time
+	err := row.Scan(&fu.UserID, &fu.PromptTokens, &fu.CompletionTokens, &fu.TotalTokens, &updated)
+	if errors.Is(err, sql.ErrNoRows) {
+		return FreeUsage{UserID: userID}, nil
+	}
+	if err != nil {
+		return FreeUsage{}, err
+	}
+	fu.UpdatedAt = updated.UTC()
+	return fu, nil
+}
+
+// ListFreeUsage returns all users' cumulative FREE totals (admin).
+func (s *Store) ListFreeUsage(ctx context.Context, limit int) ([]FreeUsage, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	if limit > 1000 {
+		limit = 1000
+	}
+	rows, err := s.db.SQL.QueryContext(ctx, `
+		SELECT user_id, prompt_tokens, completion_tokens, total_tokens, updated_at
+		FROM llmgw_free_usage ORDER BY total_tokens DESC, user_id LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []FreeUsage
+	for rows.Next() {
+		var fu FreeUsage
+		var updated time.Time
+		if err := rows.Scan(&fu.UserID, &fu.PromptTokens, &fu.CompletionTokens, &fu.TotalTokens, &updated); err != nil {
+			return nil, err
+		}
+		fu.UpdatedAt = updated.UTC()
+		out = append(out, fu)
+	}
+	return out, rows.Err()
+}
+

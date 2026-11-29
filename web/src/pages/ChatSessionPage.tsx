@@ -55,12 +55,15 @@ import {
   type SemiChatMessage,
 } from '../lib/semiChatAdapter'
 import {
-  wsCanSendProp,
   wsInputPlaceholder,
   wsStatusLabel,
   type WsUiStatus,
 } from '../lib/sessionWsUi'
-import { enqueueOutbox, outboxWaitingHint } from '../lib/sessionOutbox'
+import {
+  dequeueOutboxText,
+  enqueueOutbox,
+  outboxWaitingHint,
+} from '../lib/sessionOutbox'
 import {
   buildSendPayload,
   contentsHaveSendableText,
@@ -255,14 +258,6 @@ export function ChatSessionPage() {
   const composerContentsRef = useRef<SendContent[] | undefined>(undefined)
   const composerExtensions = useMemo(() => [composerEditorBridge()], [])
   const composerRef = useRef<AIChatInput | null>(null)
-  const fillSuggestion = (text: string) => {
-    const safe = text
-      .replaceAll('&', '&amp;')
-      .replaceAll('<', '&lt;')
-      .replaceAll('>', '&gt;')
-    composerRef.current?.setContent(`<p>${safe}</p>`)
-    composerRef.current?.focusEditor?.('end')
-  }
   const busyRef = useRef(false)
   const messagesRef = useRef(messages)
   useEffect(() => {
@@ -340,6 +335,28 @@ export function ChatSessionPage() {
     hasMoreRef.current = hasMoreHistory
   }, [hasMoreHistory])
 
+  // Drop live runner UI before paint when switching sessions / assistants.
+  useLayoutEffect(() => {
+    busyRef.current = false
+    setBusy(false)
+    setStatusHint(null)
+    setPerm(null)
+    setPermSelected([])
+    setBrowserSeen(false)
+    setShowBrowser(false)
+    setWsStatus('connecting')
+    setWsDetail(null)
+    setMessages([])
+    setSession(null)
+    setHistReady(false)
+    setHasMoreHistory(false)
+    setLoadingMore(false)
+    outboxRef.current = []
+    setQueueItems([])
+    setCancelledIds(new Set())
+    setSteerCap(null)
+  }, [id])
+
   useEffect(() => {
     let cancelled = false
     setHistReady(false)
@@ -367,13 +384,6 @@ export function ChatSessionPage() {
     return () => {
       cancelled = true
     }
-  }, [id])
-
-  useEffect(() => {
-    outboxRef.current = []
-    setQueueItems([])
-    setCancelledIds(new Set())
-    setSteerCap(null)
   }, [id])
 
   const handleUnqueue = useCallback(
@@ -565,6 +575,7 @@ export function ChatSessionPage() {
         sessionId: id,
         role: 'user',
         content: text,
+        meta: clientMsgId ? { type: 'user', clientMsgId } : { type: 'user' },
         createdAt: nowIso(),
       },
     ])
@@ -574,6 +585,7 @@ export function ChatSessionPage() {
     setBusy(true)
     setStatusHint('Working…')
     setError(null)
+    outboxRef.current = dequeueOutboxText(outboxRef.current, text)
     appendLocalUser(text, clientMsgId)
     sendAction({ type: 'prompt', text, clientMsgId })
   }
@@ -611,6 +623,7 @@ export function ChatSessionPage() {
       return
     }
     if (busy) {
+      outboxRef.current = dequeueOutboxText(outboxRef.current, out.text)
       appendLocalUser(out.text, clientMsgId)
       if (mode === 'steer' && steerCap !== false) {
         // The server falls back to the queue when the provider cannot steer;
@@ -623,6 +636,12 @@ export function ChatSessionPage() {
       return
     }
     sendPrompt(out.text, clientMsgId)
+  }
+
+  const sendSuggestion = (text: string) => {
+    const trimmed = text.trim()
+    if (!trimmed) return
+    dispatchOutgoing({ kind: 'text', text: trimmed }, 'queue')
   }
 
   /** Send whatever is in the composer; the busy-state key routes here. */
@@ -1015,32 +1034,25 @@ export function ChatSessionPage() {
               .join(' ')}
           >
             <div className="chat-composer-dock-inner">
-              {chats.length === 0 && !composerHasText && !generating && (
+              {!composerHasText && !generating && (
                 <RoutineSuggestions
                   assistant={chatAssistant}
                   sessionId={id}
-                  onPick={fillSuggestion}
+                  emptyChat={chats.length === 0}
+                  onSend={sendSuggestion}
                 />
               )}
               <DeliveryActionBar
                 need={deliveryNeed}
-                disabled={!wsCanSendProp(wsStatus)}
-                onSend={(text) => {
-                  const clientMsgId = `${Date.now()}-delivery`
-                  if (busy) {
-                    appendLocalUser(text, clientMsgId)
-                    sendAction({ type: 'prompt', text, clientMsgId })
-                    setStatusHint('已排队')
-                    return
-                  }
-                  sendPrompt(text, clientMsgId)
-                }}
+                onSend={(text) =>
+                  dispatchOutgoing({ kind: 'text', text: text.trim() }, 'queue')
+                }
               />
               <AIChatInput
                 ref={composerRef}
                 keepSkillAfterSend={false}
                 generating={generating}
-                canSend={wsCanSendProp(wsStatus) && composerHasText}
+                canSend={composerHasText}
                 showUploadButton={false}
                 showUploadFile={false}
                 showReference={false}

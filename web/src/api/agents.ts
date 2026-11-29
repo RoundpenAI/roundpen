@@ -40,6 +40,8 @@ export type AgentMessageMeta = {
   display?: string
   command?: string
   commandArgs?: string
+  /** Echo of the client optimistic row id when the turn was sent. */
+  clientMsgId?: string
 }
 
 export type AgentMessage = {

@@ -2,10 +2,27 @@ import assert from 'node:assert/strict'
 import { describe, it, beforeEach } from 'node:test'
 import {
   clearOnboardingDone,
+  isOnboardingConfigComplete,
   isOnboardingDone,
   markOnboardingDone,
   onboardingStorageKey,
+  type OnboardingConfigSnapshot,
 } from './onboarding.ts'
+
+function snap(
+  patch: Partial<OnboardingConfigSnapshot> = {},
+): OnboardingConfigSnapshot {
+  return {
+    llmReady: false,
+    fnos: true,
+    foldersEnabled: true,
+    accessibleFolderCount: 0,
+    workspaceBound: false,
+    isAdmin: true,
+    browserConfigured: false,
+    ...patch,
+  }
+}
 
 function mockLocalStorage() {
   const map = new Map<string, string>()
@@ -34,6 +51,42 @@ describe('onboarding storage', () => {
     assert.equal(
       onboardingStorageKey('fnos-1000'),
       'roundpen.onboarding.v1.fnos-1000',
+    )
+  })
+
+  it('config complete needs llm, fnos folders, and admin browser', () => {
+    assert.equal(isOnboardingConfigComplete(snap()), false)
+    assert.equal(
+      isOnboardingConfigComplete(
+        snap({ llmReady: true, accessibleFolderCount: 1, browserConfigured: true }),
+      ),
+      true,
+    )
+    assert.equal(
+      isOnboardingConfigComplete(
+        snap({ llmReady: true, workspaceBound: true, browserConfigured: true }),
+      ),
+      true,
+    )
+    assert.equal(
+      isOnboardingConfigComplete(
+        snap({
+          llmReady: true,
+          fnos: false,
+          browserConfigured: true,
+        }),
+      ),
+      true,
+    )
+    assert.equal(
+      isOnboardingConfigComplete(
+        snap({
+          llmReady: true,
+          isAdmin: false,
+          accessibleFolderCount: 1,
+        }),
+      ),
+      true,
     )
   })
 

@@ -17,12 +17,12 @@ var distEmbed embed.FS
 // style and font sources stay on the same origin. API and preview routes
 // are mounted separately and unaffected.
 const contentSecurityPolicy = "default-src 'self'; " +
-	"script-src 'self' 'unsafe-eval'; " +
+	"script-src 'self' 'unsafe-eval' https://www.clarity.ms https://scripts.clarity.ms; " +
 	"style-src 'self' 'unsafe-inline'; " +
 	"font-src 'self' data:; " +
 	"img-src * data: blob:; " +
 	"media-src * blob:; " +
-	"connect-src 'self' ws: wss:; " +
+	"connect-src 'self' ws: wss: https://*.clarity.ms https://c.bing.com; " +
 	"frame-src 'self' blob:; " +
 	"object-src 'none'; " +
 	"base-uri 'self'; " +

@@ -1,5 +1,9 @@
 import type { AgentCommand, AgentMessage } from '../../api'
 
+function isOptimisticClientMsgId(id: string): boolean {
+  return /^c-/.test(id)
+}
+
 export type PermReq = {
   requestId: string
   title: string
@@ -158,6 +162,18 @@ function replyCoveredByFresh(live: AgentMessage, fresh: AgentMessage[]): boolean
   })
 }
 
+function optimisticUserSuperseded(m: AgentMessage, fresh: AgentMessage[]): boolean {
+  if (m.role !== 'user' || !isOptimisticClientMsgId(m.id)) return false
+  const cid = m.id
+  const text = (m.content || '').trim()
+  return fresh.some((f) => {
+    if (f.role !== 'user') return false
+    if (f.meta?.clientMsgId === cid) return true
+    if (text && (f.content || '').trim() === text && f.id !== m.id) return true
+    return false
+  })
+}
+
 /**
  * Reconcile a recent-window refetch with already-loaded older pages so a
  * turn-end refresh does not wipe scroll-loaded history.
@@ -169,6 +185,13 @@ export function reconcileRefetch(
   if (fresh.length === 0) return prev
   const freshIds = new Set(fresh.map((m) => m.id))
   const oldestFresh = fresh[0]!
+  const optimisticUsers = prev.filter(
+    (m) =>
+      m.role === 'user' &&
+      isOptimisticClientMsgId(m.id) &&
+      !freshIds.has(m.id) &&
+      !optimisticUserSuperseded(m, fresh),
+  )
   const older = prev.filter((m) => {
     if (freshIds.has(m.id)) return false
     if (isStreamingMessage(m)) return false
@@ -176,6 +199,9 @@ export function reconcileRefetch(
     // row lands; keeping a completed stream-* next to the persisted assistant
     // is what doubled the answer after Stop.
     if (isEphemeralMessageId(m.id)) return false
+    if (m.role === 'user' && isOptimisticClientMsgId(m.id)) {
+      return false
+    }
     if (m.createdAt < oldestFresh.createdAt) return true
     if (m.createdAt === oldestFresh.createdAt && m.id < oldestFresh.id) {
       return true
@@ -193,7 +219,7 @@ export function reconcileRefetch(
     }
     return true
   })
-  return [...older, ...fresh, ...live]
+  return [...older, ...fresh, ...optimisticUsers, ...live]
 }
 
 /** Default page size for chat transcript fetches. */

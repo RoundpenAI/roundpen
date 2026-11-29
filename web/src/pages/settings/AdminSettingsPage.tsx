@@ -120,7 +120,7 @@ export function AdminSettingsPage() {
 
       {section === 'plugins' && <PluginsPanel />}
 
-      {section === 'product' && (
+      {section === 'prompts' && (
         <ProductSection
           isAdmin={isAdmin}
           loading={loading}

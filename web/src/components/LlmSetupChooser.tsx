@@ -13,6 +13,8 @@ type Props = {
   autoLoad?: boolean
   /** Already on settings; hide the "go to settings" shortcut */
   inSettings?: boolean
+  /** Onboarding: BYOK form lives below; only show the FREE card here */
+  hideByokCard?: boolean
 }
 
 const cardStyle: CSSProperties = {
@@ -44,6 +46,7 @@ export function LlmSetupChooser({
   compact,
   autoLoad,
   inSettings,
+  hideByokCard,
 }: Props) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -116,7 +119,9 @@ export function LlmSetupChooser({
             接通大脑
           </Typography.Title>
           <Typography.Text type="secondary">
-            选择免费试用（有频率限制），或使用自己的 API Key（推荐生产）。
+            {hideByokCard
+              ? '可先启用免费试用（按安装身份限频）。'
+              : '选择免费试用（有频率限制），或使用自己的 API Key（推荐生产）。'}
           </Typography.Text>
         </>
       )}
@@ -136,7 +141,7 @@ export function LlmSetupChooser({
         <div
           style={{
             display: 'flex',
-            flexDirection: compact ? 'column' : 'row',
+            flexDirection: compact || hideByokCard ? 'column' : 'row',
             gap: 12,
             flexWrap: 'wrap',
           }}
@@ -146,7 +151,7 @@ export function LlmSetupChooser({
             <Typography.Text type="tertiary" size="small">
               走 Roundpen 云端入口，按安装身份限频。适合快速体验；额度用尽时请改用自己的 Key。
             </Typography.Text>
-            <div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
               {alreadyFree ? (
                 <Button theme="light" type="primary" disabled>
                   已启用 FREE
@@ -161,30 +166,37 @@ export function LlmSetupChooser({
                   一键启用 FREE
                 </Button>
               )}
+              {hideByokCard ? (
+                <Button theme="borderless" type="tertiary" loading={busy} onClick={() => void recheck()}>
+                  重新检查
+                </Button>
+              ) : null}
             </div>
           </div>
-          <div style={cardStyle}>
-            <Typography.Text strong>自己的 API Key（BYOK）</Typography.Text>
-            <Typography.Text type="tertiary" size="small">
-              在模型配置中添加 DeepSeek / Kimi / GLM / OpenRouter 或自定义上游，并设为默认。不受 FREE 配额约束。
-            </Typography.Text>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              {!inSettings ? (
-                <Link to="/admin/settings/llmgw">
-                  <Button theme="light" type="primary">
-                    前往系统管理 · 模型配置
-                  </Button>
-                </Link>
-              ) : (
-                <Typography.Text type="tertiary" size="small">
-                  在下方添加提供商，并设为默认。
-                </Typography.Text>
-              )}
-              <Button theme="borderless" type="tertiary" loading={busy} onClick={() => void recheck()}>
-                重新检查
-              </Button>
+          {!hideByokCard ? (
+            <div style={cardStyle}>
+              <Typography.Text strong>自己的 API Key（BYOK）</Typography.Text>
+              <Typography.Text type="tertiary" size="small">
+                在模型配置中添加 DeepSeek / Kimi / GLM / OpenRouter 或自定义上游，并设为默认。不受 FREE 配额约束。
+              </Typography.Text>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {!inSettings ? (
+                  <Link to="/admin/settings/llmgw">
+                    <Button theme="light" type="primary">
+                      前往系统管理 · 模型配置
+                    </Button>
+                  </Link>
+                ) : (
+                  <Typography.Text type="tertiary" size="small">
+                    在下方添加提供商，并设为默认。
+                  </Typography.Text>
+                )}
+                <Button theme="borderless" type="tertiary" loading={busy} onClick={() => void recheck()}>
+                  重新检查
+                </Button>
+              </div>
             </div>
-          </div>
+          ) : null}
         </div>
       )}
     </div>

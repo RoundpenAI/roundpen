@@ -64,7 +64,7 @@ Content-Type: application/json
 {"model":"roundpen-free","messages":[{"role":"user","content":"hi"}],"stream":true}
 ```
 
-Worker 把 `roundpen-free` 映射成上游模型（默认 `openrouter/free`），按 `install_id` 限流（默认 120 次/小时），超限 HTTP 429。密钥：
+Worker 把 `roundpen-free` 映射成上游模型（默认 `openrouter/free`），按 `install_id` 限流（默认 120 次/小时），超限 HTTP 429。每次完成会从 SSE/JSON 里解析 `usage`，在 Install DO 里按 `install_id` 累加 token；若带了 `X-Roundpen-User` 还会按用户再记一份（与 NAS 侧 `/v1/me/free-usage` 对齐）。密钥：
 
 ```bash
 npx wrangler secret put LLM_UPSTREAM_API_KEY   # OpenRouter 等

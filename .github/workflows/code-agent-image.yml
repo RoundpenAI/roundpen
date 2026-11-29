@@ -57,6 +57,7 @@ jobs:
       - name: Build
         run: |
           docker build \
+            --build-arg USE_CN_APT_MIRROR=0 \
             -t "${{ steps.tags.outputs.image }}:${{ steps.tags.outputs.tag }}" \
             -t "${{ steps.tags.outputs.image }}:latest" \
             images/code-agent

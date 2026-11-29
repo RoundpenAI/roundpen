@@ -1,4 +1,4 @@
-import { Input, TextArea, Typography } from '@douyinfe/semi-ui-19'
+import { TextArea, Typography } from '@douyinfe/semi-ui-19'
 import type { AppSettings, SuggestedPrompts } from '../../api'
 import type { Translate } from './helpers'
 import { sectionGap } from './constants'
@@ -49,25 +49,6 @@ export function ProductSection({
   return (
     <div style={sectionGap}>
       <div>
-        <Typography.Title heading={4} style={{ margin: 0 }}>
-          {t('settings.product.feedbackTitle')}
-        </Typography.Title>
-        <Typography.Text type="tertiary">
-          {t('settings.product.feedbackHint')}
-        </Typography.Text>
-      </div>
-      <div>
-        <Typography.Text strong>{t('settings.product.feedbackUrl')}</Typography.Text>
-        <Input
-          disabled={!isAdmin || loading}
-          value={form.feedbackFormUrl ?? ''}
-          placeholder={t('settings.product.feedbackUrlPlaceholder')}
-          onChange={(v) => patch({ feedbackFormUrl: v })}
-          style={{ marginTop: 6 }}
-        />
-      </div>
-
-      <div style={{ marginTop: 8 }}>
         <Typography.Title heading={4} style={{ margin: 0 }}>
           {t('settings.product.promptsTitle')}
         </Typography.Title>

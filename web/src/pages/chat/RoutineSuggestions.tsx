@@ -6,73 +6,76 @@ import {
   suggestContextFor,
   type SuggestAssistant,
 } from '../../lib/sessionPromptSuggestions'
+import { pickSuggestionChips, type RemoteLoad } from './suggestionPick'
 
-type SuggestSlot = {
-  empty: MessageKey
-  withBio: MessageKey
-}
-
-const SUGGESTIONS: SuggestSlot[] = [
+/** Built-in empty-session templates when server has no config/LLM. Keys: chat.suggest.* */
+const SUGGESTION_SLOTS: { empty: MessageKey; withBio: MessageKey }[] = [
   { empty: 'chat.suggest.intro', withBio: 'chat.suggest.introBio' },
-  {
-    empty: 'chat.suggest.prioritize',
-    withBio: 'chat.suggest.prioritizeBio',
-  },
+  { empty: 'chat.suggest.prioritize', withBio: 'chat.suggest.prioritizeBio' },
   { empty: 'chat.suggest.digest', withBio: 'chat.suggest.digestBio' },
 ]
 
 type AssistantWithID = SuggestAssistant & { id?: string }
 
-/** Example prompts above an empty composer, tailored to the current assistant.
- * Prefers server/LLM prompts; falls back to i18n templates. */
+/** Example prompts above the composer — empty chat or server follow-ups. */
 export function RoutineSuggestions({
   assistant,
   sessionId,
-  onPick,
+  emptyChat,
+  onSend,
 }: {
   assistant?: AssistantWithID | null
   sessionId?: string
-  onPick: (text: string) => void
+  emptyChat: boolean
+  onSend: (text: string) => void
 }) {
   const t = useT()
   const ctx = suggestContextFor(assistant, t('chat.suggest.defaultName'))
   const vars = { name: ctx.name, bio: ctx.bio }
-  const hintKey: MessageKey = ctx.hasBio
-    ? 'chat.suggest.hintBio'
-    : 'chat.suggest.hint'
 
-  const [remote, setRemote] = useState<string[] | null>(null)
+  const assistantId = assistant?.id?.trim() ?? ''
+  const [remote, setRemote] = useState<RemoteLoad>(() =>
+    assistantId ? { state: 'loading' } : { state: 'skip' },
+  )
 
   useEffect(() => {
-    const id = assistant?.id?.trim()
-    if (!id) {
-      setRemote(null)
+    if (!assistantId) {
+      setRemote({ state: 'skip' })
       return
     }
     let cancelled = false
+    setRemote({ state: 'loading' })
     void assistantsApi
-      .suggestedPrompts(id, sessionId)
+      .suggestedPrompts(assistantId, sessionId)
       .then((res) => {
         if (cancelled) return
         const prompts = (res.prompts ?? []).map((p) => p.trim()).filter(Boolean)
-        setRemote(prompts.length > 0 ? prompts : [])
+        setRemote({ state: 'ready', prompts })
       })
       .catch(() => {
-        if (!cancelled) setRemote([])
+        if (!cancelled) setRemote({ state: 'ready', prompts: [] })
       })
     return () => {
       cancelled = true
     }
-  }, [assistant?.id, sessionId])
+  }, [assistantId, sessionId])
 
-  const i18nPrompts = SUGGESTIONS.map((slot) => {
+  const i18nPrompts = SUGGESTION_SLOTS.map((slot) => {
     const key = ctx.hasBio ? slot.withBio : slot.empty
     return { key, text: t(key, vars) }
   })
-  const prompts =
-    remote && remote.length > 0
-      ? remote.map((text, i) => ({ key: `remote-${i}`, text }))
-      : i18nPrompts
+
+  const { visible, prompts } = pickSuggestionChips({
+    emptyChat,
+    remote,
+    i18n: i18nPrompts,
+  })
+
+  if (!visible) return null
+
+  const hintKey: MessageKey = emptyChat
+    ? 'chat.suggest.hint'
+    : 'chat.suggest.followUpHint'
 
   return (
     <div
@@ -84,7 +87,7 @@ export function RoutineSuggestions({
       }}
     >
       <Typography.Text type="tertiary" size="small">
-        {t(hintKey, vars)}
+        {t(hintKey)}
       </Typography.Text>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         {prompts.map((p) => (
@@ -92,7 +95,7 @@ export function RoutineSuggestions({
             key={p.key}
             theme="light"
             type="tertiary"
-            onClick={() => onPick(p.text)}
+            onClick={() => onSend(p.text)}
             style={{
               height: 'auto',
               justifyContent: 'flex-start',

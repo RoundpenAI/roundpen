@@ -4,6 +4,7 @@ export type PrimaryMenuId =
   | 'assistants'
   | 'projects'
   | 'workspace'
+  | 'feedback'
   | 'settings'
   | 'admin'
 
@@ -38,7 +39,7 @@ export type SettingsSectionKey =
   | 'proxy'
   | 'env'
   | 'automode'
-  | 'product'
+  | 'prompts'
 
 export type SettingsGroupKey =
   | 'account'
@@ -93,7 +94,7 @@ export const ADMIN_SETTINGS_GROUPS: SettingsGroup[] = [
 export const ADMIN_SETTINGS_SECTIONS: SettingsSection[] = [
   // Federated login (GitHub / Gitea / the plugin that enables it) is hidden
   // until we want it back. The pages stay in the codebase.
-  { key: 'product', labelKey: 'settings.section.product', group: 'integrations' },
+  { key: 'prompts', labelKey: 'settings.section.prompts', group: 'integrations' },
   { key: 'llmgw', labelKey: 'settings.section.llmgw', group: 'integrations' },
   { key: 'webtools', labelKey: 'settings.section.webtools', group: 'integrations' },
   { key: 'browser', labelKey: 'settings.section.browser', group: 'integrations' },
@@ -161,7 +162,13 @@ export function resolvePersonalSection(
   )
 }
 
+const LEGACY_ADMIN_SECTIONS: Record<string, SettingsSectionKey> = {
+  product: 'prompts',
+}
+
 export function resolveAdminSection(raw: string | undefined): SettingsSectionKey {
+  const key = (raw ?? '').trim()
+  if (LEGACY_ADMIN_SECTIONS[key]) return LEGACY_ADMIN_SECTIONS[key]
   return resolveSection(raw, ADMIN_SETTINGS_SECTIONS, ADMIN_SETTINGS_FALLBACK)
 }
 
@@ -220,6 +227,7 @@ export function matchPrimaryMenu(pathname: string): PrimaryMenuId {
   // Issue detail still lives under /issues/:key; highlight Projects (project → issue).
   if (pathname.startsWith('/issues')) return 'projects'
   if (pathname.startsWith('/workspace')) return 'workspace'
+  if (pathname.startsWith('/feedback')) return 'feedback'
   if (pathname.startsWith('/admin')) return 'admin'
   if (pathname.startsWith('/settings')) return 'settings'
   return 'assistants'

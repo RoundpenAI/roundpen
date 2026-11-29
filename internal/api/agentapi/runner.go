@@ -326,6 +326,30 @@ func (r *runner) onEvent(ev acpclient.Event) {
 	}
 }
 
+func mergeClientMsgID(meta any, clientMsgID string) any {
+	if clientMsgID == "" {
+		return meta
+	}
+	switch m := meta.(type) {
+	case map[string]string:
+		out := make(map[string]string, len(m)+1)
+		for k, v := range m {
+			out[k] = v
+		}
+		out["clientMsgId"] = clientMsgID
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(m)+1)
+		for k, v := range m {
+			out[k] = v
+		}
+		out["clientMsgId"] = clientMsgID
+		return out
+	default:
+		return map[string]string{"type": "user", "clientMsgId": clientMsgID}
+	}
+}
+
 // prompt queues a new user message and starts a turn if the runner is idle.
 func (r *runner) prompt(text, clientMsgID string) {
 	r.startUserTurn(text, map[string]string{"type": "user"}, clientMsgID)
@@ -340,7 +364,7 @@ func (r *runner) startUserTurn(text string, meta any, clientMsgID string) {
 	if text == "" {
 		return
 	}
-	id := r.persistUser(text, meta)
+	id := r.persistUser(text, mergeClientMsgID(meta, clientMsgID))
 	r.mu.Lock()
 	if r.busy {
 		r.pending = append(r.pending, pendingItem{ID: id, Text: text, ClientMsgID: clientMsgID})
@@ -360,7 +384,7 @@ func (r *runner) steer(text, clientMsgID string) {
 	if text == "" {
 		return
 	}
-	id := r.persistUser(text, map[string]string{"type": "user"})
+	id := r.persistUser(text, mergeClientMsgID(map[string]string{"type": "user"}, clientMsgID))
 	r.mu.Lock()
 	if !r.busy {
 		// Nothing in flight to steer into: run it as a normal turn.

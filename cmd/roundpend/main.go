@@ -24,6 +24,7 @@ import (
 	"github.com/RoundpenAI/roundpen/internal/gitcred"
 	"github.com/RoundpenAI/roundpen/internal/httpx"
 	"github.com/RoundpenAI/roundpen/internal/imconnect"
+	"github.com/RoundpenAI/roundpen/internal/developervoice"
 	"github.com/RoundpenAI/roundpen/internal/installid"
 	"github.com/RoundpenAI/roundpen/internal/issue"
 	"github.com/RoundpenAI/roundpen/internal/issuescan"
@@ -192,6 +193,7 @@ func main() {
 
 	settingsSvc := newSettingsService(settingsStore, cfg, appSettings, envSvc.SetAgentImage, sbSvc, tplSvc, probe, reconfigureLLMGW, itemsCat)
 	(&settings.Handler{Svc: settingsSvc}).Mount(mux)
+	(&developervoice.Handler{Relay: cfg.OAuthRelay, Install: installIdentity}).Mount(mux)
 	pluginSvc := &plugins.Service{Settings: settingsSvc}
 	oauthSvc.GitHubRelay = cfg.OAuthRelay
 	oauthSvc.Install = installIdentity

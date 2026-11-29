@@ -1,61 +1,68 @@
-import { useEffect, useState } from 'react'
 import { Button } from '@douyinfe/semi-ui-19'
 import {
   IconComment,
+  IconGithubLogo,
   IconMoon,
   IconSun,
 } from '@douyinfe/semi-icons'
+import { useNavigate } from 'react-router-dom'
 import { useUiPreference } from './SemiAppProvider'
 import { useT } from '../i18n'
-import { api } from '../api/client'
 import type { UiLocale } from '../lib/uiPreference'
+import { GITHUB_ISSUES_URL, GITHUB_REPO_URL } from '../lib/githubLinks'
 
 const FLAG: Record<UiLocale, string> = {
   zh_CN: '🇨🇳',
   en: '🇺🇸',
 }
 
-type FeedbackResp = { url?: string }
+function openInNewTab(url: string) {
+  window.open(url, '_blank', 'noopener,noreferrer')
+}
 
-/** Compact locale / theme / feedback controls sharing uiPreference. */
+/** Compact locale / theme / GitHub / feedback controls sharing uiPreference. */
 export function UiChromeStrip({
-  showFeedback = true,
+  showLinks = true,
   compact = false,
+  /** @deprecated Use showLinks */
+  showFeedback = true,
+  /** Open in-app feedback page instead of GitHub Issues (when signed in). */
+  feedbackPage = true,
 }: {
-  showFeedback?: boolean
+  showLinks?: boolean
   /** Icon-only row (sidebar footer / login). */
   compact?: boolean
+  showFeedback?: boolean
+  feedbackPage?: boolean
 }) {
   const t = useT()
+  const navigate = useNavigate()
   const { preference, setLocale, setTheme } = useUiPreference()
-  const [feedbackURL, setFeedbackURL] = useState('')
-
-  useEffect(() => {
-    if (!showFeedback) return
-    let cancelled = false
-    void api<FeedbackResp>('/v1/feedback-form')
-      .then((res) => {
-        if (!cancelled) setFeedbackURL((res.url ?? '').trim())
-      })
-      .catch(() => {
-        if (!cancelled) setFeedbackURL('')
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [showFeedback])
+  const linksOn = showLinks && showFeedback
 
   const dark = preference.theme === 'dark'
   const nextLocale: UiLocale = preference.locale === 'zh_CN' ? 'en' : 'zh_CN'
 
+  const openFeedback = () => {
+    if (feedbackPage) {
+      navigate('/feedback')
+      return
+    }
+    openInNewTab(GITHUB_ISSUES_URL)
+  }
+
   return (
     <div
+      className={compact ? 'rp-ui-chrome-strip is-compact' : 'rp-ui-chrome-strip'}
       style={{
         display: 'flex',
         alignItems: 'center',
-        gap: compact ? 2 : 4,
-        flexWrap: 'wrap',
+        gap: compact ? 4 : 6,
+        flexWrap: 'nowrap',
+        flexDirection: compact ? 'column' : 'row',
         justifyContent: compact ? 'center' : 'flex-start',
+        width: compact ? 'auto' : '100%',
+        minWidth: 0,
       }}
     >
       <Button
@@ -78,18 +85,27 @@ export function UiChromeStrip({
         title={t('nav.theme')}
         onClick={() => setTheme(dark ? 'light' : 'dark')}
       />
-      {showFeedback && feedbackURL ? (
-        <Button
-          theme="borderless"
-          type="tertiary"
-          size="small"
-          icon={<IconComment />}
-          aria-label={t('nav.feedback')}
-          title={t('nav.feedback')}
-          onClick={() => {
-            window.open(feedbackURL, '_blank', 'noopener,noreferrer')
-          }}
-        />
+      {linksOn ? (
+        <>
+          <Button
+            theme="borderless"
+            type="tertiary"
+            size="small"
+            icon={<IconGithubLogo />}
+            aria-label={t('nav.github')}
+            title={t('nav.github')}
+            onClick={() => openInNewTab(GITHUB_REPO_URL)}
+          />
+          <Button
+            theme="borderless"
+            type="tertiary"
+            size="small"
+            icon={<IconComment />}
+            aria-label={t('nav.feedback')}
+            title={t('nav.feedback')}
+            onClick={openFeedback}
+          />
+        </>
       ) : null}
     </div>
   )

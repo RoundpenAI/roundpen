@@ -413,21 +413,47 @@ html.keyboard-open .chat-composer-dock {
   z-index: 5;
   align-items: flex-start;
   box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
   padding-top: 8px;
   padding-bottom: 8px;
   /* Match Layout / chat canvas (bg-0); bg-1 reads as a hard band. */
   background: var(--semi-color-bg-0);
 }
 
-/* While pinned, collapse multi-line questions to one line. */
-.chat-pane-scroll .chat-turn.is-stuck .semi-ai-chat-dialogue-wrapper:has(> .semi-ai-chat-dialogue-container-right) .semi-ai-chat-dialogue-content-userBubble {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 1;
-  line-clamp: 1;
+/* While pinned, collapse multi-line questions to a single clipped line. */
+.chat-pane-scroll .chat-turn.is-stuck .semi-ai-chat-dialogue-wrapper:has(> .semi-ai-chat-dialogue-container-right) {
   overflow: hidden;
+  padding-top: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--semi-color-border);
+  z-index: 6;
+}
+
+.chat-pane-scroll .chat-turn.is-stuck .semi-ai-chat-dialogue-wrapper:has(> .semi-ai-chat-dialogue-container-right) .semi-ai-chat-dialogue-content-userBubble {
+  --chat-stuck-user-pad-y: 4px;
+  display: block;
+  max-height: calc(1lh + var(--chat-stuck-user-pad-y) * 2);
+  padding-top: var(--chat-stuck-user-pad-y);
+  padding-bottom: var(--chat-stuck-user-pad-y);
+  overflow: hidden;
+  line-height: 1.35;
+  white-space: nowrap;
   text-overflow: ellipsis;
   max-width: 100%;
+}
+
+.chat-pane-scroll .chat-turn.is-stuck
+  .semi-ai-chat-dialogue-wrapper:has(> .semi-ai-chat-dialogue-container-right)
+  .semi-ai-chat-dialogue-content-userBubble
+  .semi-markdownRender,
+.chat-pane-scroll .chat-turn.is-stuck
+  .semi-ai-chat-dialogue-wrapper:has(> .semi-ai-chat-dialogue-container-right)
+  .semi-ai-chat-dialogue-content-userBubble
+  .semi-markdownRender > * {
+  display: inline;
+  margin: 0;
+  white-space: nowrap;
 }
 
 .chat-pane-scroll .semi-ai-chat-dialogue-content-bubble:has(.chat-activity-wrap),
@@ -1786,6 +1812,87 @@ html.keyboard-open .chat-composer-dock {
   .rp-projects-delegate {
     max-width: none;
   }
+}
+
+/* Primary app rail (desktop left menu) */
+.rp-app-primary-nav-btn,
+.rp-app-primary-signout {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.rp-app-primary-nav-btn .semi-button-content,
+.rp-app-primary-signout .semi-button-content {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.rp-ui-chrome-strip .semi-button {
+  flex-shrink: 0;
+}
+
+.rp-feedback-action {
+  display: block;
+  text-decoration: none;
+  color: inherit;
+  border-radius: var(--semi-border-radius-medium);
+  cursor: pointer;
+  outline: none;
+}
+
+.rp-feedback-action .semi-card {
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.rp-feedback-action:hover .semi-card {
+  border-color: var(--semi-color-primary);
+  background: var(--semi-color-fill-0);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.06);
+}
+
+.rp-feedback-action:hover .rp-feedback-action-icon {
+  color: var(--semi-color-primary);
+}
+
+.rp-feedback-action:hover .rp-feedback-action-chevron {
+  color: var(--semi-color-primary);
+  transform: translateX(2px);
+}
+
+.rp-feedback-action:focus-visible .semi-card {
+  border-color: var(--semi-color-primary);
+  box-shadow: 0 0 0 2px var(--semi-color-primary-light-default);
+}
+
+.rp-feedback-action:active .semi-card {
+  background: var(--semi-color-fill-1);
+}
+
+.rp-feedback-action-icon {
+  padding-top: 2px;
+  color: var(--semi-color-text-2);
+  transition: color 0.15s ease;
+  flex-shrink: 0;
+}
+
+.rp-feedback-action-chevron {
+  flex-shrink: 0;
+  color: var(--semi-color-text-2);
+  opacity: 0.55;
+  transition:
+    color 0.15s ease,
+    transform 0.15s ease,
+    opacity 0.15s ease;
+}
+
+.rp-feedback-action:hover .rp-feedback-action-chevron {
+  opacity: 1;
 }
 
 

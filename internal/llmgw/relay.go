@@ -150,6 +150,10 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, provider strin
 	}
 
 	copyHeaders(upReq.Header, r.Header)
+	attribUser := relayUserID(r, vk)
+	if attribUser != "" {
+		upReq.Header.Set("X-Roundpen-User", attribUser)
+	}
 	apiKey := upstream.APIKey
 	if upstream.AuthMode == AuthModeInstallIdentity {
 		if g.mintInstallToken == nil {
@@ -209,21 +213,28 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, provider strin
 	w.WriteHeader(upResp.StatusCode)
 
 	capture := newBodyCapture(logLimit)
-	copyErr := copyResponse(w, io.TeeReader(upResp.Body, capture))
+	usageTap := newUsageTap()
+	copyErr := copyResponse(w, io.TeeReader(upResp.Body, io.MultiWriter(capture, usageTap)))
+	usageTap.Finish()
+	usage := usageTap.Usage()
 
 	tx := Transaction{
-		RequestID:     requestID,
-		VirtualKey:    vk.Key,
-		VirtualName:   vk.Name,
-		Provider:      provider,
-		Method:        r.Method,
-		Path:          r.URL.Path,
-		UpstreamURL:   targetURL,
-		StatusCode:    upResp.StatusCode,
-		RequestBytes:  int64(len(reqRaw)),
-		ResponseBytes: capture.total,
-		CreatedAt:     start,
-		DurationMS:    time.Since(start).Milliseconds(),
+		RequestID:        requestID,
+		VirtualKey:       vk.Key,
+		VirtualName:      vk.Name,
+		Provider:         provider,
+		Method:           r.Method,
+		Path:             r.URL.Path,
+		UpstreamURL:      targetURL,
+		StatusCode:       upResp.StatusCode,
+		RequestBytes:     int64(len(reqRaw)),
+		ResponseBytes:    capture.total,
+		UserID:           attribUser,
+		PromptTokens:     usage.Prompt,
+		CompletionTokens: usage.Completion,
+		TotalTokens:      usage.Total,
+		CreatedAt:        start,
+		DurationMS:       time.Since(start).Milliseconds(),
 	}
 	if copyErr != nil {
 		tx.Error = copyErr.Error()
@@ -235,6 +246,11 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, provider strin
 		bodies.ResponseTruncated = capture.truncated
 	}
 	g.logTransaction(ctx, tx, bodies)
+	if upstream.AuthMode == AuthModeInstallIdentity && usage.Total > 0 && attribUser != "" {
+		if _, err := g.store.AddFreeUsage(ctx, attribUser, usage); err != nil {
+			g.logger.Error("llmgw free usage", "err", err, "user", attribUser)
+		}
+	}
 }
 
 // copyResponse streams the upstream body to the client, flushing when possible
@@ -331,7 +347,7 @@ func relayHeaderAllowed(name string) bool {
 	case "accept", "accept-language", "content-type", "content-length",
 		"anthropic-version", "anthropic-beta", "anthropic-dangerous-direct-browser-access",
 		"openai-beta", "openai-organization", "openai-project",
-		"x-request-id":
+		"x-request-id", "x-roundpen-user":
 		return true
 	default:
 		return false

@@ -123,7 +123,7 @@ browser-driver:
 
 # Docker Agent image (git/ssh/curl). Used by local dev / private overrides.
 code-agent-image:
-	docker build -t roundpen-code-agent:local images/code-agent
+	docker build --build-arg USE_CN_APT_MIRROR=1 -t roundpen-code-agent:local images/code-agent
 
 # End-user path: no Node on the host. UI is baked in the image build.
 # Requires POSTGRES_PASSWORD in .env (no default); see .env.compose.example.
