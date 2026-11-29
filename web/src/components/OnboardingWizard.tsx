@@ -27,7 +27,11 @@ import { isFnOSApp } from '../api/client'
 import { useAuth } from '../auth'
 import { useT } from '../i18n'
 import { pickUserDirectory } from '../lib/fnosPickFolder'
-import { isOnboardingDone, markOnboardingDone } from '../lib/onboarding'
+import {
+  isOnboardingConfigComplete,
+  isOnboardingDone,
+  markOnboardingDone,
+} from '../lib/onboarding'
 import { LlmSetupChooser } from './LlmSetupChooser'
 import { GITHUB_ISSUES_URL, GITHUB_REPO_URL } from '../lib/githubLinks'
 
@@ -38,8 +42,8 @@ const STEPS: StepKey[] = ['llm', 'folders', 'browser']
 const LLM_BIND_SLOTS = ['llm.default', 'llm.agent', 'llm.sysagent'] as const
 
 /**
- * First-run guide: model → folder grants → browser. 「完成」才记一次；
- * 「稍后再说」/关闭只关弹窗，刷新还会再出现。
+ * First-run guide: model → folder grants → browser. 三项都就绪后不再弹出；
+ * 「稍后再说」只关弹窗，未完成时刷新仍会提示。
  */
 export function OnboardingWizard() {
   const auth = useAuth()
@@ -138,22 +142,50 @@ export function OnboardingWizard() {
     if (isOnboardingDone(username)) return
     let alive = true
     void (async () => {
-      await Promise.all([refreshLlm(), refreshFolders(), refreshBrowser()])
+      const [llmRes, acc, root, browserList] = await Promise.all([
+        setupApi.llmReady().catch(() => ({
+          ready: false,
+          mode: 'none' as const,
+          freeAvailable: true,
+        })),
+        workspaceRoot.accessibleFolders().catch(() => null),
+        workspaceRoot.get().catch(() => null),
+        isAdmin
+          ? settingItems.list('browser').catch(() => ({ items: [] }))
+          : Promise.resolve({ items: [] as SettingItem[] }),
+      ])
       if (!alive) return
+      setLlm(llmRes)
+      if (acc) {
+        setFoldersEnabled(Boolean(acc.enabled))
+        setFolders(acc.folders ?? [])
+      }
+      if (root) {
+        setWorkspaceBound(Boolean(root.bound))
+        setWorkspaceLabel(root.displayPath || '')
+      }
+      const browserConfigured = (browserList.items ?? []).some((it) => it.enabled)
+      setBrowserReady(browserConfigured)
+
+      const complete = isOnboardingConfigComplete({
+        llmReady: Boolean(llmRes.ready),
+        fnos,
+        foldersEnabled: Boolean(acc?.enabled),
+        accessibleFolderCount: acc?.folders?.length ?? 0,
+        workspaceBound: Boolean(root?.bound),
+        isAdmin,
+        browserConfigured,
+      })
+      if (complete) {
+        markOnboardingDone(username)
+        return
+      }
       setOpen(true)
     })()
     return () => {
       alive = false
     }
-  }, [
-    auth.status,
-    username,
-    refreshLlm,
-    refreshFolders,
-    refreshBrowser,
-  ])
-
-  const stepIndex = STEPS.indexOf(step)
+  }, [auth.status, username, fnos, isAdmin])
 
   const llmDone = Boolean(llm?.ready)
   const foldersDone =
@@ -162,6 +194,15 @@ export function OnboardingWizard() {
     folders.length > 0 ||
     workspaceBound
   const browserDone = !isAdmin || browserReady
+
+  useEffect(() => {
+    if (!open || !username || isOnboardingDone(username)) return
+    if (!llmDone || !foldersDone || !browserDone) return
+    markOnboardingDone(username)
+    setOpen(false)
+  }, [open, username, llmDone, foldersDone, browserDone])
+
+  const stepIndex = STEPS.indexOf(step)
 
   const pickFolder = async () => {
     setBusy(true)
