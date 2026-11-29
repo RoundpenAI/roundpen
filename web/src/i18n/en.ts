@@ -15,7 +15,8 @@ export const en = {
   'nav.version': 'v{version}',
   'nav.language': 'Language',
   'nav.theme': 'Toggle dark mode',
-  'nav.feedback': 'Send feedback',
+  'nav.github': 'GitHub repository',
+  'nav.feedback': 'Feedback (Issues)',
 
   'login.subtitle': 'Sign in to your agent sandbox',
   'login.userLabel': 'Username or email',

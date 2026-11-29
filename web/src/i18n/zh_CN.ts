@@ -17,7 +17,8 @@ export const zh_CN: Record<MessageKey, string> = {
   'nav.version': 'v{version}',
   'nav.language': '语言',
   'nav.theme': '切换深色模式',
-  'nav.feedback': '问题反馈',
+  'nav.github': 'GitHub 仓库',
+  'nav.feedback': '反馈（Issues）',
 
   'login.subtitle': '登录你的 Agent 沙箱',
   'login.userLabel': '用户名或邮箱',

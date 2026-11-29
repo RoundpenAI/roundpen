@@ -29,14 +29,13 @@ import { useT } from '../i18n'
 import { pickUserDirectory } from '../lib/fnosPickFolder'
 import { isOnboardingDone, markOnboardingDone } from '../lib/onboarding'
 import { LlmSetupChooser } from './LlmSetupChooser'
+import { GITHUB_ISSUES_URL, GITHUB_REPO_URL } from '../lib/githubLinks'
 
 type StepKey = 'llm' | 'folders' | 'browser'
 
 const STEPS: StepKey[] = ['llm', 'folders', 'browser']
 
 const LLM_BIND_SLOTS = ['llm.default', 'llm.agent', 'llm.sysagent'] as const
-
-const GITHUB_REPO = 'https://github.com/RoundpenAI/roundpen'
 
 /**
  * First-run guide: model → folder grants → browser. 「完成」才记一次；
@@ -352,7 +351,7 @@ export function OnboardingWizard() {
           <Typography.Text type="tertiary" size="small">
             {t('onboarding.githubHint')}{' '}
             <a
-              href={GITHUB_REPO}
+              href={GITHUB_REPO_URL}
               target="_blank"
               rel="noopener noreferrer"
               style={{ color: 'var(--semi-color-link)' }}
@@ -361,7 +360,7 @@ export function OnboardingWizard() {
             </a>
             {' · '}
             <a
-              href={`${GITHUB_REPO}/issues`}
+              href={GITHUB_ISSUES_URL}
               target="_blank"
               rel="noopener noreferrer"
               style={{ color: 'var(--semi-color-link)' }}
