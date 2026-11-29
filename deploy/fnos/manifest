@@ -31,4 +31,4 @@ service_port          = 9527
 checkport             = true
 ctl_stop              = true
 disable_authorization_path = false
-changelog             = 内置免费模型按用户统计 token 用量；欢迎向导「接通大脑」不再重复展示 BYOK 卡片（下方可填自有 Key）。
+changelog             = 内置免费模型按用户统计 token 用量；欢迎向导精简 BYOK 布局并附 GitHub / Issues 链接。
