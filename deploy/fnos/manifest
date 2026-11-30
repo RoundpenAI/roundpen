@@ -31,4 +31,4 @@ service_port          = 9527
 checkport             = true
 ctl_stop              = true
 disable_authorization_path = false
-changelog             = 无用户可见变更（修复 code-agent 镜像 CI 构建 apt 源）。
+changelog             = 会话页滚动时不再闪动：问题吸顶改为独立指示条，不再折叠消息气泡。
