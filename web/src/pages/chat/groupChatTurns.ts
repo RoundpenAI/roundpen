@@ -5,8 +5,8 @@ function isClearDivider(message: SemiChatMessage): boolean {
 }
 
 /**
- * Split a flat Semi dialogue list into Q&A turns so each turn can own its
- * sticky user question. A new turn starts at every user message after one
+ * Split a flat Semi dialogue list into Q&A turns (one user bubble cluster per
+ * turn). A new turn starts at every user message after one
  * already appears in the current turn; /clear dividers flush and stand alone.
  */
 export function groupChatTurns(chats: SemiChatMessage[]): SemiChatMessage[][] {

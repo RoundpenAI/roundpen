@@ -2,9 +2,11 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   type ComponentProps,
   type RefObject,
 } from 'react'
+import { createPortal } from 'react-dom'
 import { AIChatDialogue } from '@douyinfe/semi-ui-19'
 import type { SemiChatMessage } from '../lib/semiChatAdapter'
 import { groupChatTurns } from '../pages/chat/groupChatTurns'
@@ -20,10 +22,30 @@ type Props = {
 
 const STUCK_TOP_SLACK_PX = 2
 
+const USER_QUESTION_ROW_SELECTOR =
+  '.semi-ai-chat-dialogue-wrapper:has(> .semi-ai-chat-dialogue-container-right)'
+
+function userMessagePlainText(turn: SemiChatMessage[]): string {
+  const user = turn.find((m) => m.role === 'user')
+  if (!user) return ''
+  const c = user.content
+  if (typeof c === 'string') return c
+  if (!Array.isArray(c)) return ''
+  return c
+    .map((item) => {
+      if (item?.type !== 'message' || !item.content) return ''
+      return item.content.map((p) => p.text ?? '').join('')
+    })
+    .join('\n')
+}
+
+function oneLinePreview(text: string): string {
+  return text.replace(/\s+/g, ' ').trim()
+}
+
 /**
- * One AIChatDialogue per Q&A turn so sticky user questions are contained by
- * the turn box — when the turn scrolls away, the question leaves with it
- * instead of stacking under the next sticky header.
+ * One AIChatDialogue per Q&A turn. A floating bar on the pane (not in the scroll
+ * list) echoes the active user question when it scrolls above the viewport.
  */
 export function ChatTurnList({
   chats,
@@ -33,54 +55,67 @@ export function ChatTurnList({
 }: Props) {
   const turns = useMemo(() => groupChatTurns(chats), [chats])
   const listRef = useRef<HTMLDivElement>(null)
+  const indicatorRef = useRef<HTMLDivElement>(null)
+  const [overlayHost, setOverlayHost] = useState<HTMLElement | null>(null)
+
+  useLayoutEffect(() => {
+    setOverlayHost(scrollRootRef.current?.parentElement ?? null)
+  }, [scrollRootRef])
 
   useLayoutEffect(() => {
     const root = scrollRootRef.current
     const list = listRef.current
-    if (!root || !list) return
+    const indicator = indicatorRef.current
+    if (!root || !list || !indicator) return
 
-    const syncStuck = () => {
+    const syncIndicator = () => {
       const rootTop = root.getBoundingClientRect().top
-      for (const turn of list.querySelectorAll<HTMLElement>('.chat-turn')) {
-        const sticky = turn.querySelector<HTMLElement>(
-          '.semi-ai-chat-dialogue-wrapper:has(> .semi-ai-chat-dialogue-container-right)',
-        )
-        if (!sticky) {
-          turn.classList.remove('is-stuck')
-          continue
-        }
-        const rect = sticky.getBoundingClientRect()
-        // Pinned when the sticky row's top sits on the scrollport top and the
-        // row is still visible. Unrelated to turn preamble length.
-        const stuck =
-          rect.top <= rootTop + STUCK_TOP_SLACK_PX &&
-          rect.bottom > rootTop + STUCK_TOP_SLACK_PX
-        turn.classList.toggle('is-stuck', stuck)
-      }
+      let preview: string | null = null
+      const turnEls = list.querySelectorAll<HTMLElement>('.chat-turn')
+      turnEls.forEach((turnEl, i) => {
+        const userRow = turnEl.querySelector<HTMLElement>(USER_QUESTION_ROW_SELECTOR)
+        if (!userRow) return
+        const rect = userRow.getBoundingClientRect()
+        if (rect.top >= rootTop + STUCK_TOP_SLACK_PX) return
+        const plain = oneLinePreview(userMessagePlainText(turns[i] ?? []))
+        if (plain) preview = plain
+      })
+      const show = Boolean(preview)
+      indicator.hidden = !show
+      indicator.setAttribute('aria-hidden', show ? 'false' : 'true')
+      indicator.textContent = preview ?? ''
     }
 
-    syncStuck()
-    root.addEventListener('scroll', syncStuck, { passive: true })
-    window.addEventListener('resize', syncStuck)
+    syncIndicator()
+    root.addEventListener('scroll', syncIndicator, { passive: true })
+    window.addEventListener('resize', syncIndicator)
     return () => {
-      root.removeEventListener('scroll', syncStuck)
-      window.removeEventListener('resize', syncStuck)
+      root.removeEventListener('scroll', syncIndicator)
+      window.removeEventListener('resize', syncIndicator)
     }
-  }, [turns, scrollRootRef])
+  }, [turns, scrollRootRef, overlayHost])
 
   return (
-    <div ref={listRef} className="chat-turns">
-      {turns.map((turn, i) => (
-        <div key={turn[0]?.id ?? `turn-${i}`} className="chat-turn">
-          <AIChatDialogue
-            align="leftRight"
-            mode="userBubble"
-            chats={turn}
-            roleConfig={roleConfig}
-            dialogueRenderConfig={dialogueRenderConfig}
-          />
-        </div>
-      ))}
-    </div>
+    <>
+      {overlayHost
+        ? createPortal(
+            <div ref={indicatorRef} className="chat-stuck-question-bar" hidden />,
+            overlayHost,
+          )
+        : null}
+      <div ref={listRef} className="chat-turns">
+        {turns.map((turn, i) => (
+          <div key={turn[0]?.id ?? `turn-${i}`} className="chat-turn">
+            <AIChatDialogue
+              align="leftRight"
+              mode="userBubble"
+              chats={turn}
+              roleConfig={roleConfig}
+              dialogueRenderConfig={dialogueRenderConfig}
+            />
+          </div>
+        ))}
+      </div>
+    </>
   )
 }
