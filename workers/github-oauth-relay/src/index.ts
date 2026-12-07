@@ -85,9 +85,15 @@ async function llm(req: Request, env: Env): Promise<Response> {
     registerPerIPPerDay: Number(env.LLM_REGISTER_PER_IP_PER_DAY || '20'),
     llmAuth: true,
   })
-  const limit = Number(env.LLM_REQUESTS_PER_HOUR || '120')
+  const limit = Number(
+    env.LLM_SESSIONS_PER_INSTALL ||
+      env.LLM_REQUESTS_PER_DAY ||
+      env.LLM_REQUESTS_PER_HOUR ||
+      '100',
+  )
+  const quotaUnit = (req.headers.get('X-Roundpen-Quota-Unit') || '').trim()
   if (limit > 0) {
-    const rate = await installFetch(env, '/rate', { installId: inst.installId, limit })
+    const rate = await installFetch(env, '/rate', { installId: inst.installId, limit, quotaUnit })
     if (rate.status === 429) {
       return new Response('free quota exceeded', {
         status: 429,

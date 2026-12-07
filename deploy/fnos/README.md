@@ -15,7 +15,7 @@
 
 ### 模型
 
-装好即可对话，内置免费模型会自动启用，不用先配 Key。额度用尽（或频繁 429）再到 **系统管理 → LLM 网关** 填自己的 OpenAI / Anthropic 兼容上游。实现细节见 [docs/free-llm-token.md](../../docs/free-llm-token.md)。
+装好即可对话，内置免费模型会自动启用，每台设备累计 100 次会话体验，不用先配 Key。额度用尽再到 **系统管理 → LLM 网关** 填自己的 OpenAI / Anthropic 兼容上游。实现细节见 [docs/free-llm-token.md](../../docs/free-llm-token.md)。
 
 ### 用户文件（「我的文件」，不是「应用文件」）
 

@@ -16,7 +16,11 @@ export interface Env {
   LLM_UPSTREAM_API_KEY?: string
   /** Upstream model id when NAS sends roundpen-free. */
   LLM_UPSTREAM_MODEL?: string
-  /** Max FREE chat requests per install_id per hour. */
+  /** Max FREE session units per install_id for the life of the device (distinct X-Roundpen-Quota-Unit). */
+  LLM_SESSIONS_PER_INSTALL?: string
+  /** @deprecated per-day limit; use LLM_SESSIONS_PER_INSTALL */
+  LLM_REQUESTS_PER_DAY?: string
+  /** @deprecated */
   LLM_REQUESTS_PER_HOUR?: string
   /** Max new TOFU registrations per client IP per UTC day. */
   LLM_REGISTER_PER_IP_PER_DAY?: string

@@ -75,7 +75,7 @@ func SeedFree(ctx context.Context, cat *settingitems.Catalog, env FreeEnv) error
 		Kind:        settingitems.KindLLM,
 		ID:          FreeItemID,
 		Name:        "Roundpen FREE",
-		Description: "Built-in free cloud entry (rate-limited). Uses this install's signed identity.",
+		Description: "Built-in free cloud entry (100 sessions per device, lifetime). Uses this install's signed identity.",
 		Enabled:     true,
 		Config: map[string]any{
 			"protocol":     ProtocolOpenAI,

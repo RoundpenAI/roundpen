@@ -347,7 +347,7 @@ func relayHeaderAllowed(name string) bool {
 	case "accept", "accept-language", "content-type", "content-length",
 		"anthropic-version", "anthropic-beta", "anthropic-dangerous-direct-browser-access",
 		"openai-beta", "openai-organization", "openai-project",
-		"x-request-id", "x-roundpen-user":
+		"x-request-id", "x-roundpen-user", "x-roundpen-quota-unit":
 		return true
 	default:
 		return false

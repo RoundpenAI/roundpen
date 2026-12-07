@@ -339,6 +339,10 @@ func (a *Agent) SteerSession(sid, text string) error {
 
 func (a *Agent) turn(ctx context.Context, s *session, userText string) error {
 	sid := s.id
+	quotaUnit, err := newQuotaUnit()
+	if err != nil {
+		return err
+	}
 	messages := a.buildPromptMessages(ctx, userText)
 	// Steers that arrived before this turn started are already part of the
 	// replay above (they were persisted); keep only ones delivered from here on.
@@ -364,6 +368,7 @@ func (a *Agent) turn(ctx context.Context, s *session, userText string) error {
 			if u := strings.TrimSpace(a.deps.Actor.Username); u != "" {
 				cfg.UserID = u
 			}
+			cfg.QuotaUnitID = quotaUnit
 			cfg.OnUsage = func(u TokenUsage) {
 				a.mu.Lock()
 				a.tokensUsed += u.Total
@@ -840,6 +845,14 @@ func randomID() string {
 	var b [8]byte
 	_, _ = rand.Read(b[:])
 	return hex.EncodeToString(b[:])
+}
+
+func newQuotaUnit() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b[:]), nil
 }
 
 // LoopbackBase turns an HTTP listen addr into a loopback URL.

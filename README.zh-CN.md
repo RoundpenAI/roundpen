@@ -35,7 +35,7 @@ docker compose up -d --build
 
 ### 飞牛 fnOS
 
-装 `.fpk`，见 [deploy/fnos/README.md](deploy/fnos/README.md)。飞牛登录后可直接用内置免费模型；额度用尽再到 **系统管理 → LLM 网关** 填自己的 Key。
+装 `.fpk`，见 [deploy/fnos/README.md](deploy/fnos/README.md)。飞牛登录后可直接用内置免费模型（每台设备累计 100 次会话）；额度用尽再到 **系统管理 → LLM 网关** 填自己的 Key。
 
 ### 本机开发
 

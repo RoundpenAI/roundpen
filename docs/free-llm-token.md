@@ -40,8 +40,12 @@ relaying to the `roundpen-free` provider (`authMode=install_identity`).
 4. Later requests: if the presented public key matches, verify
    `Ed25519-Verify(pub, message, sig)`. If the key differs (NAS reinstall/wipe),
    accept the new key, increment `reinstallCount` for that `install_id`, then verify.
-5. Rate-limit by `install_id` (and optionally IP). Return HTTP 429 when over quota;
-   Roundpen surfaces that to the UI as a cue to switch to BYOK.
+5. Rate-limit by `install_id` for the life of the device (default **100**
+   distinct quota units, no daily reset). Requests may carry
+   `X-Roundpen-Quota-Unit`; repeats of the same unit in one assistant turn
+   (tool loops) count once. Without the header, each `chat/completions` call
+   counts separately. Return HTTP 429 when over quota; Roundpen surfaces that
+   to the UI as a cue to switch to BYOK.
 6. Parse upstream `usage` from each completion and accumulate token totals:
    - Cloud Worker: per `install_id`, and per `X-Roundpen-User` when present.
    - NAS `llmgw` relay: per transaction row plus running totals in
