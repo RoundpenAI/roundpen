@@ -19,7 +19,7 @@ var ErrLLMNotConfigured = errors.New("LLM 尚未配置：请到「系统管理 �
 // ErrFreeQuotaExceeded is returned when the built-in FREE upstream rate-limits
 // the install (HTTP 429). Surfaces a BYOK cue pointing at system admin, not
 // personal settings.
-var ErrFreeQuotaExceeded = errors.New("免费额度已用尽或请求过于频繁：请到「系统管理 → 模型配置」添加自己的 API Key（BYOK）并设为默认")
+var ErrFreeQuotaExceeded = errors.New("本设备免费 100 次会话体验已用尽：请到「系统管理 → 模型配置」添加自己的 API Key（BYOK）并设为默认")
 
 // ErrInstallAuthFailed is returned when the FREE cloud entry rejects this
 // install's rp1 identity (HTTP 401 — bad/expired token, missing pubkey header,
@@ -36,6 +36,9 @@ type LLMConfig struct {
 	HTTPClient   *http.Client
 	// UserID is sent as X-Roundpen-User on relayed FREE completions for per-user accounting.
 	UserID string
+	// QuotaUnitID is sent as X-Roundpen-Quota-Unit so tool-loop completions in one
+	// user turn share a single FREE daily session slot.
+	QuotaUnitID string
 	// OnUsage is called once per completion when the upstream reports token usage.
 	OnUsage func(TokenUsage)
 }
@@ -216,6 +219,9 @@ func (c LLMConfig) chatStreamOnce(ctx context.Context, url string, body []byte, 
 	}
 	if u := strings.TrimSpace(c.UserID); u != "" {
 		req.Header.Set("X-Roundpen-User", u)
+	}
+	if q := strings.TrimSpace(c.QuotaUnitID); q != "" {
+		req.Header.Set("X-Roundpen-Quota-Unit", q)
 	}
 	resp, err := c.streamClient().Do(req)
 	if err != nil {

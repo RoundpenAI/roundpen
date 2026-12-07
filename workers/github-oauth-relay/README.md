@@ -64,13 +64,13 @@ Content-Type: application/json
 {"model":"roundpen-free","messages":[{"role":"user","content":"hi"}],"stream":true}
 ```
 
-Worker 把 `roundpen-free` 映射成上游模型（默认 `openrouter/free`），按 `install_id` 限流（默认 120 次/小时），超限 HTTP 429。每次完成会从 SSE/JSON 里解析 `usage`，在 Install DO 里按 `install_id` 累加 token；若带了 `X-Roundpen-User` 还会按用户再记一份（与 NAS 侧 `/v1/me/free-usage` 对齐）。密钥：
+Worker 把 `roundpen-free` 映射成上游模型（默认 `openrouter/free`），按 `install_id` 限流（默认 **100 次/设备**，终身累计、不按天重置）。NAS 控制面助手会在一轮对话里带上相同的 `X-Roundpen-Quota-Unit`，同一轮的多次 tool 补全不重复扣次；无该头时按每次 `chat/completions` 计 1 次。超限 HTTP 429。每次完成会从 SSE/JSON 里解析 `usage`，在 Install DO 里按 `install_id` 累加 token；若带了 `X-Roundpen-User` 还会按用户再记一份（与 NAS 侧 `/v1/me/free-usage` 对齐）。密钥：
 
 ```bash
 npx wrangler secret put LLM_UPSTREAM_API_KEY   # OpenRouter 等
 ```
 
-可选 vars：`LLM_UPSTREAM_BASE`、`LLM_UPSTREAM_MODEL`、`LLM_REQUESTS_PER_HOUR`、`LLM_REGISTER_PER_IP_PER_DAY`。
+可选 vars：`LLM_UPSTREAM_BASE`、`LLM_UPSTREAM_MODEL`、`LLM_SESSIONS_PER_INSTALL`（兼容旧按日/按小时 vars）、`LLM_REGISTER_PER_IP_PER_DAY`。
 
 控制面用 `ROUNDPEN_OAUTH_RELAY` 指向这个 origin（未设置时默认 `https://auth.eaxi.com`，`off` 关闭）。`ROUNDPEN_GITHUB_OAUTH_RELAY` 仍作为旧别名。这不是登录方式：已登录用户授权之后，令牌进该用户自己的身份或 Google grant。用户自己配了 GitHub App 或 Google Client 时，官方中转让路。
 

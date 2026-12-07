@@ -31,7 +31,7 @@ const cardStyle: CSSProperties = {
 function modeLabel(mode: string | undefined): string {
   switch (mode) {
     case 'free':
-      return '当前：免费试用（FREE）'
+      return '当前：免费 100 次会话体验（FREE）'
     case 'byok':
       return '当前：自有 API Key（BYOK）'
     default:
@@ -120,8 +120,8 @@ export function LlmSetupChooser({
           </Typography.Title>
           <Typography.Text type="secondary">
             {hideByokCard
-              ? '可先启用免费试用（按安装身份限频）。'
-              : '选择免费试用（有频率限制），或使用自己的 API Key（推荐生产）。'}
+              ? '可先启用免费 100 次会话体验（每台设备累计）。'
+              : '选择免费 100 次会话体验，或使用自己的 API Key（推荐生产）。'}
           </Typography.Text>
         </>
       )}
@@ -147,9 +147,9 @@ export function LlmSetupChooser({
           }}
         >
           <div style={cardStyle}>
-            <Typography.Text strong>免费试用</Typography.Text>
+            <Typography.Text strong>免费 100 次会话体验</Typography.Text>
             <Typography.Text type="tertiary" size="small">
-              走 Roundpen 云端入口，按安装身份限频。适合快速体验；额度用尽时请改用自己的 Key。
+              走 Roundpen 云端入口，每台设备累计 100 次会话（你发一条到助手完整回复为一轮，中途 tool 不额外扣次，不按天重置）。用尽后请改用自己的 Key。
             </Typography.Text>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
               {alreadyFree ? (

@@ -1,3 +1,4 @@
+import { nextRateCount } from './rate'
 import { decideTofu } from './tofu'
 import type { Ticket } from './types'
 
@@ -172,31 +173,38 @@ export class InstallDO {
     return json({ ok: true, install: installTotals, user: userTotals })
   }
 
-  /** Sliding hour bucket: {installId, limit} → allow or 429. */
+  /** Lifetime per install_id: distinct quota units (or each HTTP call without a unit). */
   private async rate(req: Request): Promise<Response> {
     const body = (await req.json().catch(() => null)) as {
       installId?: string
       limit?: number
+      quotaUnit?: string
     } | null
     const installId = (body?.installId || '').trim()
     const limit = Number(body?.limit || 0)
+    const quotaUnit = (body?.quotaUnit || '').trim()
     if (!installId || limit <= 0) {
       return json({ error: 'installId and positive limit required' }, 400)
     }
-    const hour = new Date().toISOString().slice(0, 13) // YYYY-MM-DDTHH
-    const key = `rl:${installId}:${hour}`
-    const n = (await this.ctx.storage.get<number>(key)) || 0
-    if (n >= limit) {
+    const countKey = `rl:${installId}`
+    const n = (await this.ctx.storage.get<number>(countKey)) || 0
+    let unitAlreadySeen = false
+    if (quotaUnit) {
+      const unitKey = `rlu:${installId}:${quotaUnit.slice(0, 128)}`
+      unitAlreadySeen = (await this.ctx.storage.get<boolean>(unitKey)) === true
+    }
+    const step = nextRateCount(n, limit, quotaUnit, unitAlreadySeen)
+    if (!step.allowed) {
       return json({ error: 'free quota exceeded', used: n, limit }, 429)
     }
-    await this.ctx.storage.put(key, n + 1)
-    // Expire roughly after the hour window (+skew).
-    try {
-      await this.ctx.storage.setAlarm(Date.now() + 2 * 60 * 60 * 1000)
-    } catch {
-      /* alarm optional */
+    if (step.markUnit) {
+      const unitKey = `rlu:${installId}:${quotaUnit.slice(0, 128)}`
+      await this.ctx.storage.put(unitKey, true)
     }
-    return json({ ok: true, used: n + 1, limit })
+    if (step.count !== n) {
+      await this.ctx.storage.put(countKey, step.count)
+    }
+    return json({ ok: true, used: step.count, limit, deduped: step.allowed && !step.markUnit && step.count === n })
   }
 
   /** Maintainer: drop stored pubkey so the next request re-registers (reinstall count kept). */
