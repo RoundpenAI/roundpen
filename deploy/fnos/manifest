@@ -31,4 +31,8 @@ service_port          = 9527
 checkport             = true
 ctl_stop              = true
 disable_authorization_path = false
+<<<<<<< HEAD
 changelog             = 免费模型改为每台设备累计 100 次会话体验；你发一条到助手完整回复算一轮，中途 tool 不额外扣次。
+=======
+changelog             = 会话页滚动时不再闪动：问题吸顶改为独立指示条，不再折叠消息气泡。
+>>>>>>> origin/master
