@@ -41,8 +41,6 @@ if [ ! -f "${ENVFILE}" ]; then
         echo "ROUNDPEN_HTTP_ADDR=:${PORT}"
         echo "ROUNDPEN_BACKEND=docker"
         echo "ROUNDPEN_BOOTSTRAP_ADMIN=true"
-        echo "ROUNDPEN_BOOTSTRAP_ADMIN_PASSWORD=RoundpenAdmin1"
-        echo "ROUNDPEN_BOOTSTRAP_ADMIN_PIN_PASSWORD=true"
         echo "ROUNDPEN_IM_ENABLED=true"
         echo "ROUNDPEN_IM_DATA_DIR=${TRIM_PKGVAR}/data/im"
         echo "ROUNDPEN_AGENT_IMAGE=ghcr.io/roundpenai/code-agent:0.1.0"
@@ -68,9 +66,23 @@ append_env_if_missing() { # append_env_if_missing <KEY> <VALUE>
 append_env_if_missing ROUNDPEN_FNOS_GATEWAY_SOCKET "${TRIM_APPDEST}/app.sock"
 append_env_if_missing ROUNDPEN_FNOS_GATEWAY_PREFIX "/app/roundpen"
 append_env_if_missing ROUNDPEN_BROWSER_IMAGE "ghcr.io/browserless/chrome:v2.56.7"
-append_env_if_missing ROUNDPEN_BOOTSTRAP_ADMIN_PASSWORD "RoundpenAdmin1"
-append_env_if_missing ROUNDPEN_BOOTSTRAP_ADMIN_PIN_PASSWORD "true"
 append_env_if_missing ROUNDPEN_IM_DATA_DIR "${TRIM_PKGVAR}/data/im"
+
+# Drop published default admin secrets left by older packages so the next
+# roundpend start can rotate the password instead of pinning it again.
+scrub_insecure_bootstrap_env() {
+    local tmp
+    [ -f "${ENVFILE}" ] || return 0
+    tmp="$(mktemp)"
+    # shellcheck disable=SC2016
+    awk '
+      BEGIN { FS="=" }
+      $1 == "ROUNDPEN_BOOTSTRAP_ADMIN_PASSWORD" && $2 == "RoundpenAdmin1" { next }
+      $1 == "ROUNDPEN_BOOTSTRAP_ADMIN_PIN_PASSWORD" && ($2 == "true" || $2 == "1" || $2 == "yes") { next }
+      { print }
+    ' "${ENVFILE}" > "${tmp}" && mv "${tmp}" "${ENVFILE}"
+}
+scrub_insecure_bootstrap_env
 
 export ROUNDPEN_PG0_BIN="${BIN_DIR}/pg0"
 export ROUNDPEN_ENSURE_PG0_ENV_FILE="${ENVFILE}"

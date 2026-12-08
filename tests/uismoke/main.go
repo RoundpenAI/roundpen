@@ -93,7 +93,7 @@ func main() {
 	var pluginMu sync.Mutex
 	selfHostedGit := false
 	mux := http.NewServeMux()
-	auth.Mount(mux, users, sessions, func() bool { return false }, "")
+	auth.Mount(mux, users, sessions, func() bool { return false })
 	(&envapi.Handler{
 		Envs:  envs,
 		Users: users,

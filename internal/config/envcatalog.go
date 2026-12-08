@@ -95,14 +95,14 @@ func EnvCatalog(cfg *Config) []EnvVar {
 		},
 		{
 			Name: "ROUNDPEN_BOOTSTRAP_ADMIN_PASSWORD", Group: "core", Secret: true,
-			Hint:   "Initial admin password when the account has none.",
-			HintZh: "管理员尚无密码时的初始密码。",
+			Hint:   "Initial admin password when the account has none. Leave empty in production (random → credentials file). Never use a password published in docs or UI.",
+			HintZh: "管理员尚无密码时的初始密码。生产环境请留空（随机写入 credentials 文件）。勿使用文档/界面公开过的密码。",
 			value:  func(c *Config) string { return maskNonEmpty(c.BootstrapAdminPassword) },
 		},
 		{
 			Name: "ROUNDPEN_BOOTSTRAP_ADMIN_PIN_PASSWORD", Group: "core", Default: "false",
-			Hint:   "When true with a bootstrap password, restore that password on every boot (local dev).",
-			HintZh: "与引导密码一起开启时，每次启动重置为该密码（本地开发用）。",
+			Hint:   "When true with a bootstrap password, restore that password on every boot (local make-dev only).",
+			HintZh: "与引导密码一起开启时，每次启动重置为该密码（仅本地 make-dev）。",
 			value:  func(c *Config) string { return boolStr(c.BootstrapAdminPinPassword) },
 		},
 		{

@@ -83,7 +83,9 @@ OAuth 回调不经过该限流器（不涉及凭据猜测，state 单次使用�
 
 ## Bootstrap
 
-首次启动若 `admin` 没有密码，日志会打印 `admin initial password (change immediately)`。请立刻用 `POST /v1/auth/password` 改密。
+首次启动若 `admin` 没有密码，会生成随机密码并写入 `$ROUNDPEN_DATA_ROOT/bootstrap-admin-credentials.txt`（0600）；日志只提示文件路径，不会打印明文。请立刻用 `POST /v1/auth/password` 改密。
+
+历史上曾在 fnOS 包里固定并 PIN `RoundpenAdmin1`，且登录页通过 `GET /v1/auth/bootstrap-hint` 回传明文。现已废弃：该公开默认密码会在启动时被轮换；`bootstrap-hint` 只返回版本与 `authMode`，不再返回账号密码。
 
 `ROUNDPEN_API_KEY` 若已设置，会作为 admin 的 API Key（与旧的全局 key 行为兼容：同一把 key 仍可调用控制面）。
 

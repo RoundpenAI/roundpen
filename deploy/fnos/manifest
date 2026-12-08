@@ -9,7 +9,7 @@ desc                  = """
 额度用尽或需要更强模型时，到 <b>系统管理 → LLM 网关</b> 接自己的 OpenAI / Anthropic 兼容上游。</p>
 <p><font color="#0F766E"><b>登录说明</b></font><br/>
 桌面入口用当前飞牛账号打开（管理员即应用管理员），无需单独密码。<br/>
-控制台直连（端口 9527 / API / 移动端）固定账号：<b>admin</b> / <b>RoundpenAdmin1</b>。</p>
+控制台直连（端口 9527 / API / 移动端）账号为 <b>admin</b>，初始密码仅写在 NAS 本机 <code>data/bootstrap-admin-credentials.txt</code>（0600），不会出现在商店说明或登录页。</p>
 <p><font color="#0F766E"><b>能做什么</b></font></p>
 <p>
 · <b>多助手</b>：各自设定与会话，按场景分开用<br/>
@@ -31,4 +31,4 @@ service_port          = 9527
 checkport             = true
 ctl_stop              = true
 disable_authorization_path = false
-changelog             = 免费模型每台设备累计 100 次会话体验（一轮含 tool 不重复扣次）；会话页吸顶改为独立指示条，滚动不再闪动。
+changelog             = 安全修复：取消公开固定管理员密码与登录页明文展示；升级后自动轮换旧默认密码，初始口令仅写在 NAS 本机 credentials 文件。

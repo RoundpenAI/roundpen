@@ -28,8 +28,6 @@ export const auth = {
     }),
   bootstrapHint: () =>
     api<{
-      username?: string
-      password?: string
       authMode?: string
       /** Link-time / ROUNDPEN_VERSION release string (e.g. 0.4.7). */
       version?: string

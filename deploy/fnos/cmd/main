@@ -69,7 +69,16 @@ do_start() {
     export ROUNDPEN_HTTP_ADDR=":${PORT}"
     export ROUNDPEN_BACKEND="${ROUNDPEN_BACKEND:-docker}"
     export ROUNDPEN_BOOTSTRAP_ADMIN="${ROUNDPEN_BOOTSTRAP_ADMIN:-true}"
-    export ROUNDPEN_BOOTSTRAP_ADMIN_PASSWORD="${ROUNDPEN_BOOTSTRAP_ADMIN_PASSWORD:-RoundpenAdmin1}"
+    # Never default a published admin password. Empty → roundpend generates
+    # (or rotates RoundpenAdmin1 leftovers) into bootstrap-admin-credentials.txt.
+    if [ "${ROUNDPEN_BOOTSTRAP_ADMIN_PASSWORD:-}" = "RoundpenAdmin1" ]; then
+        unset ROUNDPEN_BOOTSTRAP_ADMIN_PASSWORD
+    fi
+    if [ "${ROUNDPEN_BOOTSTRAP_ADMIN_PIN_PASSWORD:-}" = "true" ] \
+        || [ "${ROUNDPEN_BOOTSTRAP_ADMIN_PIN_PASSWORD:-}" = "1" ] \
+        || [ "${ROUNDPEN_BOOTSTRAP_ADMIN_PIN_PASSWORD:-}" = "yes" ]; then
+        unset ROUNDPEN_BOOTSTRAP_ADMIN_PIN_PASSWORD
+    fi
     export ROUNDPEN_IM_ENABLED="${ROUNDPEN_IM_ENABLED:-true}"
     export ROUNDPEN_IM_DATA_DIR="${ROUNDPEN_IM_DATA_DIR:-${TRIM_PKGVAR}/data/im}"
     export ROUNDPEN_AGENT_IMAGE="${ROUNDPEN_AGENT_IMAGE:-ghcr.io/roundpenai/code-agent:0.1.0}"
@@ -91,14 +100,20 @@ do_start() {
     load_env
     ensure_pkgvar_perms || true
 
-    # Persist the runtime env for restarts and upgrades.
+    # Persist the runtime env for restarts and upgrades. Omit empty / scrubbed
+    # bootstrap password vars so upgrades cannot reintroduce RoundpenAdmin1.
     {
         echo "DATABASE_URL=${DATABASE_URL}"
         echo "ROUNDPEN_DATA_ROOT=${ROUNDPEN_DATA_ROOT}"
         echo "ROUNDPEN_HTTP_ADDR=${ROUNDPEN_HTTP_ADDR}"
         echo "ROUNDPEN_BACKEND=${ROUNDPEN_BACKEND}"
         echo "ROUNDPEN_BOOTSTRAP_ADMIN=${ROUNDPEN_BOOTSTRAP_ADMIN}"
-        echo "ROUNDPEN_BOOTSTRAP_ADMIN_PASSWORD=${ROUNDPEN_BOOTSTRAP_ADMIN_PASSWORD}"
+        if [ -n "${ROUNDPEN_BOOTSTRAP_ADMIN_PASSWORD:-}" ]; then
+            echo "ROUNDPEN_BOOTSTRAP_ADMIN_PASSWORD=${ROUNDPEN_BOOTSTRAP_ADMIN_PASSWORD}"
+        fi
+        if [ -n "${ROUNDPEN_BOOTSTRAP_ADMIN_PIN_PASSWORD:-}" ]; then
+            echo "ROUNDPEN_BOOTSTRAP_ADMIN_PIN_PASSWORD=${ROUNDPEN_BOOTSTRAP_ADMIN_PIN_PASSWORD}"
+        fi
         echo "ROUNDPEN_IM_ENABLED=${ROUNDPEN_IM_ENABLED}"
         echo "ROUNDPEN_IM_DATA_DIR=${ROUNDPEN_IM_DATA_DIR}"
         echo "ROUNDPEN_AGENT_IMAGE=${ROUNDPEN_AGENT_IMAGE}"

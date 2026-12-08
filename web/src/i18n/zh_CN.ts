@@ -37,10 +37,8 @@ export const zh_CN: Record<MessageKey, string> = {
   'login.subtitle': '登录你的 Agent 沙箱',
   'login.userLabel': '用户名或邮箱',
   'login.passwordLabel': '密码',
-  'login.defaultCreds':
-    '首次安装默认账号 {user} / {password}。登录后请尽快修改密码。',
-  'login.defaultCredsFnos':
-    '控制台直连（:9527 / API）默认账号 {user} / {password}。桌面入口用飞牛账号登录，无需单独的 Roundpen 密码。',
+  'login.fnosDirectHint':
+    '桌面入口用飞牛账号打开即可。直连 :9527 的 admin 密码写在 NAS 上 data/bootstrap-admin-credentials.txt（仅本机可读），不会出现在登录页。',
   'login.submit': '登录',
   'login.failed': '登录失败',
   'login.orContinue': '或使用以下方式继续',
