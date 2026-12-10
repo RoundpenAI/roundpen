@@ -83,15 +83,51 @@ func BootstrapAdmin(ctx context.Context, users storage.UserStore, configuredKey,
 	return ensureAdminPassword(ctx, users, adminUser, configuredPassword, credFile, pinPassword, logger)
 }
 
-func ensureAdminPassword(ctx context.Context, users storage.UserStore, user *storage.User, configuredPassword, credFile string, pinPassword bool, logger *slog.Logger) error {
-	if configuredPassword != "" {
-		if pinPassword {
-			return pinAdminPassword(ctx, users, user, configuredPassword, logger)
+// publishedDefaultPasswords were shipped in fnOS packages / store copy and must
+// never remain usable on a reachable :9527 console.
+var publishedDefaultPasswords = []string{
+	"RoundpenAdmin1",
+}
+
+func isPublishedDefaultPassword(plain string) bool {
+	for _, known := range publishedDefaultPasswords {
+		if plain == known {
+			return true
 		}
+	}
+	return false
+}
+
+func matchesPublishedDefault(hash string) bool {
+	if hash == "" {
+		return false
+	}
+	for _, known := range publishedDefaultPasswords {
+		if CheckPassword(hash, known) {
+			return true
+		}
+	}
+	return false
+}
+
+func ensureAdminPassword(ctx context.Context, users storage.UserStore, user *storage.User, configuredPassword, credFile string, pinPassword bool, logger *slog.Logger) error {
+	// Local make-dev may pin a known password; packaged installs must not.
+	if pinPassword && configuredPassword != "" {
+		return pinAdminPassword(ctx, users, user, configuredPassword, logger)
+	}
+	// Ignore published defaults when they appear as a one-shot bootstrap value
+	// (upgrade leftovers in roundpend.env). Force random generation / rotation.
+	if isPublishedDefaultPassword(configuredPassword) {
+		configuredPassword = ""
+	}
+	if configuredPassword != "" {
 		if user.PasswordHash == "" {
 			return setInitialPassword(ctx, users, user, configuredPassword, logger)
 		}
 		return nil
+	}
+	if matchesPublishedDefault(user.PasswordHash) {
+		return rotateAdminPassword(ctx, users, user, credFile, logger)
 	}
 	plain, generated, err := EnsurePassword(ctx, users, user)
 	if err != nil {
@@ -105,6 +141,32 @@ func ensureAdminPassword(ctx context.Context, users storage.UserStore, user *sto
 		logger.Warn("admin initial password generated (change immediately)",
 			slog.String("credentials_file", credFile))
 	}
+	return nil
+}
+
+// rotateAdminPassword replaces a published default password with a random one
+// and records the new secret in credFile (0600).
+func rotateAdminPassword(ctx context.Context, users storage.UserStore, user *storage.User, credFile string, logger *slog.Logger) error {
+	plain, err := randomPassword(16)
+	if err != nil {
+		return err
+	}
+	hash, err := HashPassword(plain)
+	if err != nil {
+		return err
+	}
+	user.PasswordHash = hash
+	if user.AuthProvider == "" {
+		user.AuthProvider = "local"
+	}
+	if err := users.Upsert(ctx, *user); err != nil {
+		return err
+	}
+	if err := appendCredFile(credFile, "admin initial password: "+plain); err != nil {
+		return err
+	}
+	logger.Warn("rotated published default admin password (change after first sign-in)",
+		slog.String("credentials_file", credFile))
 	return nil
 }
 

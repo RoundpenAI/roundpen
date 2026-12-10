@@ -29,12 +29,11 @@ type SessionHandler struct {
 	users             storage.UserStore
 	sessions          storage.SessionStore
 	allowRegistration func() bool
-	bootstrapPassword string // when set, LoginHint may reveal it while still matching
 	limiter           *loginLimiter
 }
 
 // NewSessionHandler constructs a session handler. Public registration is off when allowRegistration is nil.
-func NewSessionHandler(users storage.UserStore, sessions storage.SessionStore, allowRegistration func() bool, bootstrapPassword string) *SessionHandler {
+func NewSessionHandler(users storage.UserStore, sessions storage.SessionStore, allowRegistration func() bool) *SessionHandler {
 	if allowRegistration == nil {
 		allowRegistration = func() bool { return false }
 	}
@@ -42,7 +41,6 @@ func NewSessionHandler(users storage.UserStore, sessions storage.SessionStore, a
 		users:             users,
 		sessions:          sessions,
 		allowRegistration: allowRegistration,
-		bootstrapPassword: bootstrapPassword,
 		limiter:           newLoginLimiter(),
 	}
 }
@@ -151,10 +149,9 @@ func SetFnosGatewayActive(active bool) { fnosGatewayActive.Store(active) }
 // FnosGatewayActive reports whether fnOS unified-gateway SSO is active.
 func FnosGatewayActive() bool { return fnosGatewayActive.Load() }
 
-// BootstrapHint returns the packaged default credentials while they still match
-// the admin password (so the console login page can show them), plus the active
-// auth mode. After the operator changes the password the credential fields are
-// omitted; authMode (when the fnOS gateway is in front) is always reported.
+// BootstrapHint returns non-secret console metadata (version, auth mode).
+// It never returns passwords or usernames — publishing those on an
+// unauthenticated endpoint made :9527 installs trivially takeoverable.
 func (h *SessionHandler) BootstrapHint(w http.ResponseWriter, r *http.Request) {
 	hint := map[string]string{
 		"version": buildinfo.Current(),
@@ -162,17 +159,6 @@ func (h *SessionHandler) BootstrapHint(w http.ResponseWriter, r *http.Request) {
 	if FnosGatewayActive() {
 		hint["authMode"] = "fnos-gateway"
 	}
-	if h.bootstrapPassword == "" {
-		httpx.WriteJSON(w, http.StatusOK, hint)
-		return
-	}
-	admin, err := h.users.GetByUsername(r.Context(), "admin")
-	if err != nil || admin == nil || !CheckPassword(admin.PasswordHash, h.bootstrapPassword) {
-		httpx.WriteJSON(w, http.StatusOK, hint)
-		return
-	}
-	hint["username"] = "admin"
-	hint["password"] = h.bootstrapPassword
 	httpx.WriteJSON(w, http.StatusOK, hint)
 }
 

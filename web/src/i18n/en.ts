@@ -35,10 +35,8 @@ export const en = {
   'login.subtitle': 'Sign in to your agent sandbox',
   'login.userLabel': 'Username or email',
   'login.passwordLabel': 'Password',
-  'login.defaultCreds':
-    'First install default: {user} / {password}. Change it after sign-in if you can.',
-  'login.defaultCredsFnos':
-    'Console login (port 9527 / API): {user} / {password}. Desktop entry uses your fnOS account — no separate Roundpen password.',
+  'login.fnosDirectHint':
+    'Desktop entry uses your fnOS account. For direct :9527 / API login, read admin from data/bootstrap-admin-credentials.txt on the NAS (owner-only) — never shown on this page.',
   'login.submit': 'Sign in',
   'login.failed': 'login failed',
   'login.orContinue': 'or continue with',

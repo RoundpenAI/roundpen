@@ -465,8 +465,8 @@ func (h *UserHandler) GenerateAPIKey(w http.ResponseWriter, r *http.Request) {
 
 // Mount registers auth and admin user routes and returns the user handler so
 // callers can attach post-save hooks (e.g. git reinjection).
-func Mount(mux *http.ServeMux, users storage.UserStore, sessions storage.SessionStore, allowRegistration func() bool, bootstrapPassword string) *UserHandler {
-	sh := NewSessionHandler(users, sessions, allowRegistration, bootstrapPassword)
+func Mount(mux *http.ServeMux, users storage.UserStore, sessions storage.SessionStore, allowRegistration func() bool) *UserHandler {
+	sh := NewSessionHandler(users, sessions, allowRegistration)
 	uh := NewUserHandler(users)
 	mux.HandleFunc("POST /v1/auth/register", sh.Register)
 	mux.HandleFunc("POST /v1/auth/login", sh.Login)

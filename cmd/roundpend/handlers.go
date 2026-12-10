@@ -85,7 +85,7 @@ func newPushService(cfg *config.Config, db *storage.DB, logger *slog.Logger) *we
 // host router has to wrap the finished handler stack (see main).
 func newCoreMux(cfg *config.Config, mgr sandbox.Manager, tplSvc *template.Service, browserHub *browser.Hub, userStore storage.UserStore, sessionStore storage.SessionStore, allowRegistration func() bool) (*http.ServeMux, *preview.Handler, *auth.UserHandler) {
 	mux := http.NewServeMux()
-	userHandler := auth.Mount(mux, userStore, sessionStore, allowRegistration, cfg.BootstrapAdminPassword)
+	userHandler := auth.Mount(mux, userStore, sessionStore, allowRegistration)
 	(&platform.Handler{Manager: mgr, Templates: tplSvc}).Mount(mux)
 	native := &httpapi.Handler{Manager: mgr, PublicURL: firstNonEmpty(cfg.PreviewPublicURL, cfg.LLMGW.PublicURL)}
 	native.Mount(mux)

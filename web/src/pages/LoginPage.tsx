@@ -38,10 +38,6 @@ export function LoginPage() {
   })
   const [errorRaw, setErrorRaw] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [defaultCreds, setDefaultCreds] = useState<{
-    username: string
-    password: string
-  } | null>(null)
   const [fnosGateway, setFnosGateway] = useState(isFnOSApp())
   const [appVersion, setAppVersion] = useState('')
 
@@ -53,13 +49,9 @@ export function LoginPage() {
         if (!alive) return
         if (hint.version) setAppVersion(hint.version)
         if (hint.authMode === 'fnos-gateway') setFnosGateway(true)
-        if (!hint.username || !hint.password) return
-        setDefaultCreds({ username: hint.username, password: hint.password })
-        setUser(hint.username)
-        setPassword(hint.password)
       })
       .catch(() => {
-        /* no packaged default is fine */
+        /* hint is optional metadata */
       })
     return () => {
       alive = false
@@ -136,19 +128,13 @@ export function LoginPage() {
             </>
           ) : null}
         </Typography.Text>
-        {defaultCreds && (
+        {fnosGateway && (
           <Banner
             fullMode={false}
             type="info"
             closeIcon={null}
             style={{ marginBottom: 16 }}
-            description={t(
-              fnosGateway ? 'login.defaultCredsFnos' : 'login.defaultCreds',
-              {
-                user: defaultCreds.username,
-                password: defaultCreds.password,
-              },
-            )}
+            description={t('login.fnosDirectHint')}
           />
         )}
         <form

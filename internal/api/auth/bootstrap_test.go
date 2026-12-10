@@ -60,15 +60,16 @@ func TestBootstrapAdminSetsConfiguredPasswordOnce(t *testing.T) {
 	ctx := context.Background()
 	users := storage.NewMemoryUserStore()
 	credFile := filepath.Join(t.TempDir(), "creds.txt")
+	const once = "SecureBootstrap1!"
 
-	if err := BootstrapAdmin(ctx, users, "rp-test-key", "RoundpenAdmin1", credFile, false, quietLogger()); err != nil {
+	if err := BootstrapAdmin(ctx, users, "rp-test-key", once, credFile, false, quietLogger()); err != nil {
 		t.Fatal(err)
 	}
 	admin, err := users.GetByUsername(ctx, "admin")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !CheckPassword(admin.PasswordHash, "RoundpenAdmin1") {
+	if !CheckPassword(admin.PasswordHash, once) {
 		t.Fatal("configured password not applied on first boot")
 	}
 
@@ -80,7 +81,7 @@ func TestBootstrapAdminSetsConfiguredPasswordOnce(t *testing.T) {
 	if err := users.Upsert(ctx, *admin); err != nil {
 		t.Fatal(err)
 	}
-	if err := BootstrapAdmin(ctx, users, "rp-test-key", "RoundpenAdmin1", credFile, false, quietLogger()); err != nil {
+	if err := BootstrapAdmin(ctx, users, "rp-test-key", once, credFile, false, quietLogger()); err != nil {
 		t.Fatal(err)
 	}
 	admin, err = users.GetByUsername(ctx, "admin")
@@ -122,5 +123,48 @@ func TestBootstrapAdminGeneratesPasswordWithoutConfig(t *testing.T) {
 	}
 	if !strings.Contains(string(b), "admin initial password: ") {
 		t.Fatalf("generated password not recorded: %q", string(b))
+	}
+}
+
+func TestBootstrapAdminRotatesPublishedDefault(t *testing.T) {
+	ctx := context.Background()
+	users := storage.NewMemoryUserStore()
+	credFile := filepath.Join(t.TempDir(), "creds.txt")
+
+	hash, err := HashPassword("RoundpenAdmin1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := users.Upsert(ctx, storage.User{
+		Username:     "admin",
+		Email:        "admin@example.com",
+		APIKey:       "rp-test-key",
+		Role:         storage.RoleAdmin,
+		AuthProvider: "local",
+		PasswordHash: hash,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Leftover packaged env still naming the published default must not keep it.
+	if err := BootstrapAdmin(ctx, users, "rp-test-key", "RoundpenAdmin1", credFile, false, quietLogger()); err != nil {
+		t.Fatal(err)
+	}
+	admin, err := users.GetByUsername(ctx, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if CheckPassword(admin.PasswordHash, "RoundpenAdmin1") {
+		t.Fatal("published default password must be rotated")
+	}
+	b, err := os.ReadFile(credFile)
+	if err != nil {
+		t.Fatalf("credentials file: %v", err)
+	}
+	if !strings.Contains(string(b), "admin initial password: ") {
+		t.Fatalf("rotated password not recorded: %q", string(b))
+	}
+	if strings.Contains(string(b), "RoundpenAdmin1") {
+		t.Fatalf("credentials file must not contain the published default: %q", string(b))
 	}
 }

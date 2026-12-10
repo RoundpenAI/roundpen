@@ -17,7 +17,7 @@ func newSessionTestMux(t *testing.T, allowReg bool) (http.Handler, storage.UserS
 	users := storage.NewMemoryUserStore()
 	sessions := storage.NewMemorySessionStore()
 	mux := http.NewServeMux()
-	Mount(mux, users, sessions, func() bool { return allowReg }, "")
+	Mount(mux, users, sessions, func() bool { return allowReg })
 	return Middleware(users, sessions)(mux), users
 }
 
@@ -575,5 +575,24 @@ func TestSandboxRequiresAuth(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401", rec.Code)
+	}
+}
+
+func TestBootstrapHintOmitsCredentials(t *testing.T) {
+	users := storage.NewMemoryUserStore()
+	sessions := storage.NewMemorySessionStore()
+	mux := http.NewServeMux()
+	Mount(mux, users, sessions, func() bool { return false })
+	seedLoginUser(t, users, "admin", "RoundpenAdmin1", "rp-admin")
+
+	req := httptest.NewRequest("GET", "/v1/auth/bootstrap-hint", nil)
+	rec := httptest.NewRecorder()
+	Middleware(users, sessions)(mux).ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	if strings.Contains(body, "password") || strings.Contains(body, "RoundpenAdmin1") || strings.Contains(body, `"username"`) {
+		t.Fatalf("bootstrap-hint must not leak credentials: %s", body)
 	}
 }
