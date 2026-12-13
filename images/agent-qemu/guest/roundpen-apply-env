@@ -18,9 +18,6 @@ elif [[ ! -s "$DEST" ]]; then
 ROUNDPEN_URL=http://10.0.2.2:9527
 ANTHROPIC_BASE_URL=http://10.0.2.2:9527/llmgw/anthropic
 OPENAI_BASE_URL=http://10.0.2.2:9527/llmgw/openai
-ANTHROPIC_API_KEY=vk-roundpen-internal
-ANTHROPIC_AUTH_TOKEN=vk-roundpen-internal
-OPENAI_API_KEY=vk-roundpen-internal
 ACP_PERMISSION_MODE=bypassPermissions
 EOF
 fi
@@ -119,6 +116,3 @@ EOF
 fi
 
 chown -R roundpen:roundpen /home/roundpen/.claude /home/roundpen/.bashrc
-mkdir -p /home/roundpen/.roundpen
-cp "$DEST" /home/roundpen/.roundpen/env
-chown -R roundpen:roundpen /home/roundpen/.roundpen

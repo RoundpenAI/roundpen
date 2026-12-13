@@ -293,11 +293,10 @@ func (h *Handler) viewport(w http.ResponseWriter, r *http.Request, bc browserCtx
 		writeErr(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	if err := sess.Engine.SetViewport(r.Context(), req.Width, req.Height); err != nil {
+	if err := sess.SetViewport(r.Context(), req.Width, req.Height); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	sess.Width, sess.Height = req.Width, req.Height
 	writeJSON(w, http.StatusOK, map[string]any{"width": req.Width, "height": req.Height})
 }
 

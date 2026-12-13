@@ -25,7 +25,7 @@ install-kaniko:
 # prebuilt binary or `docker compose up` — they never need npm.
 build-ui:
 	@echo "Building Web UI..."
-	@cd web && [ -d node_modules ] || npm ci
+	@if [ ! -d web/node_modules ]; then npm --prefix web ci; fi
 	@cd web && npm run build
 	@mkdir -p internal/ui/dist
 	@touch internal/ui/dist/.gitkeep
@@ -56,8 +56,12 @@ test-template:
 test-integration:
 	go test ./tests/integration/ -count=1 -timeout 10m -v
 
+.PHONY: test-e2e
+test-e2e: SHELL := /bin/bash
 test-e2e:
-	go test ./tests/integration/ -run TestE2E_CodingAgentWorkflow -count=1 -v
+	@set -eo pipefail; log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
+	ROUNDPEN_TEST_COMPOSE=1 go test ./tests/integration/ -run '^TestE2E_CodingAgentWorkflow$$' -count=1 -timeout 25m -v | tee "$$log"; \
+	grep -q '^--- PASS: TestE2E_CodingAgentWorkflow ' "$$log" || { echo "Compose workflow test missing or skipped"; exit 1; }
 
 # Console UI smoke (Playwright + uismoke-api RFB). First run: cd web && npx playwright install chromium
 test-ui:

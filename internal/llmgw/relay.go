@@ -5,11 +5,14 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -224,6 +227,19 @@ func (g *Gateway) authenticate(r *http.Request) (VirtualKey, string) {
 	key := extractVirtualKey(r)
 	if key == "" {
 		return VirtualKey{}, "missing virtual key (Authorization: Bearer <key> or x-api-key)"
+	}
+	if key == legacyInternalKey || key == hashVirtualKey(legacyInternalKey) {
+		return VirtualKey{}, "invalid virtual key"
+	}
+	if subtle.ConstantTimeCompare([]byte(key), []byte(InternalVirtualKey)) == 1 {
+		// The built-in client dials the same listener. Never trust forwarded
+		// addresses, and never copy the process secret into a transaction.
+		peer, err := netip.ParseAddrPort(r.RemoteAddr)
+		local, _ := r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr)
+		if err != nil || !(peer.Addr().IsLoopback() || local != nil && peer.Addr().Unmap() == local.AddrPort().Addr().Unmap()) {
+			return VirtualKey{}, "invalid virtual key"
+		}
+		return VirtualKey{Key: InternalVirtualName, Name: InternalVirtualName, Enabled: true}, ""
 	}
 	vk, err := g.store.GetVirtualKey(r.Context(), key)
 	if errors.Is(err, storage.ErrNotFound) {

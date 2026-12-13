@@ -14,11 +14,9 @@ func LLMReady(cfg *config.Config) (ready bool, reason string) {
 	hasOpenAI := cfg.LLMGW.OpenAI != nil &&
 		strings.TrimSpace(cfg.LLMGW.OpenAI.BaseURL) != "" &&
 		strings.TrimSpace(cfg.LLMGW.OpenAI.APIKey) != ""
-	hasAnthropic := cfg.LLMGW.Anthropic != nil &&
-		strings.TrimSpace(cfg.LLMGW.Anthropic.BaseURL) != "" &&
-		strings.TrimSpace(cfg.LLMGW.Anthropic.APIKey) != ""
-	if !hasOpenAI && !hasAnthropic {
-		return false, "尚未配置上游模型地址与密钥"
+	// System Agent and the setup planner both use OpenAI chat completions.
+	if !hasOpenAI {
+		return false, "系统助手需要 OpenAI 兼容的上游模型地址与密钥"
 	}
 	if strings.TrimSpace(cfg.LLMGW.DefaultModel) == "" {
 		return false, "尚未设置默认模型"

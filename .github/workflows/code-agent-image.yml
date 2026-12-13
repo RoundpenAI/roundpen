@@ -2,7 +2,7 @@ name: code-agent image
 
 # Build and push the official Agent OCI image.
 #
-#   ghcr.io/<owner>/code-agent:<semver>   pinned release (ROUNDPEN_AGENT_IMAGE default)
+#   ghcr.io/<owner>/code-agent:<semver>   pinned release (ROUNDPEN_AGENT_IMAGE override)
 #   ghcr.io/<owner>/code-agent:latest     floating dev tag
 #
 # Tag policy: production pins a semver tag; `latest` tracks main/tags for development.

@@ -121,7 +121,7 @@ export function BrowserPage() {
       } catch {
         /* ignore */
       }
-      navigate(`/a`, {
+      navigate(`/a/${created.session.assistantId}/s/${created.sessionId}`, {
         state: { pendingPrompt: created.prompt },
       })
     } catch (e) {

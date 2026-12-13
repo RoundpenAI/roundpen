@@ -83,9 +83,9 @@ func ValidateCreate(in CreateInput) error {
 		return fmt.Errorf("name is required")
 	}
 	switch in.IdentityMode {
-	case IdentityProxyUser, IdentityIndependent:
+	case IdentityProxyUser:
 	default:
-		return fmt.Errorf("identityMode must be proxy_user or independent")
+		return fmt.Errorf("identityMode must be proxy_user until a separate account is connected")
 	}
 	switch strings.TrimSpace(in.Kind) {
 	case "", KindUser, KindSystem:

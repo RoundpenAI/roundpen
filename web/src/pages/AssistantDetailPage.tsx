@@ -365,7 +365,7 @@ export function AssistantDetailPage() {
                             </Button>
                           </>
                         ) : null}
-                        <Link to={`/a/${a.id}/chat`}>
+                        <Link to={t.sessionId ? `/a/${a.id}/s/${t.sessionId}` : `/a/${a.id}/chat`}>
                           <Button size="small" type="tertiary">
                             在对话中处理
                           </Button>
@@ -427,7 +427,7 @@ export function AssistantDetailPage() {
             可见范围
           </Typography.Title>
           <Typography.Text type="tertiary" size="small">
-            默认资料在账号工作区，所有助手可共用。需要访问本机目录时在此授权。{' '}
+            所有助手共用账号工作区。当前仅挂载 /workspace，目录授权记录不会挂载主机目录。{' '}
             <Typography.Text
               link
               onClick={() => navigate('/workspace')}
@@ -554,6 +554,9 @@ export function AssistantDetailPage() {
             <Radio value="dev_sites">常用开发站</Radio>
             <Radio value="all">允许全部</Radio>
           </RadioGroup>
+          <Typography.Text type="tertiary" size="small">
+            Shell 每次在独立容器中运行，只有工作区文件会保留。常用开发站通过代理访问白名单中的 HTTPS 站点。
+          </Typography.Text>
           <div>
             <Typography.Text type="tertiary" size="small" style={fieldLabel}>
               高级白名单（每行一个域名）
@@ -597,7 +600,7 @@ export function AssistantDetailPage() {
               size="small"
               theme={a.identityMode === 'independent' ? 'solid' : 'light'}
               type={a.identityMode === 'independent' ? 'primary' : 'tertiary'}
-              onClick={() => changeIdentity('independent')}
+              disabled
             >
               独立身份
             </Button>
@@ -612,7 +615,7 @@ export function AssistantDetailPage() {
             </Typography.Text>
           ) : (
             <Typography.Text type="tertiary" size="small">
-              助手专用账号将在后续版本连接。
+              专用账号尚未接入，助手已暂停执行。请明确切换为「代理我」后再使用。
             </Typography.Text>
           )}
         </section>

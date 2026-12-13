@@ -13,6 +13,7 @@ import (
 	acp "github.com/coder/acp-go-sdk"
 
 	"github.com/RoundpenAI/roundpen/internal/acp/sysagent/tools"
+	"github.com/RoundpenAI/roundpen/internal/authz"
 )
 
 // keepLastToolResults is how many recent tool payloads stay verbatim in-context.
@@ -27,6 +28,7 @@ type session struct {
 
 // Deps wires LLM + tools for one agent instance.
 type Deps struct {
+	Lifetime  context.Context // server runtime lifetime, independent of a browser connection
 	LLM       LLMConfig
 	Tools     *tools.Registry
 	Actor     tools.Actor
@@ -82,29 +84,38 @@ func (a *Agent) Authenticate(ctx context.Context, _ acp.AuthenticateRequest) (ac
 func (a *Agent) Cancel(ctx context.Context, params acp.CancelNotification) error {
 	a.mu.Lock()
 	s := a.sessions[string(params.SessionId)]
-	a.mu.Unlock()
+	defer a.mu.Unlock()
 	if s != nil && s.cancel != nil {
 		s.cancel()
 	}
 	return nil
 }
 
-func (a *Agent) Prompt(_ context.Context, params acp.PromptRequest) (acp.PromptResponse, error) {
+func (a *Agent) Prompt(reqCtx context.Context, params acp.PromptRequest) (acp.PromptResponse, error) {
 	sid := string(params.SessionId)
 	a.mu.Lock()
-	s, ok := a.sessions[sid]
-	a.mu.Unlock()
-	if !ok {
-		return acp.PromptResponse{}, fmt.Errorf("session %s not found", sid)
+	s := a.sessions[sid]
+	if s == nil || s.cancel != nil {
+		a.mu.Unlock()
+		return acp.PromptResponse{}, fmt.Errorf("session %s unavailable or busy", sid)
 	}
-	if s.cancel != nil {
-		s.cancel()
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	a.mu.Lock()
+	// RPC and WebSocket lifetimes do not carry the original HTTP credentials.
+	// Only the trusted server-side actor is allowed to establish the identity.
+	ctx, cancel := context.WithCancel(authz.WithActor(reqCtx, authz.Actor{
+		Username: a.deps.Actor.Username, Admin: a.deps.Actor.Role == "admin",
+	}))
 	s.cancel = cancel
 	a.mu.Unlock()
-
+	if a.deps.Lifetime != nil {
+		stop := context.AfterFunc(a.deps.Lifetime, cancel)
+		defer stop()
+	}
+	defer func() {
+		cancel()
+		a.mu.Lock()
+		s.cancel = nil
+		a.mu.Unlock()
+	}()
 	userText := ""
 	for _, block := range params.Prompt {
 		if block.Text != nil {
@@ -118,9 +129,6 @@ func (a *Agent) Prompt(_ context.Context, params acp.PromptRequest) (acp.PromptR
 		}
 		return acp.PromptResponse{}, err
 	}
-	a.mu.Lock()
-	s.cancel = nil
-	a.mu.Unlock()
 	return acp.PromptResponse{StopReason: acp.StopReasonEndTurn}, nil
 }
 
@@ -166,20 +174,27 @@ func (a *Agent) turn(ctx context.Context, sid, userText string) error {
 		var recs []toolCallRec
 		for _, tc := range msg.ToolCalls {
 			name := tc.Function.Name
+			// The model may reuse call IDs. ACP and our audit trail require
+			// a unique ID per invocation, independently of the OpenAI protocol.
+			toolID := acp.ToolCallId(randomID())
 			args := json.RawMessage(tc.Function.Arguments)
 			if len(args) == 0 {
 				args = json.RawMessage(`{}`)
 			}
-			var argsObj any
-			if err := json.Unmarshal(args, &argsObj); err != nil {
-				argsObj = map[string]any{"raw": string(args)}
+			argsObj, err := toolArguments(args)
+			if err != nil {
+				return fmt.Errorf("invalid arguments for %s: %w", name, err)
+			}
+			args, err = json.Marshal(argsObj)
+			if err != nil {
+				return err
 			}
 			tool, ok := a.deps.Tools.Get(name)
 			title := name
 			if err := a.conn.SessionUpdate(ctx, acp.SessionNotification{
 				SessionId: acp.SessionId(sid),
 				Update: acp.StartToolCall(
-					acp.ToolCallId(tc.ID),
+					toolID,
 					title,
 					acp.WithStartKind(acp.ToolKindOther),
 					acp.WithStartStatus(acp.ToolCallStatusPending),
@@ -189,8 +204,11 @@ func (a *Agent) turn(ctx context.Context, sid, userText string) error {
 				return err
 			}
 
-			allowed := true
-			if ok && tool.Mutating {
+			// Check before asking for approval and again at dispatch. Session
+			// approvals must never override a revoked capability.
+			_, policyErr := a.deps.Tools.Authorize(ctx, a.deps.Actor, name, args)
+			allowed := policyErr == nil
+			if allowed && ok && tool.Mutating {
 				if decided, ok := a.toolPermCached(sid, name); ok {
 					allowed = decided
 				} else {
@@ -204,8 +222,9 @@ func (a *Agent) turn(ctx context.Context, sid, userText string) error {
 					resp, err := a.conn.RequestPermission(ctx, acp.RequestPermissionRequest{
 						SessionId: acp.SessionId(sid),
 						ToolCall: acp.ToolCallUpdate{
-							ToolCallId: acp.ToolCallId(tc.ID),
+							ToolCallId: toolID,
 							Title:      &title,
+							RawInput:   argsObj,
 						},
 						Options: opts,
 					})
@@ -223,7 +242,10 @@ func (a *Agent) turn(ctx context.Context, sid, userText string) error {
 			var result string
 			var callErr error
 			status := acp.ToolCallStatusCompleted
-			if !allowed {
+			if policyErr != nil {
+				result = tools.FormatToolError(policyErr)
+				status = acp.ToolCallStatusFailed
+			} else if !allowed {
 				result = "Permission rejected by user."
 				status = acp.ToolCallStatusFailed
 			} else {
@@ -243,7 +265,7 @@ func (a *Agent) turn(ctx context.Context, sid, userText string) error {
 			if err := a.conn.SessionUpdate(ctx, acp.SessionNotification{
 				SessionId: acp.SessionId(sid),
 				Update: acp.UpdateToolCall(
-					acp.ToolCallId(tc.ID),
+					toolID,
 					acp.WithUpdateStatus(status),
 					acp.WithUpdateRawOutput(outObj),
 					acp.WithUpdateContent([]acp.ToolCallContent{
@@ -312,7 +334,7 @@ func (a *Agent) applyToolPerm(sid, toolName, optionID string) bool {
 	defer a.mu.Unlock()
 	s := a.sessions[sid]
 	if s == nil {
-		return optionID == "allow" || optionID == "allow_tool" || optionID == "allow_all"
+		return false
 	}
 	switch optionID {
 	case "allow":

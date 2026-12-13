@@ -2,28 +2,14 @@ package client
 
 import acp "github.com/coder/acp-go-sdk"
 
-// PickOrdinaryAllow returns an allow-once / allow option id.
-// It never picks allow_always / allow_all. Empty means the UI should prompt.
+// PickOrdinaryAllow never promotes an automatic decision to a session grant.
 func PickOrdinaryAllow(opts []acp.PermissionOption) string {
-	var once, tool string
 	for _, o := range opts {
 		id := string(o.OptionId)
-		if o.Kind == acp.PermissionOptionKindAllowOnce {
+		if o.Kind == acp.PermissionOptionKindAllowOnce ||
+			(o.Kind == "" && (id == "allow_once" || id == "allow")) {
 			return id
 		}
-		switch id {
-		case "allow_once", "allow":
-			if once == "" {
-				once = id
-			}
-		case "allow_tool":
-			if tool == "" {
-				tool = id
-			}
-		}
 	}
-	if once != "" {
-		return once
-	}
-	return tool
+	return ""
 }

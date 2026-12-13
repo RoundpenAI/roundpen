@@ -8,6 +8,18 @@
 # First boot logs print the admin password and API key once.
 
 services:
+  # Build the image paired with this checkout before the first Agent starts.
+  # The short-lived check has no network, mounted data or Docker socket.
+  code-agent:
+    image: "${COMPOSE_PROJECT_NAME}-code-agent:local"
+    pull_policy: build
+    build:
+      context: images/code-agent
+      args:
+        UBUNTU_MIRROR: "${UBUNTU_MIRROR:-}"
+    network_mode: none
+    command: ["sh", "-ec", "for cmd in cc git rg socat; do command -v $$cmd; done"]
+
   postgres:
     image: pgvector/pgvector:pg16
     restart: unless-stopped
@@ -35,19 +47,26 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      code-agent:
+        condition: service_completed_successfully
     ports:
       - "${ROUNDPEN_PORT:-9527}:9527"
     environment:
       ROUNDPEN_HTTP_ADDR: ":9527"
       DATABASE_URL: "postgres://roundpen:${POSTGRES_PASSWORD:-roundpen}@postgres:5432/roundpen?sslmode=disable"
       ROUNDPEN_BACKEND: "${ROUNDPEN_BACKEND:-docker}"
-      ROUNDPEN_AGENT_IMAGE: "${ROUNDPEN_AGENT_IMAGE:-ghcr.io/roundpenai/code-agent:0.1.0}"
-      ROUNDPEN_DEFAULT_IMAGE: "${ROUNDPEN_DEFAULT_IMAGE:-ghcr.io/roundpenai/code-agent:0.1.0}"
+      ROUNDPEN_AGENT_IMAGE: "${ROUNDPEN_AGENT_IMAGE:-${COMPOSE_PROJECT_NAME}-code-agent:local}"
+      ROUNDPEN_DEFAULT_IMAGE: "${ROUNDPEN_DEFAULT_IMAGE:-${ROUNDPEN_AGENT_IMAGE:-${COMPOSE_PROJECT_NAME}-code-agent:local}}"
       ROUNDPEN_DATA_ROOT: /data
+      ROUNDPEN_DOCKER_DATA_VOLUME: "${COMPOSE_PROJECT_NAME}_roundpen-data"
+      ROUNDPEN_GIT_PRIVATE_HOSTS: "${ROUNDPEN_GIT_PRIVATE_HOSTS:-}"
+      ROUNDPEN_QEMU_ENABLED: "false"
       ROUNDPEN_BOOTSTRAP_ADMIN: "true"
-      ROUNDPEN_PREVIEW_PUBLIC_URL: "${ROUNDPEN_PREVIEW_PUBLIC_URL:-http://127.0.0.1:9527}"
-      # Optional: set to a stable key so restarts don't rotate admin API key.
-      # ROUNDPEN_API_KEY: "${ROUNDPEN_API_KEY:-}"
+      ROUNDPEN_PREVIEW_PUBLIC_URL: "${ROUNDPEN_PREVIEW_PUBLIC_URL:-http://127.0.0.1:${ROUNDPEN_PORT:-9527}}"
+      ROUNDPEN_LLMGW_PUBLIC_URL: "${ROUNDPEN_LLMGW_PUBLIC_URL:-http://host.docker.internal:${ROUNDPEN_PORT:-9527}}"
+      ROUNDPEN_LLMGW_OPENAI_BASE_URL: "${ROUNDPEN_LLMGW_OPENAI_BASE_URL:-}"
+      ROUNDPEN_LLMGW_OPENAI_API_KEY: "${ROUNDPEN_LLMGW_OPENAI_API_KEY:-}"
+      ROUNDPEN_LLMGW_DEFAULT_MODEL: "${ROUNDPEN_LLMGW_DEFAULT_MODEL:-}"
     volumes:
       - roundpen-data:/data
       # Agent is Docker-only: the control plane must reach a Docker daemon.
@@ -64,3 +83,4 @@ services:
 volumes:
   roundpen-pgdata:
   roundpen-data:
+    name: "${COMPOSE_PROJECT_NAME}_roundpen-data"

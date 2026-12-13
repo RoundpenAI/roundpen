@@ -1,0 +1,60 @@
+name: Test
+
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: roundpen
+          POSTGRES_PASSWORD: roundpen
+          POSTGRES_DB: roundpen_test
+        ports: [5432/tcp]
+        options: >-
+          --health-cmd "pg_isready -U roundpen -d roundpen_test"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm --prefix web ci --replace-registry-host=always
+      - run: make build-ui
+      - run: node --test web/src/i18n/*.test.ts web/src/lib/*.test.ts
+      - run: make test vet
+      - name: Test workspaces, approvals and credentials against PostgreSQL
+        env:
+          ROUNDPEN_TEST_DATABASE_URL: postgres://roundpen:roundpen@127.0.0.1:${{ job.services.postgres.ports[5432] }}/roundpen_test?sslmode=disable
+        run: >-
+          go test -count=1 -p 1 -v
+          -run '^Test(AccountWorkspace.*|ApprovalReconnectAndRevocation|GitCredentialsPostgres|EnsureInternalWithoutOpenAI|VirtualKeyDigestCannotAuthenticate)$'
+          ./internal/storage ./internal/sandbox ./internal/api/agentapi ./internal/gitcred ./internal/llmgw
+
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: docker compose --env-file .env.compose.example config --quiet
+      - run: make test-e2e

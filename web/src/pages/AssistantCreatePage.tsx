@@ -293,7 +293,8 @@ export function AssistantCreatePage() {
               </Radio>
               <Radio
                 value="independent"
-                extra="助手使用自己的账号包，不会冒充你。"
+                disabled
+                extra="尚未接入专用账号，暂不可用。"
                 style={{ marginTop: 8 }}
               >
                 独立身份

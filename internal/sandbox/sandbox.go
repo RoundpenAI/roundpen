@@ -55,17 +55,18 @@ type Sandbox struct {
 
 // CreateRequest is the input to create a sandbox.
 type CreateRequest struct {
-	// ID if non-empty is used as the sandbox primary key (Agent slot: workspace.AgentSandboxID).
-	ID          string
-	Name        string // optional display name; defaulted if empty
-	Category    string // optional class for resolve-by-category
-	IsDefault   bool   // mark as default within Category
-	Image       string
-	TemplateID  string // template alias; maps to Image when Image empty
-	WorkspaceID string // empty => ephemeral workspace = sandbox id
-	TTL         time.Duration
-	Env         map[string]string
-	Metadata    map[string]string
+	// ID overrides the generated instance UUID. Fixed slots leave it blank.
+	ID               string
+	Name             string // optional display name; defaulted if empty
+	Category         string // optional class for resolve-by-category
+	IsDefault        bool   // mark as default within Category
+	Image            string
+	TemplateID       string // template alias; maps to Image when Image empty
+	WorkspaceID      string // explicit persistent workspace, otherwise ephemeral by default
+	AccountWorkspace bool   // mount the authenticated account's persistent workspace
+	TTL              time.Duration
+	Env              map[string]string
+	Metadata         map[string]string
 }
 
 // UpdateRequest patches mutable labels / classification.
@@ -120,6 +121,7 @@ type AttachExecOpts struct {
 
 // Store persists sandbox records.
 type Store interface {
+	AccountWorkspaceID(ctx context.Context, owner string) (string, error)
 	Insert(ctx context.Context, sb *Sandbox) error
 	Update(ctx context.Context, sb *Sandbox) error
 	SoftDelete(ctx context.Context, id string, at time.Time) error

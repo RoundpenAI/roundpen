@@ -8,7 +8,6 @@ import (
 
 	"github.com/RoundpenAI/roundpen/internal/agentenv"
 	"github.com/RoundpenAI/roundpen/internal/sandbox"
-	"github.com/RoundpenAI/roundpen/internal/workspace"
 )
 
 func TestConfigDefaults(t *testing.T) {
@@ -53,28 +52,29 @@ type stubSandboxes struct {
 
 func (s *stubSandboxes) Create(_ context.Context, req sandbox.CreateRequest) (*sandbox.Sandbox, error) {
 	s.got = req
-	return &sandbox.Sandbox{ID: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", WorkspaceID: req.WorkspaceID}, nil
+	return &sandbox.Sandbox{ID: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", WorkspaceID: "account-test"}, nil
 }
 
 func (s *stubSandboxes) WriteFile(context.Context, string, string, io.Reader) error {
-	return nil
+	panic("provisioning must not persist credentials in workspace files")
 }
 
 func TestProvisionUsesUserWorkspace(t *testing.T) {
 	stub := &stubSandboxes{}
-	p := &agentenv.Provisioner{Sandboxes: stub, Config: agentenv.Config{PublicURL: "http://127.0.0.1:19001"}}
+	p := &agentenv.Provisioner{Sandboxes: stub, Config: agentenv.Config{PublicURL: "http://127.0.0.1:19001", APIKey: "account-secret"}}
 	res, err := p.Provision(context.Background(), "sess-1", "claude", "Admin")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := workspace.UserWorkspaceID("Admin")
-	if want != "user-admin" {
-		t.Fatalf("id helper: %q", want)
+	if !stub.got.AccountWorkspace || stub.got.WorkspaceID != "" {
+		t.Fatalf("expected account workspace, got %+v", stub.got)
 	}
-	if stub.got.WorkspaceID != want {
-		t.Fatalf("WorkspaceID: %q", stub.got.WorkspaceID)
+	for _, k := range []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "ROUNDPEN_API_KEY"} {
+		if _, ok := stub.got.Env[k]; ok {
+			t.Errorf("injected %s", k)
+		}
 	}
-	if res.Sandbox.WorkspaceID != want {
+	if res.Sandbox.WorkspaceID != "account-test" {
 		t.Fatalf("result: %q", res.Sandbox.WorkspaceID)
 	}
 }

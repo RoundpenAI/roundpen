@@ -48,7 +48,7 @@ func (b *BrowserBinder) ensure(ctx context.Context, actor Actor) (*browser.Sessi
 	if err != nil {
 		return nil, WrapBrowserEnsure(err)
 	}
-	sess, err := b.Hub.Ensure(ctx, id)
+	sess, err := b.Hub.EnsureAgent(ctx, id, b.SessionID)
 	if err != nil {
 		return nil, WrapBrowserEnsure(err)
 	}
@@ -70,7 +70,7 @@ func (b *BrowserBinder) guardAgentControl(ctx context.Context, actor Actor) erro
 }
 
 // RegisterBrowser adds browser_* tools (aligned with Browser MCP).
-// Mutating tools: navigate, click, type, evaluate.
+// Only snapshots and screenshots are passive observations.
 func RegisterBrowser(r *Registry, binder *BrowserBinder) {
 	if r == nil || binder == nil {
 		return
@@ -121,6 +121,7 @@ func RegisterBrowser(r *Registry, binder *BrowserBinder) {
 	})
 	r.Register(Tool{
 		Name:        "browser_hover",
+		Mutating:    true,
 		Description: "Hover an element by snapshot ref so CSS :hover and mouseover handlers can reveal hidden actions.",
 		Parameters: objectSchema(map[string]any{
 			"ref": map[string]any{"type": "string"},
@@ -245,6 +246,7 @@ func RegisterBrowser(r *Registry, binder *BrowserBinder) {
 	})
 	r.Register(Tool{
 		Name:        "browser_press",
+		Mutating:    true,
 		Description: "Press a key (e.g. Enter, Tab).",
 		Parameters: objectSchema(map[string]any{
 			"key": map[string]any{"type": "string"},
@@ -287,6 +289,7 @@ func RegisterBrowser(r *Registry, binder *BrowserBinder) {
 	})
 	r.Register(Tool{
 		Name:        "browser_set_viewport",
+		Mutating:    true,
 		Description: "Set browser viewport size.",
 		Parameters: objectSchema(map[string]any{
 			"width":  map[string]any{"type": "integer"},
@@ -307,10 +310,9 @@ func RegisterBrowser(r *Registry, binder *BrowserBinder) {
 			if err != nil {
 				return "", err
 			}
-			if err := sess.Engine.SetViewport(ctx, in.Width, in.Height); err != nil {
+			if err := sess.SetViewport(ctx, in.Width, in.Height); err != nil {
 				return "", err
 			}
-			sess.Width, sess.Height = in.Width, in.Height
 			return `{"ok":true}`, nil
 		},
 	})

@@ -6,15 +6,14 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/RoundpenAI/roundpen/internal/agentenv"
-	"github.com/RoundpenAI/roundpen/internal/gitcred"
+	"github.com/RoundpenAI/roundpen/internal/authz"
 	"github.com/RoundpenAI/roundpen/internal/runtime"
 	"github.com/RoundpenAI/roundpen/internal/sandbox"
-	"github.com/RoundpenAI/roundpen/internal/workspace"
 )
 
 const (
@@ -114,9 +113,7 @@ func (s *Service) SetGateway(publicURL, virtualKey string) {
 		return
 	}
 	s.Config.PublicURL = strings.TrimRight(strings.TrimSpace(publicURL), "/")
-	if virtualKey != "" {
-		s.Config.VirtualKey = virtualKey
-	}
+	s.Config.VirtualKey = strings.TrimSpace(virtualKey)
 }
 
 func (s *Service) gatewayEnv() map[string]string {
@@ -124,17 +121,15 @@ func (s *Service) gatewayEnv() map[string]string {
 	if base == "" {
 		return nil
 	}
-	key := strings.TrimSpace(s.Config.VirtualKey)
-	if key == "" {
-		key = "vk-roundpen-internal"
-	}
 	env := map[string]string{
-		"ROUNDPEN_URL":         base,
-		"OPENAI_BASE_URL":      base + "/llmgw/openai",
-		"ANTHROPIC_BASE_URL":   base + "/llmgw/anthropic",
-		"OPENAI_API_KEY":       key,
-		"ANTHROPIC_API_KEY":    key,
-		"ANTHROPIC_AUTH_TOKEN": key,
+		"ROUNDPEN_URL":       base,
+		"OPENAI_BASE_URL":    base + "/llmgw/openai",
+		"ANTHROPIC_BASE_URL": base + "/llmgw/anthropic",
+	}
+	if key := strings.TrimSpace(s.Config.VirtualKey); key != "" {
+		env["OPENAI_API_KEY"] = key
+		env["ANTHROPIC_API_KEY"] = key
+		env["ANTHROPIC_AUTH_TOKEN"] = key
 	}
 	if s.Config.DefaultModel != nil {
 		agentenv.ApplyDefaultModel(env, s.Config.DefaultModel())
@@ -146,9 +141,44 @@ func (s *Service) gatewayEnv() map[string]string {
 type Service struct {
 	Store     slotStore
 	Sandboxes sandbox.Manager
-	Git       *gitcred.Store
 	Probe     *runtime.Probe
 	Config    Config
+	ensuring  sync.Map // [2]string{userID, slot} -> chan struct{} closed on release
+}
+
+// Slot names are unique within a user, never globally. Even an admin using
+// their own slot must resolve only their own sandboxes.
+func accountContext(ctx context.Context, userID string) (context.Context, error) {
+	actor, ok := authz.From(ctx)
+	if !ok || actor.Username != userID {
+		return nil, sandbox.ErrUnauthorized
+	}
+	actor.Admin = false
+	return authz.WithActor(ctx, actor), nil
+}
+
+// Hold the slot across lookup, creation/start and publication. Waiting
+// callers re-read the mapping with their own context after the creator exits.
+func (s *Service) lockSlot(ctx context.Context, userID, slot string) (func(), error) {
+	key := [2]string{userID, slot}
+	done := make(chan struct{})
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		current, busy := s.ensuring.LoadOrStore(key, done)
+		if !busy {
+			return func() {
+				s.ensuring.Delete(key)
+				close(done)
+			}, nil
+		}
+		select {
+		case <-current.(chan struct{}):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 }
 
 func (s *Service) browserTemplate() string {
@@ -182,12 +212,7 @@ func (s *Service) EnsureAgent(ctx context.Context, userID string) (*sandbox.Sand
 	if t := strings.TrimSpace(s.Config.AgentTemplate); t != "" {
 		templateID = t
 	}
-	sb, err := s.ensure(ctx, userID, SlotAgent, templateID, "Agent", engine)
-	if err != nil {
-		return nil, err
-	}
-	s.injectGit(ctx, userID, sb.ID)
-	return sb, nil
+	return s.ensure(ctx, userID, SlotAgent, templateID, "Agent", engine)
 }
 
 // EnvView is the API shape for one slot.
@@ -201,6 +226,10 @@ type EnvView struct {
 
 // List returns agent/browser(+mobile placeholder) views for the user.
 func (s *Service) List(ctx context.Context, userID string) ([]EnvView, error) {
+	ctx, err := accountContext(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
 	slots := []string{SlotAgent, SlotBrowser, SlotMobile}
 	maps, err := s.Store.List(ctx, userID)
 	if err != nil {
@@ -244,33 +273,12 @@ func (s *Service) List(ctx context.Context, userID string) ([]EnvView, error) {
 	return out, nil
 }
 
-func (s *Service) injectGit(ctx context.Context, userID, sandboxID string) {
-	if s == nil || s.Sandboxes == nil || s.Git == nil {
-		return
-	}
-	script, err := s.Git.GuestInstallScript(ctx, userID)
-	if err != nil {
-		slog.Warn("git credentials script", "user", userID, "err", err)
-		return
-	}
-	execCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
-	res, err := s.Sandboxes.Exec(execCtx, sandboxID, sandbox.ExecRequest{
-		Cmd:     []string{"/bin/sh", "-c", script},
-		WorkDir: "/workspace",
-		Timeout: 2 * time.Minute,
-	})
-	if err != nil {
-		slog.Warn("inject git credentials", "user", userID, "sandbox", sandboxID, "err", err)
-		return
-	}
-	if res != nil && res.ExitCode != 0 {
-		slog.Warn("inject git credentials", "user", userID, "sandbox", sandboxID, "exit", res.ExitCode, "stderr", string(res.Stderr))
-	}
-}
-
 // BrowserSandboxID returns the mapped browser env id if present.
 func (s *Service) BrowserSandboxID(ctx context.Context, userID string) (string, error) {
+	ctx, err := accountContext(ctx, userID)
+	if err != nil {
+		return "", err
+	}
 	m, err := s.Store.Get(ctx, userID, SlotBrowser)
 	if err != nil || m == nil {
 		return "", err
@@ -282,6 +290,15 @@ func (s *Service) ensure(ctx context.Context, userID, slot, templateID, category
 	if s.Sandboxes == nil {
 		return nil, fmt.Errorf("sandboxes not configured")
 	}
+	ctx, err := accountContext(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	unlock, err := s.lockSlot(ctx, userID, slot)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	name := slotSandboxName(slot, userID)
 
 	if m, err := s.Store.Get(ctx, userID, slot); err != nil {
@@ -295,12 +312,18 @@ func (s *Service) ensure(ctx context.Context, userID, slot, templateID, category
 			return nil, err
 		}
 		if errors.Is(err, errSlotFailed) {
-			_ = s.Sandboxes.Delete(ctx, m.SandboxID)
+			if err := s.Sandboxes.Delete(ctx, m.SandboxID); err != nil && !errors.Is(err, sandbox.ErrNotFound) {
+				return nil, err
+			}
 		}
-		_ = s.Store.Delete(ctx, userID, slot)
+		if err := s.Store.Delete(ctx, userID, slot); err != nil {
+			return nil, err
+		}
 	}
 
-	if existing, err := s.Sandboxes.Resolve(ctx, sandbox.ResolveRequest{Name: name}); err == nil && existing != nil {
+	if existing, err := s.Sandboxes.Resolve(ctx, sandbox.ResolveRequest{Name: name}); err != nil && !errors.Is(err, sandbox.ErrNotFound) {
+		return nil, err
+	} else if existing != nil {
 		sb, err := s.adopt(ctx, userID, slot, templateID, engine, existing.ID)
 		if err == nil {
 			return sb, nil
@@ -308,7 +331,9 @@ func (s *Service) ensure(ctx context.Context, userID, slot, templateID, category
 		if !errors.Is(err, errSlotFailed) {
 			return nil, err
 		}
-		_ = s.Sandboxes.Delete(ctx, existing.ID)
+		if err := s.Sandboxes.Delete(ctx, existing.ID); err != nil && !errors.Is(err, sandbox.ErrNotFound) {
+			return nil, err
+		}
 	}
 
 	sb, err := s.createSlot(ctx, userID, slot, templateID, category, name, engine)
@@ -334,7 +359,7 @@ func (s *Service) adopt(ctx context.Context, userID, slot, templateID, engine, s
 		return nil, err
 	}
 	switch sb.Status {
-	case sandbox.StatusRunning, sandbox.StatusCreating:
+	case sandbox.StatusRunning:
 	case sandbox.StatusPaused, sandbox.StatusStopped:
 		if _, _, err := s.Sandboxes.Connect(ctx, sandboxID); err != nil {
 			return nil, err
@@ -382,8 +407,7 @@ func (s *Service) createSlot(ctx context.Context, userID, slot, templateID, cate
 		TTL:        24 * time.Hour,
 	}
 	if slot == SlotAgent {
-		create.ID = workspace.AgentSandboxID(userID)
-		create.WorkspaceID = workspace.UserWorkspaceID(userID)
+		create.AccountWorkspace = true
 	}
 	return s.Sandboxes.Create(ctx, create)
 }

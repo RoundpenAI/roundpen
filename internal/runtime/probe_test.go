@@ -3,6 +3,8 @@ package runtime
 import (
 	"context"
 	"testing"
+
+	"github.com/RoundpenAI/roundpen/internal/config"
 )
 
 func TestNormalizeAndEngineOfImage(t *testing.T) {
@@ -45,6 +47,19 @@ func TestSnapshotDockerReadyImageLocal(t *testing.T) {
 	}
 	if len(snap.Missing) != 0 || len(snap.Setup) != 0 {
 		t.Fatalf("missing=%v setup=%v", snap.Missing, snap.Setup)
+	}
+}
+
+func TestMissingAgentImageSetup(t *testing.T) {
+	for image, command := range map[string]string{
+		"":                                       "make code-agent-image",
+		"project-code-agent:local":               "docker compose build code-agent",
+		"registry.example/acme-code-agent:local": "docker pull registry.example/acme-code-agent:local",
+	} {
+		p := &Probe{DockerReady: true, Cfg: &config.Config{AgentImage: image}}
+		if got := p.Snapshot(); len(got.Setup) == 0 || got.Setup[0].Command != command {
+			t.Errorf("image %q: unexpected setup %v", image, got.Setup)
+		}
 	}
 }
 

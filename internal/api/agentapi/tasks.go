@@ -1,16 +1,15 @@
 package agentapi
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"strings"
 
-	"github.com/RoundpenAI/roundpen/internal/acp/manager"
 	"github.com/RoundpenAI/roundpen/internal/api/auth"
 	"github.com/RoundpenAI/roundpen/internal/browsetask"
+	"github.com/RoundpenAI/roundpen/internal/policy"
 )
 
 func (h *Handler) mountTasks(mux *http.ServeMux) {
@@ -80,19 +79,18 @@ func (h *Handler) createBrowserTask(w http.ResponseWriter, r *http.Request) {
 	title := browsetask.TitleFor(kind, startURL)
 	prompt := browsetask.PromptFor(kind, startURL, brief)
 
-	sess, err := h.Store.Create(r.Context(), user.Username, title, "sysadmin", "", "")
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+	a, err := h.Assistants.ExecutionAssistant(r.Context(), user.Username, "")
+	if err != nil || !a.Capabilities.Browser {
+		writeErr(w, http.StatusForbidden, "请先在系统助手详情中开启浏览器能力")
 		return
 	}
-	actor := manager.Actor{
-		Username: user.Username,
-		Role:     string(user.Role),
-		APIKey:   user.APIKey,
+	if d := policy.CheckNetwork(&policy.Profile{NetworkTier: a.NetworkTier, NetworkAllowlist: a.NetworkAllowlist}, startURL); !d.Allowed {
+		writeErr(w, http.StatusForbidden, d.Reason)
+		return
 	}
-	if _, err := h.ACP.Start(r.Context(), sess.ID, "", "sysadmin", manager.StartOpts{Actor: actor}); err != nil {
-		_ = h.Store.Delete(r.Context(), sess.ID)
-		writeErr(w, http.StatusBadGateway, "start agent: "+err.Error())
+	sess, err := h.startSession(r.Context(), user, title, DefaultAssistantProvider, a.ID)
+	if err != nil {
+		writeSessionStartErr(w, err)
 		return
 	}
 
@@ -107,13 +105,6 @@ func (h *Handler) createBrowserTask(w http.ResponseWriter, r *http.Request) {
 		task = &browsetask.Task{
 			Kind: kind, URL: startURL, Brief: brief, SessionID: sess.ID, Status: "open", Prompt: prompt,
 		}
-	}
-
-	if h.Envs != nil {
-		userID := user.Username
-		go func() {
-			_, _ = h.Envs.EnsureBrowser(context.Background(), userID)
-		}()
 	}
 
 	writeJSON(w, http.StatusCreated, map[string]any{

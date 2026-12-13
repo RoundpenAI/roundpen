@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+
+	"github.com/RoundpenAI/roundpen/internal/policy"
 )
 
 // Actor is the authenticated Roundpen user the agent acts as.
@@ -28,7 +30,10 @@ type Tool struct {
 
 // Registry holds tools by name.
 type Registry struct {
-	byName map[string]Tool
+	byName    map[string]Tool
+	sessionID string
+	load      policy.Loader
+	denials   *policy.DenialStore
 }
 
 // NewRegistry returns an empty registry.
@@ -89,6 +94,10 @@ func (r *Registry) Call(ctx context.Context, actor Actor, name string, args json
 	}
 	if len(args) == 0 {
 		args = json.RawMessage(`{}`)
+	}
+	ctx, err := r.Authorize(ctx, actor, name, args)
+	if err != nil {
+		return "", err
 	}
 	return t.Call(ctx, actor, args)
 }

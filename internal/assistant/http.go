@@ -181,6 +181,10 @@ func (h *Handler) patch(w http.ResponseWriter, r *http.Request) {
 		Status:           body.Status,
 	})
 	if err != nil {
+		if errors.Is(err, ErrChanged) {
+			writeErr(w, http.StatusConflict, err.Error())
+			return
+		}
 		if errors.Is(err, ErrSystemUndeletable) {
 			writeErr(w, http.StatusForbidden, "系统助手不可删除")
 			return
@@ -205,6 +209,10 @@ func (h *Handler) ensureSession(w http.ResponseWriter, r *http.Request) {
 	a, err := h.ownedAssistant(r.Context(), user, r.PathValue("id"))
 	if err != nil {
 		writeAssistantErr(w, err)
+		return
+	}
+	if err := a.CanExecute(user.Username); err != nil {
+		writeErr(w, http.StatusForbidden, err.Error())
 		return
 	}
 	if h.Sessions != nil {

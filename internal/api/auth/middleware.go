@@ -44,7 +44,8 @@ func isPublicPath(r *http.Request) bool {
 	if path == "/health" || path == "/v1/ready" {
 		return true
 	}
-	if strings.HasPrefix(path, "/llmgw/") {
+	// Git requests require a short-lived command grant checked by the Git proxy.
+	if strings.HasPrefix(path, "/llmgw/") || strings.HasPrefix(path, "/_git/") {
 		return true
 	}
 	// Preview proxy and desktop VNC WS validate their own short-lived token.
@@ -158,6 +159,17 @@ func resolveAuth(r *http.Request, users storage.UserStore, sessions storage.Sess
 		return user, key, ""
 	}
 	return nil, "", ""
+}
+
+// ConnectionValidator checks the original credentials on each control frame.
+// A long-lived WebSocket must not outlive a logout, account or role change.
+func ConnectionValidator(users storage.UserStore, sessions storage.SessionStore) func(*http.Request) bool {
+	return func(r *http.Request) bool {
+		before := GetUser(r.Context())
+		current, _, id := resolveAuth(r, users, sessions)
+		original, _ := r.Context().Value(sessionIDContextKey).(string)
+		return before != nil && current != nil && id == original && current.Username == before.Username && current.Role == before.Role && current.APIKey == before.APIKey
+	}
 }
 
 // RequireAdmin enforces that the authenticated user has the admin role.

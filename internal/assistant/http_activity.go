@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -15,13 +16,13 @@ import (
 )
 
 type activityItem struct {
-	ID        string    `json:"id"`
-	At        time.Time `json:"at"`
-	Kind      string    `json:"kind"` // tool | event | permission | denial | message
-	Title     string    `json:"title"`
-	Detail    string    `json:"detail,omitempty"`
-	Status    string    `json:"status,omitempty"`
-	Source    string    `json:"source"` // session | denial
+	ID     string    `json:"id"`
+	At     time.Time `json:"at"`
+	Kind   string    `json:"kind"` // tool | event | permission | denial | message
+	Title  string    `json:"title"`
+	Detail string    `json:"detail,omitempty"`
+	Status string    `json:"status,omitempty"`
+	Source string    `json:"source"` // session | denial
 }
 
 func (h *Handler) activity(w http.ResponseWriter, r *http.Request) {
@@ -206,6 +207,10 @@ func (h *Handler) createTicket(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid body")
 		return
 	}
+	if body.Kind == assistticket.KindPermission {
+		writeErr(w, http.StatusBadRequest, "permission tickets are created by the runtime")
+		return
+	}
 	if strings.TrimSpace(body.Title) == "" {
 		writeErr(w, http.StatusBadRequest, "title is required")
 		return
@@ -245,7 +250,7 @@ func (h *Handler) resolveTicket(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if t.UserID != user.Username && user.Role != "admin" {
+	if t.UserID != user.Username {
 		writeErr(w, http.StatusForbidden, "forbidden")
 		return
 	}
@@ -255,7 +260,8 @@ func (h *Handler) resolveTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Resolution string `json:"resolution"` // allow_once | permanent | reject
+		Resolution string `json:"resolution"`
+		OptionID   string `json:"optionId"`
 		Note       string `json:"note"`
 	}
 	if err := json.Unmarshal(raw, &body); err != nil {
@@ -263,18 +269,29 @@ func (h *Handler) resolveTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch body.Resolution {
-	case assistticket.ResAllowOnce, assistticket.ResPermanent, assistticket.ResReject:
+	case assistticket.ResAllowOnce, assistticket.ResAllowSession, assistticket.ResPermanent, assistticket.ResReject:
 	default:
-		writeErr(w, http.StatusBadRequest, "resolution must be allow_once, permanent, or reject")
+		writeErr(w, http.StatusBadRequest, "invalid resolution")
 		return
 	}
-	if body.Resolution == assistticket.ResPermanent {
-		if err := h.applyPermanent(r, t); err != nil {
-			writeErr(w, http.StatusBadRequest, err.Error())
-			return
+	if t.Kind == assistticket.KindPermission {
+		body.Note = body.OptionID
+	}
+	var apply func(*sql.Tx) error
+	if body.Resolution == assistticket.ResPermanent && t.Kind == assistticket.KindPolicyApply {
+		apply = func(tx *sql.Tx) error {
+			return applyPermanent(r, t, &Store{DB: tx})
 		}
 	}
-	out, err := h.Tickets.Resolve(r.Context(), t.ID, body.Resolution, body.Note)
+	out, err := h.Tickets.Decide(r.Context(), t, body.Resolution, body.Note, apply)
+	if errors.Is(err, assistticket.ErrDecided) || errors.Is(err, ErrChanged) {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	if errors.Is(err, assistticket.ErrOption) {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -282,7 +299,7 @@ func (h *Handler) resolveTicket(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (h *Handler) applyPermanent(r *http.Request, t *assistticket.Ticket) error {
+func applyPermanent(r *http.Request, t *assistticket.Ticket, store *Store) error {
 	var payload struct {
 		Dimension string `json:"dimension"`
 		Target    string `json:"target"`
@@ -292,7 +309,7 @@ func (h *Handler) applyPermanent(r *http.Request, t *assistticket.Ticket) error 
 	if len(t.Payload) > 0 {
 		_ = json.Unmarshal(t.Payload, &payload)
 	}
-	a, err := h.Store.Get(r.Context(), t.AssistantID)
+	a, err := store.Get(r.Context(), t.AssistantID)
 	if err != nil {
 		return err
 	}
@@ -325,7 +342,7 @@ func (h *Handler) applyPermanent(r *http.Request, t *assistticket.Ticket) error 
 		// permission tickets may not mutate constitution
 		return nil
 	}
-	_, err = h.Store.Update(r.Context(), a.ID, in)
+	_, err = store.Update(r.Context(), a.ID, in)
 	return err
 }
 
@@ -367,6 +384,7 @@ func policyProfile(a *Assistant) *policy.Profile {
 		grants = append(grants, policy.DirGrant{Path: g.Path, Mode: g.Mode})
 	}
 	return &policy.Profile{
+		AssistantID: a.ID,
 		Capabilities: policy.Caps{
 			Shell: a.Capabilities.Shell, Browser: a.Capabilities.Browser,
 			Mobile: a.Capabilities.Mobile, Desktop: a.Capabilities.Desktop,

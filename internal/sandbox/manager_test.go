@@ -17,6 +17,7 @@ import (
 	"github.com/RoundpenAI/roundpen/internal/sandbox"
 	"github.com/RoundpenAI/roundpen/internal/storage"
 	"github.com/RoundpenAI/roundpen/internal/template"
+	"github.com/RoundpenAI/roundpen/internal/workspace"
 	"github.com/RoundpenAI/roundpen/internal/workspace/local"
 )
 
@@ -32,6 +33,10 @@ type memStore struct {
 	mu      sync.Mutex
 	byID    map[string]*sandbox.Sandbox
 	deleted map[string]bool
+}
+
+func (m *memStore) AccountWorkspaceID(_ context.Context, owner string) (string, error) {
+	return workspace.UserWorkspaceID(owner), nil
 }
 
 func newMemStore() *memStore {
@@ -59,6 +64,10 @@ func (m *memStore) clone(sb *sandbox.Sandbox) *sandbox.Sandbox {
 func (m *memStore) Insert(_ context.Context, sb *sandbox.Sandbox) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if _, exists := m.byID[sb.ID]; exists {
+		// Soft deletion preserves the primary key in PostgreSQL.
+		return sandbox.ErrConflict
+	}
 	for _, existing := range m.byID {
 		if m.deleted[existing.ID] {
 			continue

@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/RoundpenAI/roundpen/internal/authz"
 	"github.com/RoundpenAI/roundpen/internal/sandbox"
-	"github.com/RoundpenAI/roundpen/internal/workspace"
 )
 
 func TestSanitizeUser(t *testing.T) {
@@ -37,6 +37,12 @@ func TestGatewayEnv(t *testing.T) {
 	if env["ANTHROPIC_MODEL"] != "" {
 		t.Fatalf("unexpected model: %q", env["ANTHROPIC_MODEL"])
 	}
+	s.SetGateway("http://127.0.0.1:9527", "")
+	for _, k := range []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "ROUNDPEN_API_KEY"} {
+		if _, ok := s.gatewayEnv()[k]; ok {
+			t.Errorf("injected %s without explicit authorization", k)
+		}
+	}
 	s.Config.DefaultModel = func() string { return "nvidia/nemotron-3.5-lightning:free" }
 	env = s.gatewayEnv()
 	if env["ANTHROPIC_MODEL"] != "nvidia/nemotron-3.5-lightning:free" {
@@ -45,7 +51,7 @@ func TestGatewayEnv(t *testing.T) {
 }
 
 func TestEnsureBrowserCreates(t *testing.T) {
-	ctx := context.Background()
+	ctx := authz.WithActor(context.Background(), authz.Actor{Username: "alice"})
 	boxes := &fakeSandboxes{}
 	svc := &Service{Store: &memSlots{}, Sandboxes: boxes}
 
@@ -70,7 +76,7 @@ func TestEnsureBrowserCreates(t *testing.T) {
 }
 
 func TestEnsureBrowserResumesUnmappedName(t *testing.T) {
-	ctx := context.Background()
+	ctx := authz.WithActor(context.Background(), authz.Actor{Username: "alice"})
 	boxes := &fakeSandboxes{byID: map[string]*sandbox.Sandbox{
 		"old": {ID: "old", Name: "browser-alice", Status: sandbox.StatusStopped},
 	}}
@@ -96,7 +102,7 @@ func TestEnsureBrowserResumesUnmappedName(t *testing.T) {
 }
 
 func TestEnsureBrowserReplacesFailed(t *testing.T) {
-	ctx := context.Background()
+	ctx := authz.WithActor(context.Background(), authz.Actor{Username: "alice"})
 	boxes := &fakeSandboxes{byID: map[string]*sandbox.Sandbox{
 		"dead": {ID: "dead", Name: "browser-alice", Status: sandbox.StatusFailed},
 	}}
@@ -118,7 +124,7 @@ func TestEnsureBrowserReplacesFailed(t *testing.T) {
 }
 
 func TestEnsureBrowserSurfacesConnectError(t *testing.T) {
-	ctx := context.Background()
+	ctx := authz.WithActor(context.Background(), authz.Actor{Username: "alice"})
 	boom := errors.New("qemu start failed")
 	boxes := &fakeSandboxes{
 		byID:       map[string]*sandbox.Sandbox{"old": {ID: "old", Name: "browser-alice", Status: sandbox.StatusStopped}},
@@ -136,7 +142,7 @@ func TestEnsureBrowserSurfacesConnectError(t *testing.T) {
 }
 
 func TestListDiscoversUnmappedBrowser(t *testing.T) {
-	ctx := context.Background()
+	ctx := authz.WithActor(context.Background(), authz.Actor{Username: "alice"})
 	boxes := &fakeSandboxes{byID: map[string]*sandbox.Sandbox{
 		"old": {
 			ID: "old", Name: "browser-alice", Status: sandbox.StatusStopped,
@@ -161,7 +167,7 @@ func TestListDiscoversUnmappedBrowser(t *testing.T) {
 }
 
 func TestEnsureAgentRecreatesNonDockerImage(t *testing.T) {
-	ctx := context.Background()
+	ctx := authz.WithActor(context.Background(), authz.Actor{Username: "alice"})
 	boxes := &fakeSandboxes{byID: map[string]*sandbox.Sandbox{
 		"old-qemu": {
 			ID:     "old-qemu",
@@ -182,13 +188,72 @@ func TestEnsureAgentRecreatesNonDockerImage(t *testing.T) {
 	if sb.ID == "old-qemu" {
 		t.Fatal("should replace qemu agent sandbox with Docker")
 	}
-	if sb.ID != workspace.AgentSandboxID("alice") {
-		t.Fatalf("stable id: got %q", sb.ID)
+	if sb.ID == "alice" || !boxes.lastCreate.AccountWorkspace || boxes.lastCreate.ID != "" {
+		t.Fatalf("expected independent instance ID and account workspace, got %+v", boxes.lastCreate)
 	}
 	if boxes.creates != 1 {
 		t.Fatalf("creates=%d", boxes.creates)
 	}
 	if _, err := boxes.Get(ctx, "old-qemu"); !errors.Is(err, sandbox.ErrNotFound) {
 		t.Fatalf("qemu sandbox should be deleted: %v", err)
+	}
+}
+
+func TestEnsureSerializesCreationAndRespectsCancellation(t *testing.T) {
+	ctx := authz.WithActor(t.Context(), authz.Actor{Username: "alice"})
+	boxes := &fakeSandboxes{}
+	svc := &Service{Store: &memSlots{}, Sandboxes: boxes}
+
+	// A queued caller must be able to go away while another Ensure is active.
+	release, err := svc.lockSlot(ctx, "alice", SlotAgent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := svc.EnsureAgent(cancelled, "alice"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled caller: %v", err)
+	}
+
+	const n = 32
+	type result struct {
+		sb  *sandbox.Sandbox
+		err error
+	}
+	results := make(chan result, n)
+	for range n {
+		go func() {
+			sb, err := svc.EnsureAgent(ctx, "alice")
+			results <- result{sb, err}
+		}()
+	}
+	release()
+	var winner string
+	for range n {
+		r := <-results
+		if r.err != nil {
+			t.Fatal(r.err)
+		}
+		if winner == "" {
+			winner = r.sb.ID
+		}
+		if r.sb.ID != winner || r.sb.Status != sandbox.StatusRunning {
+			t.Fatalf("caller saw %+v instead of running instance %s", r.sb, winner)
+		}
+	}
+	if boxes.creates != 1 || boxes.lastCreate.ID != "" || !boxes.lastCreate.AccountWorkspace {
+		t.Fatalf("creates=%d request=%+v", boxes.creates, boxes.lastCreate)
+	}
+}
+
+func TestEnsureRejectsMismatchedAccount(t *testing.T) {
+	boxes := &fakeSandboxes{}
+	svc := &Service{Store: &memSlots{}, Sandboxes: boxes}
+	ctx := authz.WithActor(t.Context(), authz.Actor{Username: "alice", Admin: true})
+	if _, err := svc.EnsureAgent(ctx, "bob"); !errors.Is(err, sandbox.ErrUnauthorized) || boxes.creates != 0 {
+		t.Fatalf("mismatched account err=%v creates=%d", err, boxes.creates)
+	}
+	if _, err := svc.EnsureAgent(t.Context(), "alice"); !errors.Is(err, sandbox.ErrUnauthorized) || boxes.creates != 0 {
+		t.Fatalf("missing actor err=%v creates=%d", err, boxes.creates)
 	}
 }

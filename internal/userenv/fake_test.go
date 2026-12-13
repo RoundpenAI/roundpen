@@ -76,6 +76,7 @@ type fakeSandboxes struct {
 	byID       map[string]*sandbox.Sandbox
 	connectErr error
 	creates    int
+	lastCreate sandbox.CreateRequest
 }
 
 func (f *fakeSandboxes) put(sb *sandbox.Sandbox) {
@@ -113,6 +114,7 @@ func (f *fakeSandboxes) Create(_ context.Context, req sandbox.CreateRequest) (*s
 		}
 	}
 	f.creates++
+	f.lastCreate = req
 	id := strings.TrimSpace(req.ID)
 	if id == "" {
 		id = fmt.Sprintf("sb-%d", f.creates)

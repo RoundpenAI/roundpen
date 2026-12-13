@@ -3,6 +3,7 @@ package llmgw_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -45,19 +46,40 @@ func TestGatewaySeedFromConfig(t *testing.T) {
 		t.Fatalf("upstream: err=%v base=%q", err, up.BaseURL)
 	}
 	vk, err := gw.Store().GetVirtualKey(ctx, "vk-a")
-	if err != nil || vk.Name != "vk-a" {
+	if err != nil || vk.Name != "vk-****" {
 		t.Fatalf("virtual key: err=%v vk=%#v", err, vk)
 	}
 }
 
 func TestEnsureInternalWithoutOpenAI(t *testing.T) {
 	gw := llmgw.New(testDB(t), llmgw.Options{})
-	if err := gw.EnsureInternal(context.Background(), ""); err != nil {
+	const retired = "vk-roundpen-internal"
+	if err := gw.Store().UpsertVirtualKey(llmgw.VirtualKey{Key: retired, Name: llmgw.InternalVirtualName, Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
-	vk, err := gw.Store().GetVirtualKey(context.Background(), llmgw.InternalVirtualKey)
-	if err != nil || vk.Name != llmgw.InternalVirtualName {
-		t.Fatalf("internal key: err=%v vk=%#v", err, vk)
+	if err := gw.EnsureInternal(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{retired, llmgw.InternalVirtualKey} {
+		if _, err := gw.Store().GetVirtualKey(t.Context(), key); !errors.Is(err, storage.ErrNotFound) {
+			t.Fatalf("stored internal credential is still usable: %v", err)
+		}
+	}
+}
+
+func TestVirtualKeyDigestCannotAuthenticate(t *testing.T) {
+	gw := llmgw.New(testDB(t), llmgw.Options{})
+	for _, key := range []string{"vk-external-test", strings.Repeat("a", 64)} {
+		if err := gw.SeedFromConfig(llmgw.SeedConfig{Keys: []llmgw.VirtualKey{{Key: key, Name: key}}}); err != nil {
+			t.Fatal(err)
+		}
+		vk, err := gw.Store().GetVirtualKey(t.Context(), key)
+		if err != nil || vk.Key == key || vk.Name == key {
+			t.Fatalf("client key failed or was disclosed: %v", err)
+		}
+		if _, err := gw.Store().GetVirtualKey(t.Context(), vk.Key); !errors.Is(err, storage.ErrNotFound) {
+			t.Fatalf("digest accepted as client key: %v", err)
+		}
 	}
 }
 

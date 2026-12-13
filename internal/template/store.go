@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+
+	"github.com/RoundpenAI/roundpen/internal/config"
 )
 
 // ErrNotFound is returned when a template or build cannot be resolved.
@@ -349,8 +351,7 @@ func scanRecord(row rowScanner) (Record, error) {
 }
 
 func builtinEntries(backend, defaultImage string) []seedEntry {
-	// Official Agent image: overridable for offline/private registries.
-	agentArtifact := getenv("ROUNDPEN_AGENT_IMAGE", "ghcr.io/roundpenai/code-agent:0.1.0")
+	agentArtifact := getenv("ROUNDPEN_AGENT_IMAGE", config.DefaultAgentImage)
 	browserArtifact := getenv("ROUNDPEN_BROWSER_IMAGE", "images/browser-qemu/out/browser.qcow2")
 	return []seedEntry{
 		{
@@ -373,7 +374,7 @@ func builtinEntries(backend, defaultImage string) []seedEntry {
 		},
 		{
 			Namespace: DefaultNamespace, Name: "code-agent",
-			Description: "Ubuntu with git/curl/openssh for coding agents",
+			Description: "Ubuntu with git, curl, OpenSSH, ripgrep, socat and C/C++ build tools",
 			Profile:     "dev", Slot: "agent",
 			ArtifactRef: agentArtifact, BaseImage: "ubuntu:22.04",
 			CPUCount: 2, MemoryMB: 2048, DiskSizeMB: 10240, Public: true,

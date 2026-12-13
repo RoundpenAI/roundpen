@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"path/filepath"
 	"strings"
@@ -36,6 +37,7 @@ type Service struct {
 	fs           workspace.FS
 	templates    *template.Service
 	browser      BrowserCloser
+	gitEnv       GitEnvironment
 	defaultImage string
 	defaultTTL   time.Duration
 	logger       *slog.Logger
@@ -63,6 +65,23 @@ func NewService(store Store, be backend.Backend, fs workspace.FS, defaultImage s
 // ServiceOption configures sandbox.Service.
 type ServiceOption func(*Service)
 
+// GitEnvironment grants access for an individual exec or PTY lifetime.
+type GitEnvironment func(ctx context.Context, owner string, terminal bool) (map[string]string, func(), error)
+
+func WithGitEnvironment(grant GitEnvironment) ServiceOption {
+	return func(s *Service) { s.gitEnv = grant }
+}
+
+func (s *Service) gitEnvironment(ctx context.Context, sb *Sandbox, terminal bool) (map[string]string, func(), error) {
+	// Admin access to another account's container does not delegate its Git access.
+	actor, ok := authz.From(ctx)
+	if s.gitEnv == nil || !ok || sb.Owner != actor.Username || sb.Metadata["slot"] != "agent" ||
+		sb.WorkspaceID == "" || sb.WorkspaceID == sb.ID {
+		return nil, nil, nil
+	}
+	return s.gitEnv(ctx, actor.Username, terminal)
+}
+
 // WithTemplates attaches the template registry resolver.
 func WithTemplates(t *template.Service) ServiceOption {
 	return func(s *Service) { s.templates = t }
@@ -84,6 +103,10 @@ func (s *Service) SetDefaults(image string, ttl time.Duration) {
 }
 
 func (s *Service) Create(ctx context.Context, req CreateRequest) (*Sandbox, error) {
+	actor, err := requireActor(ctx)
+	if err != nil {
+		return nil, err
+	}
 	templateRef := req.TemplateID
 	image := req.Image
 	cpuCount := 1
@@ -147,9 +170,23 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (*Sandbox, erro
 		id = uuid.NewString()
 	}
 	wsID := req.WorkspaceID
+	if req.AccountWorkspace {
+		if wsID != "" {
+			return nil, fmt.Errorf("account and explicit workspace are mutually exclusive")
+		}
+		wsID, err = s.store.AccountWorkspaceID(ctx, actor.Username)
+		if err != nil {
+			return nil, fmt.Errorf("account workspace: %w", err)
+		}
+		if wsID == "" {
+			return nil, fmt.Errorf("account workspace missing")
+		}
+	}
 	ephemeral := wsID == ""
 	if ephemeral {
 		wsID = id
+	} else if wsID == id {
+		return nil, fmt.Errorf("persistent workspace and sandbox IDs must differ")
 	}
 
 	info, err := s.fs.Create(ctx, wsID, ephemeral)
@@ -169,13 +206,16 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (*Sandbox, erro
 	}
 	category := NormalizeCategory(req.Category)
 	isDefault := req.IsDefault && category != ""
-	actor, err := requireActor(ctx)
-	if err != nil {
-		return nil, err
+	// A failed insert may be a duplicate request for an already-mounted
+	// workspace. Only UUIDs generated for this attempt are ours to roll back.
+	rollbackWorkspace := func() {
+		if ephemeral && strings.TrimSpace(req.ID) == "" {
+			_ = s.fs.Remove(ctx, wsID)
+		}
 	}
 	if isDefault {
 		if err := s.store.ClearDefaultInCategory(ctx, category, id, actor.Username); err != nil {
-			_ = s.fs.Remove(ctx, wsID)
+			rollbackWorkspace()
 			return nil, err
 		}
 	}
@@ -208,7 +248,7 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (*Sandbox, erro
 	}
 
 	if err := s.store.Insert(ctx, sb); err != nil {
-		_ = s.fs.Remove(ctx, wsID)
+		rollbackWorkspace()
 		if errors.Is(err, ErrConflict) {
 			return nil, fmt.Errorf("%w: sandbox name already exists", ErrConflict)
 		}
@@ -611,6 +651,19 @@ func (s *Service) Exec(ctx context.Context, id string, req ExecRequest) (*ExecRe
 	if sb.Status != StatusRunning {
 		return nil, fmt.Errorf("sandbox %s is %s", id, sb.Status)
 	}
+	env, revoke, err := s.gitEnvironment(ctx, sb, false)
+	if err != nil {
+		return nil, err
+	}
+	if revoke != nil {
+		defer revoke()
+	}
+	if len(env) != 0 {
+		merged := make(map[string]string, len(req.Env)+len(env))
+		maps.Copy(merged, req.Env)
+		maps.Copy(merged, env)
+		req.Env = merged
+	}
 	res, err := s.backend.Exec(ctx, id, backend.ExecOpts{
 		Cmd:     req.Cmd,
 		WorkDir: req.WorkDir,
@@ -747,6 +800,16 @@ func (s *Service) AttachTerminal(ctx context.Context, id, sessionKey string, opt
 	}
 	if sb.Status != StatusRunning {
 		return fmt.Errorf("sandbox %s is %s", id, sb.Status)
+	}
+	env, revoke, err := s.gitEnvironment(ctx, sb, true)
+	if err != nil {
+		return err
+	}
+	if revoke != nil {
+		defer revoke()
+	}
+	for k, v := range env {
+		opts.Env = append(opts.Env, k+"="+v)
 	}
 	_ = s.Touch(ctx, id)
 	return s.backend.AttachPTY(ctx, id, sessionKey, backend.PTYOpts{

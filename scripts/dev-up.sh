@@ -229,13 +229,19 @@ export ROUNDPEN_BACKEND="${ROUNDPEN_BACKEND:-docker}"
 export ROUNDPEN_DATA_ROOT="${ROUNDPEN_DATA_ROOT:-./data}"
 export ROUNDPEN_HTTP_ADDR="${ROUNDPEN_HTTP_ADDR:-0.0.0.0:${API_PORT}}"
 export ROUNDPEN_PREVIEW_PUBLIC_URL="${ROUNDPEN_PREVIEW_PUBLIC_URL:-http://${LAN_IP}:${API_PORT}}"
+if [[ -z "${ROUNDPEN_LLMGW_PUBLIC_URL:-}" || "$ROUNDPEN_LLMGW_PUBLIC_URL" == http://host.docker.internal:9527 ]]; then
+	export ROUNDPEN_LLMGW_PUBLIC_URL="http://host.docker.internal:${ROUNDPEN_HTTP_ADDR##*:}"
+fi
 export DOCKER_CONFIG="${DOCKER_CONFIG:-$ROOT/.docker}"
 ./scripts/gitea-registry-auth.sh
 
 if [[ "${ROUNDPEN_BACKEND}" == "docker" ]] && need_cmd docker; then
-	if ! docker image inspect roundpen-code-agent:local >/dev/null 2>&1; then
-		echo "Building roundpen-code-agent:local (git/ssh/curl) ..."
+	if [[ "$ROUNDPEN_AGENT_IMAGE" == roundpen-code-agent:local || "$ROUNDPEN_DEFAULT_IMAGE" == roundpen-code-agent:local ]]; then
+		echo "Building roundpen-code-agent:local (git, socat, ripgrep, C/C++) ..."
 		docker build -t roundpen-code-agent:local images/code-agent
+	fi
+	if [[ "$ROUNDPEN_AGENT_IMAGE" == ghcr.io/roundpenai/code-agent:0.1.0 ]]; then
+		echo "warning: legacy Agent image lacks socat. Set ROUNDPEN_AGENT_IMAGE=roundpen-code-agent:local in .env and recreate the Agent." >&2
 	fi
 fi
 

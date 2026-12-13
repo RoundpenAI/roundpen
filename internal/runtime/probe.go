@@ -48,7 +48,7 @@ func (p *Probe) agentImage() string {
 	if v := strings.TrimSpace(p.cfg().AgentImage); v != "" {
 		return v
 	}
-	return "roundpen-code-agent:local"
+	return config.DefaultAgentImage
 }
 
 func (p *Probe) browserImage() string {
@@ -77,6 +77,16 @@ func (p *Probe) Snapshot() Snapshot {
 			return snap
 		}
 		snap.Missing = []string{"Agent image " + snap.AgentImage}
+		if config.IsLocalAgentImage(snap.AgentImage) {
+			command := "docker compose build code-agent"
+			if snap.AgentImage == config.DefaultAgentImage {
+				command = "make code-agent-image"
+			}
+			snap.Setup = []SetupStep{{
+				Title: "Build the Agent image", Detail: "Run from the matching Roundpen checkout on the Docker host.", Command: command,
+			}}
+			return snap
+		}
 		snap.Setup = []SetupStep{
 			{
 				Title:   "Pull the Agent image",

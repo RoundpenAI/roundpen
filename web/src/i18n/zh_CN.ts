@@ -159,7 +159,7 @@ export const zh_CN: Record<MessageKey, string> = {
 
   'git.title': 'Git 个人令牌',
   'git.desc':
-    '每个 Git 主机一条个人令牌。Roundpen 按账号保存，并注入 Cloud Agent 工作区供 git 使用，以及后续的 tea / gh / glab（issues、PR）。令牌不会进入镜像，也不会从本机复制 SSH 密钥。',
+    '每个 Git 主机可保存一条个人令牌。令牌保留在服务端，助手通过短期授权读取获准访问的仓库。如需推送，请使用本人的 Agent 终端。',
   'git.loadFailed': '加载 Git 凭据失败',
   'git.saveFailed': '保存失败',
   'git.deleteFailed': '删除失败',
@@ -170,7 +170,7 @@ export const zh_CN: Record<MessageKey, string> = {
   'git.host': '主机',
   'git.username': '用户名（可选）',
   'git.token': '个人令牌',
-  'git.tokenPlaceholder': '具有仓库 + issues/PR 权限的 PAT',
+  'git.tokenPlaceholder': '仅授予必要仓库权限的 PAT',
   'git.save': '保存个人令牌',
   'git.provider.gitea': 'Gitea',
   'git.provider.github': 'GitHub',

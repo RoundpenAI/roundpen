@@ -26,8 +26,8 @@ func Default() []Provider {
 		{
 			ID:          "claude",
 			Name:        "Claude Code",
-			Description: "Claude Code ACP in the Docker code-agent container (LLM via llmgw).",
-			Enabled:     true,
+			Description: "Requires a custom image with claude-agent-acp. Unavailable in the bundled code-agent image.",
+			Enabled:     false,
 			Mode:        "stdio",
 			Command:     "claude-agent-acp",
 			TemplateID:  "code-agent",
@@ -35,11 +35,9 @@ func Default() []Provider {
 		{
 			ID:          "stdio",
 			Name:        "Custom stdio ACP",
-			Description: "Run a sandbox command with --acp over AttachExec.",
-			Enabled:     true,
+			Description: "Requires a configured ACP command and compatible sandbox image.",
+			Enabled:     false,
 			Mode:        "stdio",
-			Command:     "sh",
-			Args:        []string{"-c", "echo 'configure ROUNDPEN_ACP_CMD'; exit 1"},
 			TemplateID:  "code-agent",
 		},
 	}

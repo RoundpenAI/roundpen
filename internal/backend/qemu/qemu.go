@@ -40,7 +40,6 @@ const (
 	hostfwdBase     = 19222
 	minImageBytes   = 32 << 20
 	slirpHost       = "10.0.2.2"
-	defaultVKey     = "vk-roundpen-internal"
 	workspaceDiskGB = 20
 )
 
@@ -402,16 +401,13 @@ func mergeGuestEnv(opts backend.CreateOpts) map[string]string {
 	if key == "" {
 		key = env["OPENAI_API_KEY"]
 	}
-	if key == "" {
-		key = defaultVKey
-	}
-	if env["ANTHROPIC_API_KEY"] == "" {
+	if key != "" && env["ANTHROPIC_API_KEY"] == "" {
 		env["ANTHROPIC_API_KEY"] = key
 	}
-	if env["OPENAI_API_KEY"] == "" {
+	if key != "" && env["OPENAI_API_KEY"] == "" {
 		env["OPENAI_API_KEY"] = key
 	}
-	if env["ANTHROPIC_AUTH_TOKEN"] == "" {
+	if key != "" && env["ANTHROPIC_AUTH_TOKEN"] == "" {
 		env["ANTHROPIC_AUTH_TOKEN"] = key
 	}
 	if env["ACP_PERMISSION_MODE"] == "" {

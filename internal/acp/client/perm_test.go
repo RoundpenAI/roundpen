@@ -25,6 +25,10 @@ func TestPickOrdinaryAllow(t *testing.T) {
 	if got := PickOrdinaryAllow([]acp.PermissionOption{tool}); got != "allow_tool" {
 		t.Fatalf("allow_tool kind once, got %q", got)
 	}
+	tool.Kind = acp.PermissionOptionKindAllowAlways
+	if got := PickOrdinaryAllow([]acp.PermissionOption{tool}); got != "" {
+		t.Fatalf("unexpected session grant %q", got)
+	}
 	if got := PickOrdinaryAllow(nil); got != "" {
 		t.Fatalf("empty opts, got %q", got)
 	}

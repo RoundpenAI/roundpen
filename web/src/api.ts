@@ -542,6 +542,7 @@ export const browserTasks = {
   create: (body: { kind: 'explore' | 'verify'; url: string; brief?: string }) =>
     api<{
       task: BrowserTask
+      session: { assistantId: string }
       sessionId: string
       prompt: string
     }>('/v1/browser-tasks', {
@@ -738,7 +739,7 @@ export const assistantsApi = {
     }),
   resolveTicket: (
     ticketId: string,
-    body: { resolution: 'allow_once' | 'permanent' | 'reject'; note?: string },
+    body: { resolution: 'allow_once' | 'allow_session' | 'permanent' | 'reject'; note?: string; optionId?: string },
   ) =>
     api<AssistTicket>(`/v1/assist-tickets/${ticketId}/resolve`, {
       method: 'POST',

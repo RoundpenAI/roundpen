@@ -239,10 +239,9 @@ func (h *Handler) callTool(r *http.Request, bc browserCtx, name string, args map
 	case "browser_set_viewport":
 		w := intFrom(args["width"])
 		ht := intFrom(args["height"])
-		if err := sess.Engine.SetViewport(ctx, w, ht); err != nil {
+		if err := sess.SetViewport(ctx, w, ht); err != nil {
 			return "", nil, err
 		}
-		sess.Width, sess.Height = w, ht
 		return "viewport set", nil, nil
 	case "browser_evaluate":
 		expr, _ := args["expression"].(string)

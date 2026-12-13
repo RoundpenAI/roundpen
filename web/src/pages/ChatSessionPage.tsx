@@ -45,10 +45,10 @@ import {
 } from '../lib/sessionWsConnect'
 
 type PermReq = {
-  requestId: string
   title: string
   options: { optionId: string; name: string; kind?: string }[]
-  ticketId?: string
+  ticketId: string
+  input?: unknown
 }
 
 const ROLE_CONFIG = {
@@ -58,28 +58,6 @@ const ROLE_CONFIG = {
 }
 
 const DIALOGUE_RENDER = chatDialogueRenderConfig()
-
-function pickOrdinaryAllow(
-  options: { optionId: string; kind?: string }[],
-): string | null {
-  const once = options.find(
-    (o) =>
-      o.kind === 'allow_once' ||
-      o.optionId === 'allow_once' ||
-      o.optionId === 'allow',
-  )
-  if (once) return once.optionId
-  return options.find((o) => o.optionId === 'allow_tool')?.optionId ?? null
-}
-
-function readAutoMode(): boolean {
-  try {
-    const v = localStorage.getItem('roundpen.chat.auto')
-    return v !== '0'
-  } catch {
-    return true
-  }
-}
 
 function isBrowserTool(title: string): boolean {
   return title.startsWith('browser_')
@@ -230,7 +208,7 @@ function messageContentToPlainText(payload: MessageContent): string {
 }
 
 function contentsHaveSendableText(
-  contents: Array<{ text?: unknown }> | undefined,
+  contents: MessageContent['inputContents'],
 ): boolean {
   if (!contents?.length) return false
   return contents.some(
@@ -290,7 +268,9 @@ export function ChatSessionPage() {
   const [wsStatus, setWsStatus] = useState<WsUiStatus>('connecting')
   const [wsDetail, setWsDetail] = useState<string | null>(null)
   const wsOpen = wsStatus === 'open'
-  const [autoMode, setAutoMode] = useState(readAutoMode)
+  const [autoMode, setAutoMode] = useState(false)
+  const [deciding, setDeciding] = useState<string | null>(null)
+  const [approvalError, setApprovalError] = useState<string | null>(null)
   const [composerFocused, setComposerFocused] = useState(false)
   const [composerHasText, setComposerHasText] = useState(false)
   const composerIdle = !composerHasText && !busy
@@ -374,6 +354,7 @@ export function ChatSessionPage() {
       setWsDetail(null)
       setWsStatus('open')
       if (announcedOpen) return false
+      setAutoMode(false)
       announcedOpen = true
       return true
     }
@@ -408,13 +389,6 @@ export function ChatSessionPage() {
         // Any server frame means the upgrade completed — sync UI even if
         // onopen was missed (seen with Vite proxy + slow ACP Start).
         if (markOpen(socket)) {
-          try {
-            socket.send(
-              JSON.stringify({ type: 'auto', enabled: readAutoMode() }),
-            )
-          } catch {
-            /* ignore */
-          }
           flushOutbox(socket)
         }
         try {
@@ -432,11 +406,16 @@ export function ChatSessionPage() {
             }
             message?: string
             stopReason?: string
-            requestId?: string
+            ticketId?: string
             title?: string
             options?: { optionId: string; name: string; kind?: string }[]
           }
           if (msg.type === 'hello') {
+            return
+          }
+          if (msg.type === 'running') {
+            setBusy(true)
+            setStatusHint('工作中')
             return
           }
           if (msg.type === 'event' && msg.event) {
@@ -531,25 +510,39 @@ export function ChatSessionPage() {
               },
             ])
           } else if (msg.type === 'permission_request') {
-            const options = msg.options ?? []
-            const autoOpt = readAutoMode() ? pickOrdinaryAllow(options) : null
-            if (autoOpt && wsRef.current?.readyState === WebSocket.OPEN) {
-              wsRef.current.send(
-                JSON.stringify({
-                  type: 'permission',
-                  requestId: msg.requestId ?? '',
-                  optionId: autoOpt,
-                }),
-              )
+            if (!msg.ticketId) {
+              setError('审批请求缺少协助单 ID，请重新连接')
               return
             }
+            setApprovalError(null)
+            setBusy(true)
             setStatusHint('等待你处理协助单…')
             setPerm({
-              requestId: msg.requestId ?? '',
               title: msg.title ?? 'Permission',
-              options,
-              ticketId: (msg as { ticketId?: string }).ticketId,
+              options: msg.options ?? [],
+              ticketId: msg.ticketId,
+              input: msg.event,
             })
+          } else if (msg.type === 'permission_resolved') {
+            setPerm((current) => current?.ticketId === msg.ticketId ? null : current)
+            setDeciding((current) => current === msg.ticketId ? null : current)
+            setStatusHint('工作中')
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: `perm-${msg.ticketId}`,
+                sessionId: id,
+                role: 'permission',
+                content: msg.message ? `协助单已处理 · ${msg.message}` : '协助单已取消',
+                meta: {
+                  type: 'permission',
+                  title: msg.title,
+                  optionId: msg.message,
+                  outcome: msg.message ? 'selected' : 'cancelled',
+                },
+                createdAt: nowIso(),
+              },
+            ])
           } else if (msg.type === 'done') {
             setBusy(false)
             setStatusHint(null)
@@ -560,8 +553,6 @@ export function ChatSessionPage() {
             setMessages((prev) => clearStreaming(prev))
             const msgText = msg.message ?? 'error'
             setError(msgText)
-            setWsStatus('error')
-            setWsDetail(msgText)
           }
         } catch {
           /* ignore */
@@ -577,6 +568,8 @@ export function ChatSessionPage() {
         if (disposed) return
         if (wsRef.current !== socket) return
         wsRef.current = null
+        setPerm(null)
+        setAutoMode(false)
         scheduleReconnect(wsCloseDetail(ev.code, ev.reason || ''))
       }
     }
@@ -590,6 +583,8 @@ export function ChatSessionPage() {
       clearOpenTimer()
       clearPollTimer()
       announcedOpen = false
+      setPerm(null)
+      setAutoMode(false)
       setWsStatus('connecting')
       if (attempt === 0) setWsDetail(null)
 
@@ -606,13 +601,6 @@ export function ChatSessionPage() {
 
       const onBecameOpen = () => {
         if (!markOpen(socket)) return
-        try {
-          socket.send(
-            JSON.stringify({ type: 'auto', enabled: readAutoMode() }),
-          )
-        } catch {
-          /* ignore */
-        }
         flushOutbox(socket)
       }
 
@@ -736,15 +724,10 @@ export function ChatSessionPage() {
 
   const toggleAuto = () => {
     const next = !autoMode
-    setAutoMode(next)
-    try {
-      localStorage.setItem('roundpen.chat.auto', next ? '1' : '0')
-    } catch {
-      /* ignore */
-    }
     const ws = wsRef.current
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ type: 'auto', enabled: next }))
+      setAutoMode(next)
     }
   }
 
@@ -803,42 +786,21 @@ export function ChatSessionPage() {
     setStatusHint(outboxWaitingHint(outboxRef.current.length))
   }, [histReady, wsOpen, id])
 
-  const answerPerm = (optionId: string) => {
-    if (!perm || !wsRef.current) return
-    wsRef.current.send(
-      JSON.stringify({
-        type: 'permission',
-        requestId: perm.requestId,
-        optionId,
-      }),
-    )
-    if (perm.ticketId) {
-      const resolution =
-        optionId.includes('reject') || optionId === 'reject'
-          ? 'reject'
-          : 'allow_once'
-      void assistantsApi
-        .resolveTicket(perm.ticketId, { resolution, note: optionId })
-        .catch(() => undefined)
+  const answerPerm = async (option: PermReq['options'][number]) => {
+    if (!perm || deciding === perm.ticketId) return
+    const ticketId = perm.ticketId
+    const resolution = option.kind === 'allow_always'
+      ? 'allow_session'
+      : option.kind === 'allow_once' ? 'allow_once' : 'reject'
+    setDeciding(ticketId)
+    setApprovalError(null)
+    try {
+      await assistantsApi.resolveTicket(ticketId, { resolution, optionId: option.optionId })
+      // All tabs, including this one, consume the same permission_resolved event.
+    } catch (e) {
+      setApprovalError(e instanceof Error ? e.message : '提交失败，请重试')
+      setDeciding((current) => current === ticketId ? null : current)
     }
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: `perm-${Date.now()}`,
-        sessionId: id,
-        role: 'permission',
-        content: `协助单已处理 · ${optionId}`,
-        meta: {
-          type: 'permission',
-          title: perm.title,
-          optionId,
-          outcome: 'selected',
-        },
-        createdAt: nowIso(),
-      },
-    ])
-    setPerm(null)
-    setStatusHint('工作中')
   }
 
   const showWorking =
@@ -892,9 +854,10 @@ export function ChatSessionPage() {
           style={{ marginLeft: 'auto' }}
           title={
             autoMode
-              ? '自动批准常见工具权限'
+              ? '自动批准本连接后续任务的单次工具请求，重连时关闭'
               : '工具权限需你确认（协助单）'
           }
+          disabled={!wsOpen || busy}
           onClick={toggleAuto}
         >
           Auto
@@ -1053,14 +1016,14 @@ export function ChatSessionPage() {
               <Button
                 key={o.optionId}
                 type={
-                  o.optionId === 'allow_all' || o.optionId === 'allow'
+                  o.kind === 'allow_once'
                     ? 'primary'
                     : o.optionId.includes('reject')
                       ? 'tertiary'
                       : 'secondary'
                 }
-                disabled={!wsOpen}
-                onClick={() => answerPerm(o.optionId)}
+                disabled={!wsOpen || deciding === perm?.ticketId}
+                onClick={() => void answerPerm(o)}
               >
                 {o.name || o.optionId}
               </Button>
@@ -1074,6 +1037,12 @@ export function ChatSessionPage() {
         }
       >
         <Typography.Paragraph>{perm?.title}</Typography.Paragraph>
+        {perm?.input != null && (
+          <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: '40vh', overflow: 'auto' }}>
+            {JSON.stringify(perm.input, null, 2)}
+          </pre>
+        )}
+        {approvalError && <Typography.Paragraph type="danger">{approvalError}</Typography.Paragraph>}
         <Typography.Text type="tertiary" size="small">
           为什么找你：工具需要你的确认才能继续。
           {perm?.ticketId ? ` · #${perm.ticketId.slice(0, 8)}` : ''}

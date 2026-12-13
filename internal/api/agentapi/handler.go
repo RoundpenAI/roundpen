@@ -11,15 +11,14 @@ import (
 	"sync"
 	"time"
 
-	acp "github.com/coder/acp-go-sdk"
 	"github.com/gorilla/websocket"
 
-	acpclient "github.com/RoundpenAI/roundpen/internal/acp/client"
 	"github.com/RoundpenAI/roundpen/internal/acp/manager"
 	"github.com/RoundpenAI/roundpen/internal/acp/providers"
 	"github.com/RoundpenAI/roundpen/internal/agentenv"
 	"github.com/RoundpenAI/roundpen/internal/agentsession"
 	"github.com/RoundpenAI/roundpen/internal/api/auth"
+	"github.com/RoundpenAI/roundpen/internal/assistant"
 	"github.com/RoundpenAI/roundpen/internal/assistticket"
 	"github.com/RoundpenAI/roundpen/internal/browser"
 	"github.com/RoundpenAI/roundpen/internal/browsetask"
@@ -32,22 +31,24 @@ import (
 var upgrader = websocket.Upgrader{
 	ReadBufferSize:  4096,
 	WriteBufferSize: 4096,
-	CheckOrigin:     func(r *http.Request) bool { return true },
 }
 
 // Handler serves /v1/agents and /v1/agent-sessions.
 type Handler struct {
-	Log         *slog.Logger
-	Store       *agentsession.Store
-	ACP         *manager.Manager
-	Provisioner *agentenv.Provisioner
-	Sandboxes   sandbox.Manager
-	LLMGW       *llmgw.Gateway
-	Hub         *browser.Hub
-	Envs        *userenv.Service
-	Tasks       *browsetask.Store
-	Tickets     *assistticket.Store
-	DestroySbx  bool // delete sandbox on session delete
+	ValidateConnection func(*http.Request) bool
+	streams            sync.Map // *manager.Runtime -> *liveSession
+	Assistants         *assistant.Store
+	Log                *slog.Logger
+	Store              *agentsession.Store
+	ACP                *manager.Manager
+	Provisioner        *agentenv.Provisioner
+	Sandboxes          sandbox.Manager
+	LLMGW              *llmgw.Gateway
+	Hub                *browser.Hub
+	Envs               *userenv.Service
+	Tasks              *browsetask.Store
+	Tickets            *assistticket.Store
+	DestroySbx         bool // delete sandbox on session delete
 }
 
 // Mount registers routes.
@@ -147,17 +148,18 @@ func (h *Handler) startSession(ctx context.Context, user *storage.User, title, p
 		return nil, &sessionStartError{Code: http.StatusBadRequest, Msg: "unknown provider"}
 	}
 
-	sess, err := h.Store.Create(ctx, user.Username, title, providerID, "", assistantID)
+	a, err := h.Assistants.ExecutionAssistant(ctx, user.Username, assistantID)
+	if err != nil {
+		return nil, &sessionStartError{Code: http.StatusForbidden, Msg: err.Error()}
+	}
+	sess, err := h.Store.Create(ctx, user.Username, title, providerID, "", a.ID)
 	if err != nil {
 		return nil, err
 	}
 
 	sandboxID := ""
 	if providers.NeedsSandbox(provMeta) {
-		vkey := h.pickVirtualKey(ctx)
 		prov := *h.Provisioner
-		prov.Config.APIKey = user.APIKey
-		prov.Config.VirtualKey = vkey
 		if provMeta.TemplateID != "" {
 			prov.Config.TemplateID = provMeta.TemplateID
 		}
@@ -182,26 +184,13 @@ func (h *Handler) startSession(ctx context.Context, user *storage.User, title, p
 	if _, err := h.ACP.Start(ctx, sess.ID, sandboxID, providerID, manager.StartOpts{
 		Actor: actor,
 	}); err != nil {
+		if sandboxID != "" {
+			_ = h.Sandboxes.Delete(ctx, sandboxID)
+		}
+		_ = h.Store.Delete(ctx, sess.ID)
 		return nil, &sessionStartError{Code: http.StatusBadGateway, Msg: "start agent: " + err.Error()}
 	}
 	return sess, nil
-}
-
-func (h *Handler) pickVirtualKey(ctx context.Context) string {
-	if h.LLMGW == nil {
-		return ""
-	}
-	keys, err := h.LLMGW.Store().ListVirtualKeys(ctx)
-	if err != nil {
-		return ""
-	}
-	for _, k := range keys {
-		if k.Key == llmgw.InternalVirtualKey || !k.Enabled {
-			continue
-		}
-		return k.Key
-	}
-	return ""
 }
 
 func (h *Handler) getSession(w http.ResponseWriter, r *http.Request) {
@@ -316,16 +305,22 @@ func (h *Handler) sessionWS(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not found")
 		return
 	}
-	if err != nil || (sess.UserID != user.Username && user.Role != "admin") {
+	if err != nil || sess.UserID != user.Username || sess.Status != "active" {
 		writeErr(w, http.StatusForbidden, "forbidden")
 		return
 	}
 
+	a, err := h.Assistants.ExecutionAssistant(r.Context(), sess.UserID, sess.AssistantID)
+	if err != nil {
+		writeErr(w, http.StatusForbidden, err.Error())
+		return
+	}
+	sess.AssistantID = a.ID
 	rt, ok := h.ACP.Get(id)
 	needsStart := !ok
 	if needsStart {
 		provMeta, found := providers.ByID(h.ACP.Providers(), sess.ProviderID)
-		if !found {
+		if !found || !provMeta.Enabled {
 			writeErr(w, http.StatusConflict, "unknown provider")
 			return
 		}
@@ -365,7 +360,7 @@ func (h *Handler) sessionWS(w http.ResponseWriter, r *http.Request) {
 		// open socket; canceling Start when the request ctx flaps (proxy /
 		// Strict Mode reconnect) leaves the UI stuck on 「连接中」.
 		var startErr error
-		rt, startErr = h.ACP.Start(context.Background(), sess.ID, sess.SandboxID, sess.ProviderID, manager.StartOpts{Actor: actor, AutoApprove: true})
+		rt, startErr = h.ACP.Start(context.Background(), sess.ID, sess.SandboxID, sess.ProviderID, manager.StartOpts{Actor: actor})
 		if startErr != nil {
 			// Concurrent WS may have started the runtime between Get and Start.
 			if existing, ok := h.ACP.Get(id); ok {
@@ -412,250 +407,41 @@ func (h *Handler) sessionWS(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	permCh := make(map[string]chan string)
-	var permMu sync.Mutex
-	autoMu := sync.Mutex{}
-	autoMode := true
-	rt.SetAutoApprove(true)
-
-	var turnMu sync.Mutex
-	var replyBuf strings.Builder
-	var thoughtBuf strings.Builder
-	var thoughtStart time.Time
-
-	persist := func(role, content string, meta any) {
-		_, _ = h.Store.AddMessage(context.Background(), sess.ID, role, content, meta)
-	}
-	flushThought := func() {
-		turnMu.Lock()
-		text := strings.TrimSpace(thoughtBuf.String())
-		thoughtBuf.Reset()
-		var dur int64
-		if !thoughtStart.IsZero() {
-			dur = time.Since(thoughtStart).Milliseconds()
-			thoughtStart = time.Time{}
-		}
-		turnMu.Unlock()
-		if text == "" {
-			return
-		}
-		persist(agentsession.RoleThought, text, map[string]any{
-			"type":       "thought",
-			"durationMs": dur,
-		})
-	}
-	isAuto := func() bool {
-		autoMu.Lock()
-		defer autoMu.Unlock()
-		return autoMode
-	}
-
-	rt.SetEventHandler(func(ev acpclient.Event) {
-		write(wsOut{Type: "event", Event: ev})
-		switch ev.Type {
-		case "agent_message":
-			if ev.Text == "" {
-				return
-			}
-			flushThought()
-			turnMu.Lock()
-			replyBuf.WriteString(ev.Text)
-			turnMu.Unlock()
-		case "agent_thought":
-			if ev.Text == "" {
-				return
-			}
-			turnMu.Lock()
-			if thoughtBuf.Len() == 0 {
-				thoughtStart = time.Now()
-			}
-			thoughtBuf.WriteString(ev.Text)
-			turnMu.Unlock()
-		case "tool_call", "tool_call_update":
-			flushThought()
-			_, _ = h.Store.UpsertToolMessage(context.Background(), sess.ID, agentsession.ToolMeta{
-				Type:   "tool_call",
-				ToolID: ev.ToolID,
-				Title:  ev.Title,
-				Status: ev.Status,
-				Kind:   ev.Kind,
-				Input:  ev.Input,
-				Output: ev.Output,
-			})
-		case "plan":
-			flushThought()
-			text := strings.TrimSpace(ev.Text)
-			if text == "" {
-				text = "plan"
-			}
-			persist(agentsession.RoleEvent, text, map[string]string{"type": "plan"})
-		case "permission":
-			flushThought()
-			title := strings.TrimSpace(ev.Title)
-			if title == "" {
-				title = "tool"
-			}
-			outcome := ev.Status
-			if outcome == "" {
-				outcome = "auto"
-			}
-			persist(agentsession.RolePermission, title+" · "+ev.Text, agentsession.PermissionMeta{
-				Type:     "permission",
-				Title:    title,
-				OptionID: ev.Text,
-				Outcome:  outcome,
-				ToolID:   ev.ToolID,
-			})
-		}
-	})
-
-	rt.SetPermissionHandler(func(req acp.RequestPermissionRequest) (acp.RequestPermissionResponse, error) {
-		reqID := string(req.ToolCall.ToolCallId)
-		ch := make(chan string, 1)
-		permMu.Lock()
-		permCh[reqID] = ch
-		permMu.Unlock()
-		title := ""
-		if req.ToolCall.Title != nil {
-			title = *req.ToolCall.Title
-		}
-		flushThought()
-		if isAuto() {
-			if opt := acpclient.PickOrdinaryAllow(req.Options); opt != "" {
-				persist(agentsession.RolePermission, title+" · "+opt, agentsession.PermissionMeta{
-					Type:      "permission",
-					RequestID: reqID,
-					Title:     title,
-					OptionID:  opt,
-					Outcome:   "auto",
-					Options:   req.Options,
-					ToolID:    reqID,
-				})
-				return acp.RequestPermissionResponse{
-					Outcome: acp.RequestPermissionOutcome{
-						Selected: &acp.RequestPermissionOutcomeSelected{OptionId: acp.PermissionOptionId(opt)},
-					},
-				}, nil
-			}
-		}
-		persist(agentsession.RolePermission, title, agentsession.PermissionMeta{
-			Type:      "permission",
-			RequestID: reqID,
-			Title:     title,
-			Outcome:   "requested",
-			Options:   req.Options,
-			ToolID:    reqID,
-		})
-		ticketID := ""
-		if h.Tickets != nil && sess.AssistantID != "" {
-			t, err := h.Tickets.Create(r.Context(), sess.UserID, assistticket.CreateInput{
-				AssistantID:    sess.AssistantID,
-				SessionID:      sess.ID,
-				Kind:           assistticket.KindPermission,
-				Title:          "需要确认：" + title,
-				Reason:         "工具权限请求",
-				ContextSummary: title,
-				AskHuman:       "请选择允许一次、本会话记住，或拒绝",
-				Payload: map[string]any{
-					"requestId": reqID,
-					"options":   req.Options,
-					"toolTitle": title,
-				},
-			})
-			if err == nil {
-				ticketID = t.ID
-			}
-		}
-		write(wsOut{Type: "permission_request", RequestID: reqID, Title: title, Options: req.Options, TicketID: ticketID})
-		select {
-		case opt := <-ch:
-			persist(agentsession.RolePermission, title+" · "+opt, agentsession.PermissionMeta{
-				Type:      "permission",
-				RequestID: reqID,
-				Title:     title,
-				OptionID:  opt,
-				Outcome:   "selected",
-				Options:   req.Options,
-				ToolID:    reqID,
-			})
-			return acp.RequestPermissionResponse{
-				Outcome: acp.RequestPermissionOutcome{
-					Selected: &acp.RequestPermissionOutcomeSelected{OptionId: acp.PermissionOptionId(opt)},
-				},
-			}, nil
-		case <-r.Context().Done():
-			persist(agentsession.RolePermission, title+" · cancelled", agentsession.PermissionMeta{
-				Type:      "permission",
-				RequestID: reqID,
-				Title:     title,
-				Outcome:   "cancelled",
-				Options:   req.Options,
-				ToolID:    reqID,
-			})
-			return acp.RequestPermissionResponse{
-				Outcome: acp.RequestPermissionOutcome{Cancelled: &acp.RequestPermissionOutcomeCancelled{}},
-			}, r.Context().Err()
-		}
-	})
-
+	live := h.stream(rt, sess)
+	unsubscribe := live.subscribe(write)
+	defer unsubscribe()
+	// Explicit opt-in only for prompts submitted from this connection.
+	auto := false
+	source, disconnect := context.WithCancel(r.Context())
+	defer disconnect()
 	for {
 		var in wsIn
 		if err := conn.ReadJSON(&in); err != nil {
 			return
 		}
 		_ = conn.SetReadDeadline(time.Now().Add(wsPongWait))
+		if h.ValidateConnection != nil && !h.ValidateConnection(r) {
+			write(wsOut{Type: "error", Message: "login expired"})
+			return
+		}
 		switch strings.ToLower(in.Type) {
 		case "prompt":
 			text := strings.TrimSpace(in.Text)
 			if text == "" {
 				continue
 			}
-			persist(agentsession.RoleUser, text, map[string]string{"type": "user"})
-			go func(t string) {
-				turnMu.Lock()
-				replyBuf.Reset()
-				thoughtBuf.Reset()
-				turnMu.Unlock()
-
-				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-				defer cancel()
-				stop, err := h.ACP.Prompt(ctx, sess.ID, t)
-				if err != nil {
-					flushThought()
-					persist(agentsession.RoleEvent, err.Error(), map[string]string{"type": "error"})
-					write(wsOut{Type: "error", Message: err.Error()})
-					return
-				}
-				flushThought()
-				turnMu.Lock()
-				assistant := strings.TrimSpace(replyBuf.String())
-				turnMu.Unlock()
-				if assistant == "" {
-					assistant = "(no response)"
-				}
-				persist(agentsession.RoleAssistant, assistant, map[string]string{
-					"type":       "assistant",
-					"stopReason": string(stop),
-				})
-				write(wsOut{Type: "done", StopReason: string(stop)})
-			}(text)
+			if err := live.start(source, text, auto); err != nil {
+				write(wsOut{Type: "error", Message: err.Error()})
+			}
 		case "cancel":
+			live.cancelTurn()
 			_ = h.ACP.Cancel(r.Context(), sess.ID)
 		case "auto":
-			autoMu.Lock()
-			autoMode = in.Enabled
-			autoMu.Unlock()
-			rt.SetAutoApprove(in.Enabled)
+			auto = in.Enabled
 		case "permission":
-			permMu.Lock()
-			ch := permCh[in.RequestID]
-			delete(permCh, in.RequestID)
-			permMu.Unlock()
-			if ch != nil {
-				select {
-				case ch <- in.OptionID:
-				default:
-				}
+			// Compatibility for old clients. REST and WS commit the same ticket.
+			if err := live.decide(r.Context(), in.RequestID, in.OptionID); err != nil {
+				write(wsOut{Type: "error", Message: err.Error()})
 			}
 		}
 	}

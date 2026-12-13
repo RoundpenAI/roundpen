@@ -7,6 +7,9 @@ import (
 	"net"
 	"strconv"
 	"testing"
+	"time"
+
+	"github.com/RoundpenAI/roundpen/internal/authz"
 )
 
 type scriptDial struct {
@@ -87,4 +90,48 @@ func (s *holdDial) Dial(context.Context, string, int) (net.Conn, error) {
 
 func errChromeDown() error {
 	return probeGuestCDP(context.Background(), &scriptDial{body: ""}, "sb", 9222)
+}
+
+type actorDial struct {
+	up     net.Conn
+	called chan context.Context
+}
+
+func (d actorDial) Dial(ctx context.Context, _ string, _ int) (net.Conn, error) {
+	d.called <- ctx
+	return d.up, nil
+}
+
+func TestCDPProxyPreservesActorAndCancelsStreams(t *testing.T) {
+	actor := authz.Actor{Username: "alice"}
+	req, cancelReq := context.WithCancel(authz.WithActor(t.Context(), actor))
+	proxy, stop := cdpProxyContext(req)
+	defer stop()
+	cancelReq()
+	client, browser := net.Pipe()
+	defer browser.Close()
+	up, guest := net.Pipe()
+	defer guest.Close()
+	d := actorDial{up: up, called: make(chan context.Context, 1)}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		proxyCDPConn(proxy, d, "sb", 9222, client)
+	}()
+	ctx := <-d.called
+	if got, ok := authz.From(ctx); !ok || got != actor || ctx.Err() != nil {
+		t.Fatalf("CDP dial actor=%v context=%v", got, ctx.Err())
+	}
+	stop()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("CDP stream survived teardown")
+	}
+}
+
+func TestRemoteAllocationFailureCloses(t *testing.T) {
+	if _, err := newRemoteEngine("://invalid", 100, 100); err == nil {
+		t.Fatal("invalid remote endpoint accepted")
+	}
 }

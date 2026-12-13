@@ -1,11 +1,9 @@
-// Package gitcred stores per-user personal tokens (PAT) and injects them into
-// Agent workspaces. One token per host covers git + tea/gh/glab. Secrets never
-// go into images: user provides, platform stores, EnsureAgent writes
-// /workspace/.roundpen/git.
+// Package gitcred mediates account-scoped Git Smart HTTP requests.
 package gitcred
 
 import (
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -56,39 +54,6 @@ func normalizeProvider(p string) string {
 	}
 }
 
-func normalizeHost(raw string) string {
-	s := strings.TrimSpace(raw)
-	s = strings.TrimPrefix(s, "https://")
-	s = strings.TrimPrefix(s, "http://")
-	s = strings.TrimPrefix(s, "ssh://")
-	s = strings.TrimPrefix(s, "git@")
-	if i := strings.Index(s, ":"); i >= 0 {
-		// scp-style git@host:owner/repo or host:port
-		rest := s[i+1:]
-		if !strings.Contains(rest, "/") && looksPort(rest) {
-			s = s[:i] // drop :port
-		} else {
-			s = s[:i] // drop :owner/repo
-		}
-	}
-	if i := strings.Index(s, "/"); i >= 0 {
-		s = s[:i]
-	}
-	return strings.ToLower(strings.TrimSuffix(s, "/"))
-}
-
-func looksPort(s string) bool {
-	if s == "" {
-		return false
-	}
-	for _, r := range s {
-		if r < '0' || r > '9' {
-			return false
-		}
-	}
-	return true
-}
-
 func inferProvider(host string) string {
 	h := normalizeHost(host)
 	switch {
@@ -115,29 +80,43 @@ func authUsername(provider, username string) string {
 	}
 }
 
-func credentialURL(c Cred) string {
-	u := url.URL{
-		Scheme: "https",
-		Host:   c.Host,
-		User:   url.UserPassword(authUsername(c.Provider, c.Username), c.Token),
+// Accept pasted HTTPS, SSH and SCP-style Git URLs. The canonical authority
+// also becomes part of a Git config key, so accept only plain DNS names/IPv4
+// and optional numeric ports.
+func normalizeHost(raw string) string {
+	s := strings.TrimSpace(raw)
+	if strings.HasPrefix(s, "git@") {
+		s, _, _ = strings.Cut(strings.TrimPrefix(s, "git@"), ":")
 	}
-	return u.String()
-}
-
-func cliEnv(c Cred) map[string]string {
-	if strings.TrimSpace(c.Token) == "" {
-		return nil
+	if !strings.Contains(s, "://") {
+		s = "https://" + s
 	}
-	env := map[string]string{}
-	switch c.Provider {
-	case ProviderGitHub:
-		env["GH_TOKEN"] = c.Token
-		env["GITHUB_TOKEN"] = c.Token
-	case ProviderGitLab:
-		env["GITLAB_TOKEN"] = c.Token
-	case ProviderGitea:
-		env["GITEA_TOKEN"] = c.Token
-		env["TEA_TOKEN"] = c.Token
+	u, err := url.Parse(s)
+	if err != nil || u.Hostname() == "" || (u.User != nil && (u.Scheme != "ssh" || u.User.String() != "git")) {
+		return ""
 	}
-	return env
+	if u.Scheme != "https" && u.Scheme != "http" && u.Scheme != "ssh" {
+		return ""
+	}
+	host := strings.ToLower(u.Hostname())
+	if len(host) > 253 || strings.HasSuffix(u.Host, ":") {
+		return ""
+	}
+	for _, label := range strings.Split(host, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return ""
+		}
+		for _, c := range label {
+			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+				return ""
+			}
+		}
+	}
+	if port := u.Port(); port != "" && u.Scheme != "ssh" {
+		if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
+			return ""
+		}
+		host += ":" + port
+	}
+	return host
 }

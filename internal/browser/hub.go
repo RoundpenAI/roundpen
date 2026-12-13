@@ -35,6 +35,10 @@ type Session struct {
 	Height    int
 	Takeover  bool
 	release   func()
+
+	mu         sync.Mutex
+	restricted *restrictedSession
+	closed     bool
 }
 
 // NewHub returns a session hub. dataDir holds Chrome user-data dirs for host provider.
@@ -81,12 +85,34 @@ func (h *Hub) CloseSandbox(id string) {
 	if sess == nil {
 		return
 	}
-	if sess.release != nil {
-		sess.release()
+	sess.close()
+}
+
+func (sess *Session) close() {
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	sess.closed = true
+	if sess.restricted != nil {
+		sess.restricted.close()
+		sess.restricted = nil
 	}
 	if sess.Engine != nil {
 		_ = sess.Engine.Close()
 	}
+	if sess.release != nil {
+		sess.release()
+	}
+}
+
+// SetViewport keeps the dimensions used by the takeover panel in sync.
+func (sess *Session) SetViewport(ctx context.Context, width, height int) error {
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	if err := sess.Engine.SetViewport(ctx, width, height); err != nil {
+		return err
+	}
+	sess.Width, sess.Height = width, height
+	return nil
 }
 
 // Close releases every session.
@@ -128,12 +154,20 @@ func (h *Hub) StatusEx(id string) SessionStatus {
 	if sess == nil || sess.Engine == nil {
 		return SessionStatus{}
 	}
+	takeover := sess.Takeover
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	if sess.restricted != nil {
+		sess = &sess.restricted.Session
+		sess.mu.Lock()
+		defer sess.mu.Unlock()
+	}
 	return SessionStatus{
 		Attached: true,
 		URL:      sess.Engine.URL(),
 		Width:    sess.Width,
 		Height:   sess.Height,
-		Takeover: sess.Takeover,
+		Takeover: takeover,
 	}
 }
 
@@ -172,6 +206,10 @@ func (h *Hub) SetTakeover(id string, on bool) error {
 
 // Ensure attaches a CDP session for the sandbox if needed.
 func (h *Hub) Ensure(ctx context.Context, id string) (*Session, error) {
+	return h.EnsureAgent(ctx, id, "")
+}
+
+func (h *Hub) ensureBase(ctx context.Context, id string) (*Session, error) {
 	if id == "" {
 		return nil, fmt.Errorf("sandbox id is required")
 	}
@@ -189,12 +227,7 @@ func (h *Hub) Ensure(ctx context.Context, id string) (*Session, error) {
 	h.mu.Lock()
 	if existing := h.sessions[id]; existing != nil && existing.Engine != nil {
 		h.mu.Unlock()
-		if sess.release != nil {
-			sess.release()
-		}
-		if sess.Engine != nil {
-			_ = sess.Engine.Close()
-		}
+		sess.close()
 		return existing, nil
 	}
 	h.sessions[id] = sess
@@ -312,7 +345,7 @@ func (h *Hub) attach(ctx context.Context, id string) (*Session, error) {
 		if err := probeGuestCDP(ctx, dial, id, port); err != nil {
 			return nil, err
 		}
-		localURL, stop, err := startCDPProxy(dial, id, port)
+		localURL, stop, err := startCDPProxy(ctx, dial, id, port)
 		if err != nil {
 			return nil, fmt.Errorf("env cdp: %w", err)
 		}

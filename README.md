@@ -10,7 +10,7 @@ Roundpen（驯马圈）为 AI Agent 提供隔离的执行环境、持久工作�
 
 - **轻量自托管**：单二进制控制面，面向 NAS、笔记本与单机服务器
 - **固定环境槽位**：登录即可用 **Cloud Agent**、**Browser**（及后续 Mobile），一槽位一机器；不是多开沙箱 SDK
-- **后端钉死**：Agent 槽位固定 **Docker**（官方 OCI 镜像 pull / 离线 load）；Browser / Desktop / Mobile 固定 **QEMU**（qcow2 + CDP hostfwd + VNC unix sock）
+- **后端钉死**：Agent 槽位固定 **Docker**（随源码构建或加载自备镜像）；Browser / Desktop / Mobile 固定 **QEMU**（qcow2 + CDP hostfwd + VNC unix sock）
 - **可定制镜像**：Templates = 槽位镜像配方（`slot=agent|browser`）；Agent→OCI，Browser→qcow2
 - **统一存储**：短期与长期记忆均使用 PostgreSQL（含 `pgvector`）
 - **用户体系**：用户名/邮箱+密码（Cookie session）与每用户 API Key（入库为哈希）；沙箱/记忆按属主隔离
@@ -20,7 +20,7 @@ Roundpen（驯马圈）为 AI Agent 提供隔离的执行环境、持久工作�
 
 | 槽位 | 本期 | 形态 |
 |------|------|------|
-| Cloud Agent | Docker | coding / stdio ACP；官方 `code-agent` OCI 镜像 |
+| Cloud Agent | Docker | 内置系统助手和 `code-agent` OCI 工具镜像 |
 | Browser | QEMU | XFCE + Chrome；CDP + 主机 VNC→WebSocket |
 | Mobile | 预留 | 后续独立 VM（QEMU） |
 
@@ -33,7 +33,7 @@ Browser: Chrome CDP :9222 via hostfwd；桌面 = QEMU -vnc unix:…/vnc.sock →
 
 | 层级 | 说明 |
 |------|------|
-| 控制面 | 网关、属主授权、最小审计、记忆、LLM 网关、`/v1/me/environments`。`policy` / `toolgw` 仍是空包 |
+| 控制面 | 属主授权、助手策略检查、协助单审批、审计、记忆、LLM 网关及 Git 代理 |
 | 环境抽象 | Sandbox Manager + 用户槽位映射（`user_environments`） |
 | 后端 | **Agent → Docker**；**Browser/Desktop/Mobile → QEMU**；`multi` 按 slot 路由 |
 | 镜像 | `internal/template`（slot）+ `images/code-agent/`（官方 OCI）+ `images/browser-qemu/` |
@@ -49,11 +49,13 @@ Browser: Chrome CDP :9222 via hostfwd；桌面 = QEMU -vnc unix:…/vnc.sock →
 5. **ACP Agent 网关**：助手绑定会话 UI；Browser CDP 绑用户 Browser 环境
 6. **最小审计**：创建 / 删除 / exec / settings 写 slog
 
-助手产品模型见 [docs/superpowers/specs/2026-09-12-assistant-first-ui-design.md](docs/superpowers/specs/2026-09-12-assistant-first-ui-design.md)。对话默认安静执行；进度在助手详情「此刻」；卡壳时通过协助单升级人类。策略软拒绝（网络/目录/能力）可查询且可申请，不会自动刷单。
+内置系统助手使用支持工具调用的 OpenAI 兼容接口，以当前账号的权限工作。独立账号、Claude Code 及自定义 stdio 执行器暂未开放。修改文件、运行 Bash 和操作浏览器默认需要确认。协助单会显示具体参数，断开后回到原对话即可继续处理。关闭 Shell 会同时禁止 Bash、Grep 和 Glob。
+
+每条助手命令都在独立容器中运行，共用本账号的 `/workspace`。同一账号的助手可以读到彼此写入的文件。仅需单次任务的文件也应自行清理。交互式终端使用长期运行的 Agent 实例。详见[工作区升级说明](docs/architecture/account-workspaces.md)、[执行和联网边界](docs/security.md)及 [Git 令牌配置](docs/git-credentials.md)。
 
 ## 快速开始
 
-见下文 Docker Compose / `make dev`。构建 Browser 盘：
+优先使用下方的 Docker Compose 安装。只有另行部署 Browser 时才需要构建浏览器磁盘。
 
 ```bash
 ./images/browser-qemu/build.sh   # docker；打包盘可用 virt-make-fs 或 privileged docker
@@ -74,25 +76,22 @@ Browser: Chrome CDP :9222 via hostfwd；桌面 = QEMU -vnc unix:…/vnc.sock →
 控制台已嵌入二进制，宿主机**不必安装 Node / Go**：
 
 ```bash
-cp .env.compose.example .env   # 可选
+test -f .env || cp .env.compose.example .env
+# 在 .env 设置 PostgreSQL 密码、OpenAI 兼容服务的地址、API Key 和模型
 docker compose up -d --build
 # 浏览器打开 http://127.0.0.1:9527
 # 首次启动：docker compose logs roundpend | head   # admin 密码与 API Key 各打印一次
 ```
 
-Browser 槽位需要宿主机 `qemu-system-x86_64`、`qemu-img`，以及 `make browser-image` 产出的 `out/browser.qcow2` + `vmlinuz`/`initrd.img`（见 [docs/architecture/qemu-browser.md](docs/architecture/qemu-browser.md)）。
+Compose 默认只提供 Docker Agent，启动后可在系统助手中请求运行测试，并在协助单中检查命令。Browser 还需要单独配置 QEMU 和磁盘，并开启助手的浏览器能力。详见 [QEMU 部署说明](docs/architecture/qemu-browser.md)。
 
-### 安装面（Agent 镜像）
+**升级旧系统前请停止旧实例，并一并备份 PostgreSQL 和工作区卷。** 迁移发现有争议的目录会停止，管理员可按[工作区说明](docs/architecture/account-workspaces.md)核实。请轮换旧版本可能写入磁盘的访问令牌，并核查历史备份。升级后应更新旧模板和环境变量中固定的 `0.1.0` 镜像，再重建 Agent 实例。
 
-Agent 固定使用 Docker，镜像通过以下方式获取（无需本机持有 Dockerfile）：
+### 安装 Agent 镜像
 
-| 方式 | 命令 |
-|------|------|
-| 注册表 pull（默认） | `docker pull ghcr.io/roundpenai/code-agent:0.1.0`（首次 Ensure 自动 pull） |
-| 离线安装 | Release 附 OCI tar：`docker load -i code-agent.tar` |
-| 开发者本地构建 | `make code-agent-image`（`roundpen-code-agent:local`，用 `ROUNDPEN_AGENT_IMAGE` 覆盖） |
+Compose 会构建与当前源码配套的镜像。单二进制部署可运行 `make code-agent-image` 构建 `roundpen-code-agent:local`，也可以把 `ROUNDPEN_AGENT_IMAGE` 指向预装的私有镜像。自备镜像需包含 Git、ripgrep 和项目的编译工具。常用开发站模式还需要 `socat` 和本机 Linux Docker 的 Unix 套接字挂载能力。
 
-单二进制部署只需 Docker + 可达的注册表；`ROUNDPEN_AGENT_IMAGE` 可指向私有镜像。
+在装有 Docker Compose 的 Linux 主机上，运行 `make test-e2e` 可在独立测试项目中验证登录、工具审批、受控 Git 拉取、编译、禁网和重建后的文件恢复。测试会自动清理测试项目的容器与卷。
 
 详见 [deploy/compose/README.md](deploy/compose/README.md)。
 

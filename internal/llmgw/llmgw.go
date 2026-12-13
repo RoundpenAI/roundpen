@@ -108,9 +108,6 @@ func (g *Gateway) SeedFromConfig(cfg SeedConfig) error {
 		if vk.Key == "" {
 			continue
 		}
-		if vk.Name == "" {
-			vk.Name = vk.Key
-		}
 		vk.Enabled = true
 		if vk.CreatedAt.IsZero() {
 			vk.CreatedAt = now

@@ -9,7 +9,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/RoundpenAI/roundpen/internal/gitcred"
 	"github.com/RoundpenAI/roundpen/internal/sandbox"
 )
 
@@ -26,7 +25,6 @@ type AgentSlot interface {
 // SandboxExec runs a command inside the agent workspace environment.
 type SandboxExec interface {
 	Exec(ctx context.Context, id string, req sandbox.ExecRequest) (*sandbox.ExecResult, error)
-	WorkspaceHostPath(ctx context.Context, id string) (string, error)
 }
 
 // WorkspaceFiles reads and writes files in the agent workspace.
@@ -92,11 +90,6 @@ func (b *AgentBinder) execResult(ctx context.Context, sbID string, cmd []string,
 	env := map[string]string{
 		"GIT_TERMINAL_PROMPT": "0",
 	}
-	if root, err := b.Exec.WorkspaceHostPath(ctx, sbID); err == nil {
-		for k, v := range gitcred.ExecEnv(root) {
-			env[k] = v
-		}
-	}
 	return b.Exec.Exec(ctx, sbID, sandbox.ExecRequest{
 		Cmd:     cmd,
 		WorkDir: workDir,
@@ -156,6 +149,10 @@ func RegisterShell(r *Registry, binder *AgentBinder) {
 			if err := json.Unmarshal(args, &in); err != nil || strings.TrimSpace(in.Command) == "" {
 				return "", fmt.Errorf("command is required")
 			}
+			workdir, err := resolveGuestAbs(in.WorkDir)
+			if err != nil {
+				return "", err
+			}
 			id, err := binder.ensureID(ctx, actor)
 			if err != nil {
 				return "", err
@@ -164,7 +161,7 @@ func RegisterShell(r *Registry, binder *AgentBinder) {
 			if in.Timeout > 0 {
 				timeout = time.Duration(in.Timeout) * time.Second
 			}
-			out, err := binder.exec(ctx, id, []string{"/bin/sh", "-c", in.Command}, strings.TrimSpace(in.WorkDir), timeout)
+			out, err := binder.exec(ctx, id, []string{"/bin/sh", "-c", in.Command}, workdir, timeout)
 			if err != nil {
 				if out != "" {
 					return out, err

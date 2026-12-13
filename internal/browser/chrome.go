@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/RoundpenAI/roundpen/internal/policy"
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/page"
@@ -76,13 +77,14 @@ const snapshotJS = `(() => {
 })()`
 
 type chromeEngine struct {
-	mu     sync.Mutex
-	alloc  context.CancelFunc
-	cancel context.CancelFunc
-	ctx    context.Context
-	url    string
-	width  int
-	height int
+	mu      sync.Mutex
+	alloc   context.CancelFunc
+	cancel  context.CancelFunc
+	ctx     context.Context
+	profile *policy.Profile
+	url     string
+	width   int
+	height  int
 }
 
 // ChromeOnPATH reports whether a Chrome/Chromium binary is available to this process.
@@ -196,30 +198,50 @@ func stealthInitAction() chromedp.Action {
 }
 
 func (e *chromeEngine) run(ctx context.Context, actions ...chromedp.Action) error {
+	return e.runActions(ctx, false, actions...)
+}
+
+func (e *chromeEngine) runActions(ctx context.Context, navigating bool, actions ...chromedp.Action) error {
 	if e.ctx == nil {
 		return fmt.Errorf("browser closed")
 	}
-	timeout := 45 * time.Second
-	if deadline, ok := ctx.Deadline(); ok {
-		if remain := time.Until(deadline); remain > 0 && remain < timeout {
-			timeout = remain
-		}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	runCtx, cancel := context.WithTimeout(e.ctx, timeout)
+	if p := policy.FromContext(ctx); p != nil && p.NetworkTier != policy.NetworkAll && !sameNetwork(p, e.profile) {
+		return fmt.Errorf("browser page does not match the active network policy")
+	}
+	if e.profile != nil {
+		if !navigating {
+			actions = append([]chromedp.Action{checkFrame(e.profile)}, actions...)
+		}
+		actions = append(actions, checkFrame(e.profile))
+	}
+	runCtx, cancel := context.WithTimeout(e.ctx, 45*time.Second)
 	defer cancel()
+	stop := context.AfterFunc(ctx, cancel)
+	defer stop()
 	return chromedp.Run(runCtx, actions...)
 }
 
 func (e *chromeEngine) Navigate(ctx context.Context, url string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if err := e.run(ctx, chromedp.Navigate(url), chromedp.WaitReady("body", chromedp.ByQuery)); err != nil {
+	if e.profile != nil {
+		url = strings.TrimSpace(url)
+		if err := checkBrowserURL(e.profile, url); err != nil {
+			return err
+		}
+	}
+	if err := e.runActions(ctx, true, chromedp.Navigate(url), chromedp.WaitReady("body", chromedp.ByQuery)); err != nil {
 		return err
 	}
 	e.url = url
 	time.Sleep(250 * time.Millisecond)
 	var href string
-	_ = e.run(ctx, chromedp.Location(&href))
+	if err := e.run(ctx, chromedp.Location(&href)); err != nil {
+		return err
+	}
 	if href != "" {
 		e.url = href
 	}
@@ -376,7 +398,9 @@ func (e *chromeEngine) Click(ctx context.Context, ref string) error {
 	}
 	time.Sleep(200 * time.Millisecond)
 	var href string
-	_ = e.run(ctx, chromedp.Location(&href))
+	if err := e.run(ctx, chromedp.Location(&href)); err != nil {
+		return err
+	}
 	if href != "" {
 		e.url = href
 	}
@@ -412,7 +436,9 @@ func (e *chromeEngine) Type(ctx context.Context, ref, text string, submit bool) 
 		return fmt.Errorf("%s: %s", ref, errMsg)
 	}
 	if submit {
-		_ = e.run(ctx, chromedp.KeyEvent("\r"))
+		if err := e.run(ctx, chromedp.KeyEvent("\r")); err != nil {
+			return err
+		}
 		time.Sleep(250 * time.Millisecond)
 	}
 	return nil
@@ -511,8 +537,11 @@ func (e *chromeEngine) SetViewport(ctx context.Context, width, height int) error
 	if width <= 0 || height <= 0 {
 		return fmt.Errorf("invalid viewport")
 	}
+	if err := e.run(ctx, emulation.SetDeviceMetricsOverride(int64(width), int64(height), 1, false)); err != nil {
+		return err
+	}
 	e.width, e.height = width, height
-	return e.run(ctx, emulation.SetDeviceMetricsOverride(int64(width), int64(height), 1, false))
+	return nil
 }
 
 func (e *chromeEngine) Evaluate(ctx context.Context, expression string) (json.RawMessage, error) {
@@ -533,8 +562,17 @@ func (e *chromeEngine) Close() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.cancel != nil {
+		// Let local Chrome flush its profile before the allocator is torn
+		// down. Do not close a shared remote browser or a failed allocation.
+		b := chromedp.FromContext(e.ctx)
+		if _, local := b.Allocator.(*chromedp.ExecAllocator); local && e.alloc != nil && b.Browser != nil {
+			ctx, cancel := context.WithTimeout(e.ctx, 3*time.Second)
+			_ = chromedp.Cancel(ctx)
+			cancel()
+		}
 		e.cancel()
 		e.cancel = nil
+		e.ctx = nil
 	}
 	if e.alloc != nil {
 		e.alloc()

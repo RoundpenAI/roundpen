@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/RoundpenAI/roundpen/internal/storage"
 )
@@ -267,5 +268,36 @@ func TestSandboxRequiresAuth(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401", rec.Code)
+	}
+}
+
+func TestControlConnectionExpiresOnLogout(t *testing.T) {
+	users := storage.NewMemoryUserStore()
+	sessions := storage.NewMemorySessionStore()
+	ctx := t.Context()
+	if err := users.Upsert(ctx, storage.User{Username: "alice", Role: storage.RoleUser, APIKey: "rp-test"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sessions.Create(ctx, storage.Session{ID: "session", UserID: "alice", TokenHash: HashSessionToken("cookie"), ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	check := ConnectionValidator(users, sessions)
+	r := httptest.NewRequest("GET", "/v1/agent-sessions/x/ws", nil)
+	r.AddCookie(&http.Cookie{Name: SessionCookieName, Value: "cookie"})
+	checked := false
+	Middleware(users, sessions)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		checked = true
+		if !check(r) {
+			t.Fatal("active WebSocket refused")
+		}
+		if err := sessions.Delete(ctx, "session"); err != nil {
+			t.Fatal(err)
+		}
+		if check(r) {
+			t.Fatal("WebSocket still authorized after logout")
+		}
+	})).ServeHTTP(httptest.NewRecorder(), r)
+	if !checked {
+		t.Fatal("login not recognized")
 	}
 }

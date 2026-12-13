@@ -19,6 +19,7 @@ type LLMConfig struct {
 	Model        string
 	DefaultModel func() string
 	HTTPClient   *http.Client
+	Gate         chan struct{} // shared model request limit, released during human approval
 }
 
 type chatMessage struct {
@@ -30,9 +31,9 @@ type chatMessage struct {
 }
 
 type toolCall struct {
-	ID       string       `json:"id"`
-	Type     string       `json:"type"`
-	Function toolCallFn   `json:"function"`
+	ID       string     `json:"id"`
+	Type     string     `json:"type"`
+	Function toolCallFn `json:"function"`
 }
 
 type toolCallFn struct {
@@ -75,6 +76,14 @@ func (c LLMConfig) chat(ctx context.Context, messages []chatMessage, tools []map
 // chatStream calls OpenAI-compatible chat completions with stream=true.
 // onContent receives each text delta (may be nil to accumulate silently).
 func (c LLMConfig) chatStream(ctx context.Context, messages []chatMessage, tools []map[string]any, onContent func(string) error) (chatMessage, string, error) {
+	if c.Gate != nil {
+		select {
+		case c.Gate <- struct{}{}:
+			defer func() { <-c.Gate }()
+		case <-ctx.Done():
+			return chatMessage{}, "", ctx.Err()
+		}
+	}
 	base := strings.TrimRight(c.BaseURL, "/")
 	body, err := json.Marshal(chatRequest{
 		Model:    c.model(),

@@ -73,6 +73,17 @@ func NewSandboxStore(db *DB) *SandboxStore {
 	return &SandboxStore{db: db}
 }
 
+// AccountWorkspaceID is allocated once at account creation and outlives
+// individual environment mappings and sandbox instances.
+func (s *SandboxStore) AccountWorkspaceID(ctx context.Context, owner string) (string, error) {
+	var id string
+	err := s.db.SQL.QueryRowContext(ctx, "SELECT workspace_id FROM users WHERE username=$1", owner).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", sandbox.ErrNotFound
+	}
+	return id, err
+}
+
 const sandboxCols = `id, container_id, image, status, workspace_id, workspace_path,
 	metadata, ttl_seconds, expires_at, last_active_at, created_at, updated_at, name, category, is_default,
 	cpu_count, memory_mb, disk_size_mb, template_build_id, COALESCE(owner, '')`
@@ -113,8 +124,8 @@ func (s *SandboxStore) Update(ctx context.Context, sb *sandbox.Sandbox) error {
 			container_id=$2, image=$3, status=$4, workspace_id=$5, workspace_path=$6,
 			metadata=$7, ttl_seconds=$8, expires_at=$9, last_active_at=$10, updated_at=$11,
 			name=$12, category=$13, is_default=$14, cpu_count=$15, memory_mb=$16,
-			disk_size_mb=$17, template_build_id=$18, owner=$19
-		WHERE id=$1 AND deleted_at IS NULL`,
+			disk_size_mb=$17, template_build_id=$18
+		WHERE id=$1 AND deleted_at IS NULL AND owner=$19`,
 		sb.ID, sb.ContainerID, sb.Image, string(sb.Status), sb.WorkspaceID, sb.WorkspacePath,
 		meta, sb.TTLSeconds, nullTime(sb.ExpiresAt), sb.LastActiveAt, sb.UpdatedAt,
 		sb.Name, sb.Category, sb.IsDefault, sb.CPUCount, sb.MemoryMB, sb.DiskSizeMB, sb.TemplateBuild, sb.Owner,

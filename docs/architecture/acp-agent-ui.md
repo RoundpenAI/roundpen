@@ -53,9 +53,9 @@ Agent 可见工具对齐 Claude Code 命名；沙箱 / ensure 是实现细节（
 
 `ListEnvironments` 里 agent `status=absent` 只表示还没启动——直接调用 `Bash` 或文件工具即可。
 
-Git 鉴权：**用户在 Settings → Git 填写 token** → 控制面存 PostgreSQL → `EnsureAgent` 经 SSH 写入 guest `/workspace/.roundpen/git`（不写宿主机目录）。**禁止**把宿主机 `~/.ssh` 拷进镜像或沙箱。见 [git-credentials.md](../git-credentials.md)。`Bash` 内的 `git` 会自动使用已注入凭据。
+Git 个人令牌由控制面保存。助手使用[短期 Git 授权](../git-credentials.md)读取获准访问的仓库，推送需使用本人 Agent 终端。
 
-LLM：loopback `POST {HTTP}/llmgw/openai/v1/chat/completions`，鉴权 `vk-roundpen-internal`；model 回落 settings Default Model。
+内置助手向本机 `POST {HTTP}/llmgw/openai/v1/chat/completions` 发起请求，默认模型取自设置。网关的内部密钥按进程随机生成，仅接受本机调用。旧版固定密钥及其摘要已禁用。外部客户端请使用独立虚拟密钥。
 
 写操作权限（`Mutating`）：只读不询问。写操作弹出选项：
 
@@ -68,15 +68,14 @@ LLM：loopback `POST {HTTP}/llmgw/openai/v1/chat/completions`，鉴权 `vk-round
 
 ## 沙箱注入表（stdio / coding）
 
-写入 `CreateRequest.Env`，并可选落盘 `/workspace/.roundpen/env`：
+环境变量通过 `CreateRequest.Env` 传入。平台已停止向工作区写入 `.roundpen/env`，用户 API 密钥和网关内部密钥仅供控制面使用。
 
 | 变量 | 用途 |
 |------|------|
 | `ROUNDPEN_URL` | 控制面可达基址 |
-| `ROUNDPEN_API_KEY` | 用户 API Key（MVP） |
 | `ROUNDPEN_SANDBOX_ID` / `ROUNDPEN_AGENT_ID` / `ROUNDPEN_SESSION_ID` | 作用域 |
 | `OPENAI_BASE_URL` / `ANTHROPIC_BASE_URL` | `/llmgw/openai`、`/llmgw/anthropic` |
-| `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | virtual key（禁止上游真实密钥） |
+| `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | 仅显式配置的独立虚拟密钥，默认不传入 |
 | `ROUNDPEN_BROWSER_MCP_URL` | `/v1/sandboxes/{id}/browser/mcp` |
 | `ROUNDPEN_MEMORY_URL` | `/v1`（mem0 风格路径） |
 

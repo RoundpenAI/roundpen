@@ -160,7 +160,7 @@ export const en = {
 
   'git.title': 'Git personal tokens',
   'git.desc':
-    'One personal token per git host. Roundpen stores it for your account and injects it into the Cloud Agent workspace for git, and later tea / gh / glab (issues, PRs). Tokens never go into the image, and we do not copy SSH keys from this machine.',
+    'Save one personal token per Git host. Roundpen keeps the token on the server. Assistants can read permitted repositories through a short-lived grant. To push, use your Agent terminal.',
   'git.loadFailed': 'failed to load git credentials',
   'git.saveFailed': 'save failed',
   'git.deleteFailed': 'delete failed',
@@ -171,7 +171,7 @@ export const en = {
   'git.host': 'Host',
   'git.username': 'Username (optional)',
   'git.token': 'Personal token',
-  'git.tokenPlaceholder': 'PAT with repo + issues/PR scope',
+  'git.tokenPlaceholder': 'PAT with the minimum repository permissions',
   'git.save': 'Save personal token',
   'git.provider.gitea': 'Gitea',
   'git.provider.github': 'GitHub',

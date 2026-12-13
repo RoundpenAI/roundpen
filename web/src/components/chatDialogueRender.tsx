@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import type { DialogueRenderConfig, Message } from '@douyinfe/semi-ui-19/lib/es/aiChatDialogue/interface'
 import {
   ThoughtBlock,
   ToolCallGroup,
@@ -6,15 +7,8 @@ import {
 } from '../components/ToolCallCard'
 import {
   isActivityMessage,
-  type SemiChatMessage,
   type SemiContentItem,
 } from '../lib/semiChatAdapter'
-
-type ContentProps = {
-  message?: SemiChatMessage
-  defaultContent?: ReactNode | ReactNode[]
-  className?: string
-}
 
 function parseArgs(raw: string | undefined): unknown {
   if (!raw) return undefined
@@ -25,7 +19,7 @@ function parseArgs(raw: string | undefined): unknown {
   }
 }
 
-function activityFromMessage(message: SemiChatMessage): {
+function activityFromMessage(message: Message): {
   thoughts: { text: string; streaming?: boolean }[]
   tools: ToolCallData[]
 } {
@@ -54,7 +48,7 @@ function activityFromMessage(message: SemiChatMessage): {
   return { thoughts, tools }
 }
 
-export function renderActivityContent(message: SemiChatMessage): ReactNode {
+export function renderActivityContent(message: Message): ReactNode {
   const { thoughts, tools } = activityFromMessage(message)
   const thoughtText = thoughts.map((t) => t.text).filter(Boolean).join('\n\n')
   const streaming = thoughts.some((t) => t.streaming)
@@ -71,12 +65,12 @@ export function renderActivityContent(message: SemiChatMessage): ReactNode {
 /** Hide avatar/title; collapse thought+tool activity into one compact block.
  *  Important: Semi already puts the bubble class on nodes inside `defaultContent`.
  *  Do NOT re-apply `className` (wrapCls) around it — that creates a double card. */
-export function chatDialogueRenderConfig() {
+export function chatDialogueRenderConfig(): DialogueRenderConfig {
   return {
     renderDialogueAvatar: () => null,
     renderDialogueTitle: () => null,
     renderDialogueAction: () => null,
-    renderDialogueContent: ({ message, defaultContent }: ContentProps) => {
+    renderDialogueContent: ({ message, defaultContent }) => {
       if (message && isActivityMessage(message)) {
         return (
           <div className="chat-activity-wrap">{renderActivityContent(message)}</div>

@@ -3,6 +3,7 @@ package llmgw
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,10 +14,12 @@ import (
 	"github.com/RoundpenAI/roundpen/internal/storage"
 )
 
-// Well-known internal credentials used by Roundpen control-plane services
-// (memory embedder, future toolgw, etc.). Agents should not use this key.
+// InternalVirtualKey is valid only inside this process lifetime. It must
+// never be stored in the vault, transaction logs or sandbox environment.
+var InternalVirtualKey = "vk-" + rand.Text()
+
 const (
-	InternalVirtualKey  = "vk-roundpen-internal"
+	legacyInternalKey   = "vk-roundpen-internal"
 	InternalVirtualName = "roundpen-internal"
 
 	// EmbeddingModelAlias is the client-facing model name for embeddings.
@@ -30,21 +33,17 @@ const (
 	EmbeddingDimensions = 1024
 )
 
-// EnsureInternal seeds the Roundpen-internal virtual key and the
-// roundpen-embed → embeddingModel alias on the OpenAI upstream (when present).
+// EnsureInternal retires the old public key and seeds the embedding alias.
 func (g *Gateway) EnsureInternal(ctx context.Context, embeddingModel string) error {
 	if embeddingModel == "" {
 		embeddingModel = DefaultEmbeddingModel
 	}
 	now := time.Now().UTC()
 
-	if err := g.store.UpsertVirtualKey(VirtualKey{
-		Key:       InternalVirtualKey,
-		Name:      InternalVirtualName,
-		Enabled:   true,
-		CreatedAt: now,
-	}); err != nil {
-		return fmt.Errorf("seed internal virtual key: %w", err)
+	if _, err := g.store.db.SQL.ExecContext(ctx, `
+		UPDATE llmgw_virtual_keys SET enabled = false
+		WHERE enabled AND key IN ($1, $2)`, legacyInternalKey, hashVirtualKey(legacyInternalKey)); err != nil {
+		return fmt.Errorf("retire legacy internal virtual key: %w", err)
 	}
 
 	u, err := g.store.GetUpstream(ctx, ProviderOpenAI)

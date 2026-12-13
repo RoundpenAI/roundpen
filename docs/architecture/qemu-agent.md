@@ -16,16 +16,13 @@ Agent 槽位曾是一台无桌面 QEMU VM（template `agent-claude`）。Guest �
 | LLM | CreateOpts.Env → `guest.env` → `-fw_cfg name=opt/roundpen/env` → guest `/etc/roundpen/env` |
 | SSH | Guest `:22` ← user-mode `hostfwd` → `127.0.0.1:<host>`（账号 `roundpen` / `roundpen`） |
 
-控制面通过 SSH `Exec` 跑 `git` / `sandbox_exec`，并注入 PAT。宿主机不直接读写 workspace 内部文件。
+旧版曾向虚拟机写入 Git 令牌和网关密钥。请按[升级说明](../git-credentials.md)检查历史磁盘并轮换密钥。当前平台已经停用固定的网关内部密钥。
 
 QEMU slirp 里宿主机是 `10.0.2.2`。后端会把 `127.0.0.1` / `localhost` 的控制面 URL 改写成 `10.0.2.2`，再注入：
 
 ```
 ANTHROPIC_BASE_URL=http://10.0.2.2:<port>/llmgw/anthropic
 OPENAI_BASE_URL=http://10.0.2.2:<port>/llmgw/openai
-ANTHROPIC_API_KEY=vk-roundpen-internal
-ANTHROPIC_AUTH_TOKEN=vk-roundpen-internal
-OPENAI_API_KEY=vk-roundpen-internal
 ```
 
 Guest `roundpen-apply-env.service` 把同一组变量写进 `/etc/environment`、`/etc/profile.d/roundpen-llmgw.sh`、`/etc/claude-code/managed-settings.json` 和 `~/.claude/settings.json`。
@@ -72,5 +69,3 @@ make agent-image
 | `ROUNDPEN_DEFAULT_AGENT_TEMPLATE` | `agent-claude` |
 | `ROUNDPEN_LLMGW_PUBLIC_URL` / `ROUNDPEN_PREVIEW_PUBLIC_URL` | 写入 guest 的控制面基址（loopback 会改成 `10.0.2.2`） |
 | `ROUNDPEN_QEMU_BIN` | 默认 `qemu-system-x86_64` |
-
-EnsureAgent 还会把 `userenv` 注入的 PublicURL + `vk-roundpen-internal` 传进 CreateOpts.Env。

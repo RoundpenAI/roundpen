@@ -10,6 +10,15 @@ import (
 	"time"
 )
 
+// DefaultAgentImage is built by make code-agent-image and make dev.
+const DefaultAgentImage = "roundpen-code-agent:local"
+
+// IsLocalAgentImage identifies build tags used by make dev and Compose.
+// These unqualified names must never fall back to a public registry pull.
+func IsLocalAgentImage(ref string) bool {
+	return !strings.Contains(ref, "/") && strings.HasSuffix(ref, "-code-agent:local")
+}
+
 // Config holds process-wide settings for roundpend.
 type Config struct {
 	HTTPAddr                string
@@ -45,6 +54,7 @@ type Config struct {
 
 // Load reads configuration from environment variables with sensible defaults.
 func Load() (*Config, error) {
+	agentImage := getenv("ROUNDPEN_AGENT_IMAGE", DefaultAgentImage)
 	cfg := &Config{
 		HTTPAddr:                getenv("ROUNDPEN_HTTP_ADDR", ":9527"),
 		APIKey:                  os.Getenv("ROUNDPEN_API_KEY"),
@@ -55,10 +65,10 @@ func Load() (*Config, error) {
 		Backend:                 getenv("ROUNDPEN_BACKEND", "docker"),
 		DockerHost:              getenv("DOCKER_HOST", "unix:///var/run/docker.sock"),
 		DockerRuntime:           os.Getenv("ROUNDPEN_DOCKER_RUNTIME"),
-		DefaultImage:            getenv("ROUNDPEN_DEFAULT_IMAGE", "ghcr.io/roundpenai/code-agent:0.1.0"),
+		DefaultImage:            getenv("ROUNDPEN_DEFAULT_IMAGE", agentImage),
 		DefaultBrowserTemplate:  getenv("ROUNDPEN_DEFAULT_BROWSER_TEMPLATE", "browser-desktop"),
 		DefaultAgentTemplate:    getenv("ROUNDPEN_DEFAULT_AGENT_TEMPLATE", "code-agent"),
-		AgentImage:              getenv("ROUNDPEN_AGENT_IMAGE", "ghcr.io/roundpenai/code-agent:0.1.0"),
+		AgentImage:              agentImage,
 		BrowserImage:            getenv("ROUNDPEN_BROWSER_IMAGE", "images/browser-qemu/out/browser.qcow2"),
 		DefaultTTL:              30 * time.Minute,
 		LogLevel:                slog.LevelInfo,
@@ -115,7 +125,7 @@ func Load() (*Config, error) {
 	if cfg.DefaultImage == "" || cfg.DefaultImage == "host" || strings.HasSuffix(cfg.DefaultImage, ".qcow2") {
 		cfg.DefaultImage = cfg.AgentImage
 		if cfg.DefaultImage == "" {
-			cfg.DefaultImage = "ghcr.io/roundpenai/code-agent:0.1.0"
+			cfg.DefaultImage = DefaultAgentImage
 		}
 	}
 	if cfg.DatabaseURL == "" {

@@ -1,0 +1,32 @@
+# Merged with the real deployment for make test-e2e only.
+services:
+  code-agent:
+    build:
+      labels:
+        roundpen.test.project: "${COMPOSE_PROJECT_NAME}"
+  roundpend:
+    depends_on:
+      model:
+        condition: service_healthy
+    environment:
+      ROUNDPEN_LLMGW_OPENAI_BASE_URL: http://model:8080
+      ROUNDPEN_LLMGW_OPENAI_API_KEY: test-only
+      ROUNDPEN_LLMGW_DEFAULT_MODEL: fixture
+      ROUNDPEN_GIT_PRIVATE_HOSTS: model:8443
+      SSL_CERT_FILE: /trust/git.pem
+    volumes:
+      - git-trust:/trust:ro
+  model:
+    build:
+      context: ./tests/integration
+      dockerfile: fixture.Dockerfile
+    volumes:
+      - git-trust:/trust
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8080), 1).close()"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+volumes:
+  git-trust:

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/RoundpenAI/roundpen/internal/authz"
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/chromedp"
 )
@@ -141,7 +142,7 @@ func httpContentLength(headers []byte) int {
 	return -1
 }
 
-func startCDPProxy(dial PortDialer, sandboxID string, port int) (localURL string, stop func(), err error) {
+func startCDPProxy(ctx context.Context, dial PortDialer, sandboxID string, port int) (localURL string, stop func(), err error) {
 	if dial == nil {
 		return "", nil, fmt.Errorf("docker CDP requires a sandbox dialer")
 	}
@@ -152,21 +153,32 @@ func startCDPProxy(dial PortDialer, sandboxID string, port int) (localURL string
 	if err != nil {
 		return "", nil, err
 	}
+	proxyCtx, cancel := cdpProxyContext(ctx)
 	go func() {
 		for {
 			client, err := ln.Accept()
 			if err != nil {
 				return
 			}
-			go proxyCDPConn(dial, sandboxID, port, client)
+			go proxyCDPConn(proxyCtx, dial, sandboxID, port, client)
 		}
 	}()
-	return "http://" + ln.Addr().String(), func() { _ = ln.Close() }, nil
+	return "http://" + ln.Addr().String(), func() {
+		cancel()
+		_ = ln.Close()
+	}, nil
 }
 
-func proxyCDPConn(dial PortDialer, sandboxID string, port int, client net.Conn) {
+// The CDP connection outlives the request that established it. Retain
+// only its authenticated actor, and cancel all streams on teardown.
+func cdpProxyContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	actor, _ := authz.From(ctx)
+	return context.WithCancel(authz.WithActor(context.Background(), actor))
+}
+
+func proxyCDPConn(ctx context.Context, dial PortDialer, sandboxID string, port int, client net.Conn) {
 	defer client.Close()
-	up, err := dial.Dial(context.Background(), sandboxID, port)
+	up, err := dial.Dial(ctx, sandboxID, port)
 	if err != nil {
 		return
 	}
@@ -180,5 +192,8 @@ func proxyCDPConn(dial PortDialer, sandboxID string, port int, client net.Conn) 
 		_, _ = io.Copy(client, up)
 		done <- struct{}{}
 	}()
-	<-done
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
 }

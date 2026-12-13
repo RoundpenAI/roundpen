@@ -14,10 +14,15 @@ import (
 
 // ErrNotFound is returned when an assistant does not exist.
 var ErrNotFound = errors.New("assistant not found")
+var ErrChanged = errors.New("assistant settings changed, reload and retry")
 
 // Store persists assistants.
 type Store struct {
-	DB *sql.DB
+	DB interface {
+		ExecContext(context.Context, string, ...any) (sql.Result, error)
+		QueryRowContext(context.Context, string, ...any) *sql.Row
+		QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	}
 }
 
 // Create inserts a new assistant.
@@ -184,10 +189,10 @@ func (s *Store) Update(ctx context.Context, id string, in UpdateInput) (*Assista
 	}
 	if in.IdentityMode != nil {
 		switch *in.IdentityMode {
-		case IdentityProxyUser, IdentityIndependent:
+		case IdentityProxyUser:
 			cur.IdentityMode = *in.IdentityMode
 		default:
-			return nil, fmt.Errorf("identityMode must be proxy_user or independent")
+			return nil, fmt.Errorf("identityMode must be proxy_user until a separate account is connected")
 		}
 	}
 	if in.Capabilities != nil {
@@ -224,7 +229,11 @@ func (s *Store) Update(ctx context.Context, id string, in UpdateInput) (*Assista
 			return nil, fmt.Errorf("status must be active or disabled")
 		}
 	}
-	cur.UpdatedAt = time.Now().UTC()
+	previous := cur.UpdatedAt
+	cur.UpdatedAt = time.Now().UTC().Truncate(time.Microsecond)
+	if !cur.UpdatedAt.After(previous) {
+		cur.UpdatedAt = previous.Add(time.Microsecond)
+	}
 	capRaw, err := capsJSON(cur.Capabilities)
 	if err != nil {
 		return nil, err
@@ -237,17 +246,22 @@ func (s *Store) Update(ctx context.Context, id string, in UpdateInput) (*Assista
 	if err != nil {
 		return nil, err
 	}
-	_, err = s.DB.ExecContext(ctx, `
+	res, err := s.DB.ExecContext(ctx, `
 		UPDATE assistants SET
 			name=$2, bio=$3, identity_mode=$4, capabilities=$5,
 			network_tier=$6, network_allowlist=$7, directory_grants=$8,
 			status=$9, updated_at=$10
-		WHERE id=$1`,
+		WHERE id=$1 AND updated_at=$11`,
 		cur.ID, cur.Name, cur.Bio, cur.IdentityMode, capRaw,
-		cur.NetworkTier, allowRaw, dirRaw, cur.Status, cur.UpdatedAt,
+		cur.NetworkTier, allowRaw, dirRaw, cur.Status, cur.UpdatedAt, previous,
 	)
 	if err != nil {
 		return nil, err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return nil, err
+	} else if n != 1 {
+		return nil, ErrChanged
 	}
 	return cur, nil
 }

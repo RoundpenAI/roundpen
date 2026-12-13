@@ -18,13 +18,6 @@ func hashVirtualKey(plain string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func storedVirtualKey(key string) string {
-	if key == "" || looksHashedKey(key) {
-		return key
-	}
-	return hashVirtualKey(key)
-}
-
 func looksHashedKey(key string) bool {
 	if len(key) != 64 {
 		return false
@@ -141,24 +134,35 @@ func scanUpstream(row interface{ Scan(dest ...any) error }) (*Upstream, error) {
 	return &u, nil
 }
 
-// UpsertVirtualKey inserts or updates a virtual key.
+// UpsertVirtualKey receives the client secret, including when a randomly
+// generated client key itself consists of 64 hexadecimal characters.
 func (s *Store) UpsertVirtualKey(vk VirtualKey) error {
+	if vk.Name == "" || vk.Name == vk.Key {
+		vk.Name = maskVirtualKey(vk.Key)
+	}
 	_, err := s.db.SQL.Exec(`
 		INSERT INTO llmgw_virtual_keys (key, name, enabled, created_at)
 		VALUES ($1,$2,$3,$4)
 		ON CONFLICT (key) DO UPDATE SET
 			name=EXCLUDED.name,
 			enabled=EXCLUDED.enabled`,
-		storedVirtualKey(vk.Key), vk.Name, vk.Enabled, vk.CreatedAt.UTC(),
+		hashVirtualKey(vk.Key), vk.Name, vk.Enabled, vk.CreatedAt.UTC(),
 	)
 	return err
 }
 
 // GetVirtualKey returns an enabled virtual key.
 func (s *Store) GetVirtualKey(ctx context.Context, key string) (*VirtualKey, error) {
+	// Accept legacy cleartext rows only for unambiguous keys. The stored
+	// digest, also used in transaction logs, must never authenticate a client.
+	var legacy any
+	if !looksHashedKey(key) {
+		legacy = key
+	}
+	digest := hashVirtualKey(key)
 	row := s.db.SQL.QueryRowContext(ctx, `
 		SELECT key, name, enabled, created_at
-		FROM llmgw_virtual_keys WHERE (key=$1 OR key=$2) AND enabled=true`, key, hashVirtualKey(key))
+		FROM llmgw_virtual_keys WHERE (key=$1 OR key=$2) AND enabled=true`, legacy, digest)
 	var vk VirtualKey
 	var created time.Time
 	err := row.Scan(&vk.Key, &vk.Name, &vk.Enabled, &created)
@@ -168,6 +172,10 @@ func (s *Store) GetVirtualKey(ctx context.Context, key string) (*VirtualKey, err
 	if err != nil {
 		return nil, err
 	}
+	if vk.Name == key {
+		vk.Name = maskVirtualKey(key)
+	}
+	vk.Key = digest
 	vk.CreatedAt = created.UTC()
 	return &vk, nil
 }
@@ -187,6 +195,9 @@ func (s *Store) ListVirtualKeys(ctx context.Context) ([]VirtualKey, error) {
 		var created time.Time
 		if err := rows.Scan(&vk.Key, &vk.Name, &vk.Enabled, &created); err != nil {
 			return nil, err
+		}
+		if vk.Name == vk.Key || hashVirtualKey(vk.Name) == vk.Key {
+			vk.Name = maskVirtualKey(vk.Name)
 		}
 		vk.CreatedAt = created.UTC()
 		out = append(out, vk)
@@ -244,11 +255,11 @@ func (s *Store) ListTransactions(ctx context.Context, opts ListOptions) ([]Trans
 		SELECT id, request_id, virtual_key, virtual_name, provider, method, path, upstream_url,
 			status_code, request_bytes, response_bytes, duration_ms, error, created_at
 		FROM llmgw_transactions
-		WHERE ($1 = '' OR virtual_key = $1)
+		WHERE ($1 = '' OR virtual_key = $1 OR virtual_key = $5)
 		  AND ($2 = '' OR provider = $2)
 		ORDER BY created_at DESC, id DESC
 		LIMIT $3 OFFSET $4`,
-		opts.VirtualKey, opts.Provider, opts.Limit, opts.Offset,
+		opts.VirtualKey, opts.Provider, opts.Limit, opts.Offset, hashVirtualKey(opts.VirtualKey),
 	)
 	if err != nil {
 		return nil, err
@@ -325,7 +336,7 @@ func (s *Store) Stats(ctx context.Context, virtualKey string) (Stats, error) {
 			COALESCE(AVG(duration_ms), 0)::float8,
 			COUNT(*) FILTER (WHERE status_code >= 400 OR error <> '')::bigint
 		FROM llmgw_transactions
-		WHERE ($1 = '' OR virtual_key = $1)`, virtualKey)
+		WHERE ($1 = '' OR virtual_key = $1 OR virtual_key = $2)`, virtualKey, hashVirtualKey(virtualKey))
 
 	var st Stats
 	if err := row.Scan(

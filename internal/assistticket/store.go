@@ -18,33 +18,34 @@ const (
 	KindCaptcha     = "captcha"
 	KindOther       = "other"
 
-	StatusPending    = "pending"
-	StatusResolved   = "resolved"
-	StatusRejected   = "rejected"
-	StatusCancelled  = "cancelled"
+	StatusPending   = "pending"
+	StatusResolved  = "resolved"
+	StatusRejected  = "rejected"
+	StatusCancelled = "cancelled"
 
-	ResAllowOnce  = "allow_once"
-	ResPermanent  = "permanent"
-	ResReject     = "reject"
+	ResAllowSession = "allow_session"
+	ResAllowOnce    = "allow_once"
+	ResPermanent    = "permanent"
+	ResReject       = "reject"
 )
 
 type Ticket struct {
-	ID              string          `json:"id"`
-	UserID          string          `json:"userId"`
-	AssistantID     string          `json:"assistantId"`
-	SessionID       string          `json:"sessionId"`
-	Kind            string          `json:"kind"`
-	Status          string          `json:"status"`
-	Title           string          `json:"title"`
-	Reason          string          `json:"reason"`
-	ContextSummary  string          `json:"contextSummary"`
-	AskHuman        string          `json:"askHuman"`
-	Payload         json.RawMessage `json:"payload,omitempty"`
-	Resolution      string          `json:"resolution,omitempty"`
-	ResolutionNote  string          `json:"resolutionNote,omitempty"`
-	CreatedAt       time.Time       `json:"createdAt"`
-	UpdatedAt       time.Time       `json:"updatedAt"`
-	ResolvedAt      *time.Time      `json:"resolvedAt,omitempty"`
+	ID             string          `json:"id"`
+	UserID         string          `json:"userId"`
+	AssistantID    string          `json:"assistantId"`
+	SessionID      string          `json:"sessionId"`
+	Kind           string          `json:"kind"`
+	Status         string          `json:"status"`
+	Title          string          `json:"title"`
+	Reason         string          `json:"reason"`
+	ContextSummary string          `json:"contextSummary"`
+	AskHuman       string          `json:"askHuman"`
+	Payload        json.RawMessage `json:"payload,omitempty"`
+	Resolution     string          `json:"resolution,omitempty"`
+	ResolutionNote string          `json:"resolutionNote,omitempty"`
+	CreatedAt      time.Time       `json:"createdAt"`
+	UpdatedAt      time.Time       `json:"updatedAt"`
+	ResolvedAt     *time.Time      `json:"resolvedAt,omitempty"`
 }
 
 type CreateInput struct {
@@ -160,32 +161,101 @@ func (s *Store) CountPending(ctx context.Context, userID string) (int, error) {
 	return n, err
 }
 
-func (s *Store) Resolve(ctx context.Context, id, resolution, note string) (*Ticket, error) {
-	t, err := s.Get(ctx, id)
-	if err != nil {
-		return nil, err
+var ErrDecided = errors.New("ticket already resolved or cancelled")
+var ErrOption = errors.New("invalid permission option")
+
+// Decide commits one pending -> final transition. Only the winning transaction
+// may update a permanent policy. The ticket UUID, not a model-supplied tool ID,
+// identifies one invocation, including after reconnects.
+func (s *Store) Decide(ctx context.Context, t *Ticket, resolution, note string, apply func(*sql.Tx) error) (*Ticket, error) {
+	if t.Kind == KindPermission {
+		option, err := permissionOption(t.Payload, resolution, note)
+		if err != nil {
+			return nil, err
+		}
+		note = option
+	} else if resolution == ResAllowSession {
+		return nil, ErrOption
 	}
-	if t.Status != StatusPending {
-		return t, nil
-	}
-	now := time.Now().UTC()
 	status := StatusResolved
-	if resolution == ResReject {
+	switch resolution {
+	case ResReject:
 		status = StatusRejected
+	case ResAllowOnce, ResAllowSession, ResPermanent:
+	default:
+		return nil, ErrOption
 	}
-	_, err = s.DB.ExecContext(ctx, `
-		UPDATE assist_tickets SET status=$2, resolution=$3, resolution_note=$4,
-			updated_at=$5, resolved_at=$5 WHERE id=$1`,
-		id, status, resolution, note, now)
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
-	t.Status = status
-	t.Resolution = resolution
-	t.ResolutionNote = note
-	t.UpdatedAt = now
-	t.ResolvedAt = &now
-	return t, nil
+	defer tx.Rollback()
+	row := tx.QueryRowContext(ctx, `
+        UPDATE assist_tickets SET status=$2,resolution=$3,resolution_note=$4,updated_at=now(),resolved_at=now()
+        WHERE id=$1 AND status='pending' AND user_id=$5 AND session_id=$6
+        RETURNING id, user_id, assistant_id, session_id, kind, status,
+            title, reason, context_summary, ask_human, payload,
+            resolution, resolution_note, created_at, updated_at, resolved_at`, t.ID, status, resolution, note, t.UserID, t.SessionID)
+	out, err := scanTicket(row)
+	if errors.Is(err, ErrNotFound) {
+		return nil, ErrDecided
+	}
+	if err != nil {
+		return nil, err
+	}
+	if apply != nil {
+		if err := apply(tx); err != nil {
+			return nil, err
+		}
+	}
+	return out, tx.Commit()
+}
+
+// Only options offered by the server for this invocation can be selected.
+// An unqualified REST approval always means allow once.
+func permissionOption(payload json.RawMessage, resolution, id string) (string, error) {
+	var spec struct {
+		Options []struct {
+			ID   string `json:"optionId"`
+			Kind string `json:"kind"`
+		} `json:"options"`
+	}
+	if json.Unmarshal(payload, &spec) != nil {
+		return "", ErrOption
+	}
+	for _, opt := range spec.Options {
+		if opt.ID == "" || (id != "" && opt.ID != id) {
+			continue
+		}
+		switch opt.Kind {
+		case "allow_always":
+			if resolution == ResAllowSession && id != "" {
+				return opt.ID, nil
+			}
+		case "allow_once":
+			if resolution == ResAllowOnce {
+				return opt.ID, nil
+			}
+		case "reject_once", "reject_always":
+			if resolution == ResReject && (id != "" || opt.Kind == "reject_once") {
+				return opt.ID, nil
+			}
+		}
+	}
+	return "", ErrOption
+}
+
+func (s *Store) CancelPermission(ctx context.Context, id string) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE assist_tickets SET status='cancelled',updated_at=now(),resolved_at=now()
+        WHERE kind='permission' AND status='pending' AND id=$1`, id)
+	return err
+}
+
+// The single-daemon runtime cannot replay interrupted tool calls on boot.
+func (s *Store) CancelInterrupted(ctx context.Context) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE assist_tickets SET status='cancelled',updated_at=now(),resolved_at=now()
+        WHERE kind='permission' AND status='pending'`)
+	return err
 }
 
 func scanTickets(rows *sql.Rows) ([]*Ticket, error) {

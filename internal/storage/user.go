@@ -185,15 +185,21 @@ func (s *PgUserStore) ListAll(ctx context.Context) ([]User, error) {
 }
 
 func (s *PgUserStore) Delete(ctx context.Context, username string) error {
-	res, err := s.db.SQL.ExecContext(ctx, "DELETE FROM users WHERE username = $1", username)
-	if err != nil {
-		return err
-	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
+	// Keep prior instances visible to administrators, but never let a new
+	// account with the same login discover them through a name lookup.
+	var removed string
+	err := s.db.SQL.QueryRowContext(ctx, `
+		WITH removed AS (
+			DELETE FROM users WHERE username=$1 RETURNING username, workspace_id
+		), retired AS (
+			UPDATE sandboxes s SET owner='@retired/' || r.workspace_id, updated_at=now()
+			FROM removed r WHERE s.owner=r.username AND s.deleted_at IS NULL
+		)
+		SELECT username FROM removed`, username).Scan(&removed)
+	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}
-	return nil
+	return err
 }
 
 // PgSessionStore is the PostgreSQL SessionStore.
@@ -250,4 +256,3 @@ func (s *PgSessionStore) DeleteByUser(ctx context.Context, userID string) error 
 
 var _ UserStore = (*PgUserStore)(nil)
 var _ SessionStore = (*PgSessionStore)(nil)
-

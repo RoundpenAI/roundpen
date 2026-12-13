@@ -17,8 +17,10 @@ import (
 	"github.com/RoundpenAI/roundpen/internal/acp/providers"
 	"github.com/RoundpenAI/roundpen/internal/acp/sysagent"
 	"github.com/RoundpenAI/roundpen/internal/acp/sysagent/tools"
+	"github.com/RoundpenAI/roundpen/internal/authz"
 	"github.com/RoundpenAI/roundpen/internal/browser"
 	"github.com/RoundpenAI/roundpen/internal/llmgw"
+	"github.com/RoundpenAI/roundpen/internal/policy"
 	"github.com/RoundpenAI/roundpen/internal/sandbox"
 )
 
@@ -29,6 +31,8 @@ type Actor = tools.Actor
 
 // SysDeps are control-plane dependencies for the System Agent.
 type SysDeps struct {
+	Policy       policy.Loader
+	Denials      *policy.DenialStore
 	LoopbackBase string
 	LLMKey       string
 	DefaultModel func() string
@@ -52,9 +56,10 @@ type Runtime struct {
 	// Postgres transcript preamble (same projection as System Agent).
 	seedHistory bool
 
-	gen    uint64
-	cancel context.CancelFunc
-	mu     sync.Mutex
+	lifetime context.Context
+	gen      uint64
+	cancel   context.CancelFunc
+	mu       sync.Mutex
 }
 
 // Manager tracks runtimes and a global prompt concurrency gate.
@@ -121,7 +126,7 @@ func (m *Manager) Start(ctx context.Context, sessionID, sandboxID string, provid
 	m.mu.Unlock()
 
 	bridge := acpclient.New(m.log, m.sandboxes, sandboxID, opts.AutoApprove)
-	runCtx, cancel := context.WithCancel(context.Background())
+	runCtx, cancel := context.WithCancel(authz.WithActor(context.Background(), authz.Actor{Username: opts.Actor.Username, Admin: opts.Actor.Role == "admin"}))
 
 	var conn *acp.ClientSideConnection
 	var runtimeGen uint64
@@ -130,6 +135,7 @@ func (m *Manager) Start(ctx context.Context, sessionID, sandboxID string, provid
 		c2aR, c2aW := io.Pipe()
 		a2cR, a2cW := io.Pipe()
 		reg := tools.NewRegistry()
+		reg.BindPolicy(sessionID, m.sys.Policy, m.sys.Denials)
 		tools.RegisterRoundpen(reg, &tools.RoundpenHTTP{BaseURL: m.sys.LoopbackBase})
 		tools.RegisterBrowser(reg, &tools.BrowserBinder{
 			Hub:       m.sys.BrowserHub,
@@ -145,9 +151,11 @@ func (m *Manager) Start(ctx context.Context, sessionID, sandboxID string, provid
 		tools.RegisterFiles(reg, binder)
 		tools.RegisterSearch(reg, binder)
 		agent := sysagent.New(sysagent.Deps{
+			Lifetime: runCtx,
 			LLM: sysagent.LLMConfig{
 				BaseURL:      strings.TrimRight(m.sys.LoopbackBase, "/") + "/llmgw/openai",
 				APIKey:       m.sys.LLMKey,
+				Gate:         m.gate,
 				DefaultModel: m.sys.DefaultModel,
 			},
 			Tools:     reg,
@@ -237,9 +245,15 @@ func (m *Manager) Start(ctx context.Context, sessionID, sandboxID string, provid
 		acpSID:      sess.SessionId,
 		seedHistory: p.Mode == "stdio",
 		gen:         runtimeGen,
+		lifetime:    runCtx,
 		cancel:      cancel,
 	}
 	m.mu.Lock()
+	if _, exists := m.runtimes[sessionID]; exists {
+		m.mu.Unlock()
+		cancel()
+		return nil, fmt.Errorf("session %s already started", sessionID)
+	}
 	m.runtimes[sessionID] = rt
 	m.mu.Unlock()
 	return rt, nil
@@ -264,6 +278,8 @@ func (m *Manager) Stop(sessionID string) {
 	}
 }
 
+func (rt *Runtime) Context() context.Context { return rt.lifetime }
+
 // SetEventHandler wires UI events for a runtime.
 func (rt *Runtime) SetEventHandler(fn func(acpclient.Event)) {
 	rt.bridge.SetOnEvent(fn)
@@ -281,17 +297,19 @@ func (rt *Runtime) SetAutoApprove(v bool) {
 	}
 }
 
-// Prompt sends a user message (respects global concurrency gate).
+// Prompt sends a user message. Built-in agents acquire the gate only while calling the model.
 func (m *Manager) Prompt(ctx context.Context, sessionID, text string) (acp.StopReason, error) {
 	rt, ok := m.Get(sessionID)
 	if !ok {
 		return "", fmt.Errorf("runtime not found")
 	}
-	select {
-	case m.gate <- struct{}{}:
-		defer func() { <-m.gate }()
-	case <-ctx.Done():
-		return "", ctx.Err()
+	if rt.Provider.Mode == "stdio" {
+		select {
+		case m.gate <- struct{}{}:
+			defer func() { <-m.gate }()
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
 	}
 	blocks := []acp.ContentBlock{acp.TextBlock(text)}
 	rt.mu.Lock()

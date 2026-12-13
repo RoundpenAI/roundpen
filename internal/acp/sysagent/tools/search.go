@@ -115,15 +115,15 @@ if ! command -v rg >/dev/null 2>&1; then
   echo "rg is not available in the Agent workspace" >&2
   exit 127
 fi
-args=()
+set --
 case "$MODE" in
-  files_with_matches) args+=(-l) ;;
-  count) args+=(-c) ;;
-  *) args+=(-n) ;;
+  files_with_matches) set -- -l ;;
+  count) set -- -c ;;
+  *) set -- -n ;;
 esac
-if [ "$CI" = "1" ]; then args+=(-i); fi
-if [ -n "$GLOB" ]; then args+=(-g "$GLOB"); fi
-rg "${args[@]}" -- "$PATTERN" "$ROOT"
+if [ "$CI" = "1" ]; then set -- "$@" -i; fi
+if [ -n "$GLOB" ]; then set -- "$@" -g "$GLOB"; fi
+rg "$@" -- "$PATTERN" "$ROOT"
 `
 	ci := "0"
 	if caseInsensitive {

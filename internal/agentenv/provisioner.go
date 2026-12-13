@@ -1,4 +1,4 @@
-// Package agentenv provisions sandboxes with platform credentials pre-injected.
+// Package agentenv provisions sandboxes with service URLs and model defaults.
 package agentenv
 
 import (
@@ -7,13 +7,12 @@ import (
 	"strings"
 
 	"github.com/RoundpenAI/roundpen/internal/sandbox"
-	"github.com/RoundpenAI/roundpen/internal/workspace"
 )
 
 // Config controls injection values.
 type Config struct {
 	PublicURL    string // e.g. http://127.0.0.1:19001
-	APIKey       string
+	APIKey       string // Deprecated: ignored. Account API keys stay on the control plane.
 	VirtualKey   string // llmgw vkey (not upstream)
 	DefaultModel string // llmgw fallback model injected as ANTHROPIC_MODEL etc.
 	TemplateID   string
@@ -56,29 +55,28 @@ func (p *Provisioner) Provision(ctx context.Context, sessionID, agentID, userNam
 	}
 	name = fmt.Sprintf("%s-%s", name, shortID(sessionID))
 
-	// Sandbox id is assigned on create; first pass without id-dependent URLs,
-	// then we patch env via a second write of .roundpen/env after create.
 	env := map[string]string{
-		"ROUNDPEN_URL":         base,
-		"ROUNDPEN_API_KEY":     p.Config.APIKey,
-		"ROUNDPEN_AGENT_ID":    agentID,
-		"ROUNDPEN_SESSION_ID":  sessionID,
-		"ROUNDPEN_MEMORY_URL":  base + "/v1",
-		"OPENAI_BASE_URL":      base + "/llmgw/openai",
-		"ANTHROPIC_BASE_URL":   base + "/llmgw/anthropic",
-		"OPENAI_API_KEY":       p.Config.VirtualKey,
-		"ANTHROPIC_API_KEY":    p.Config.VirtualKey,
-		"ANTHROPIC_AUTH_TOKEN": p.Config.VirtualKey,
-		"ROUNDPEN_USER":        userName,
+		"ROUNDPEN_URL":        base,
+		"ROUNDPEN_AGENT_ID":   agentID,
+		"ROUNDPEN_SESSION_ID": sessionID,
+		"ROUNDPEN_MEMORY_URL": base + "/v1",
+		"OPENAI_BASE_URL":     base + "/llmgw/openai",
+		"ANTHROPIC_BASE_URL":  base + "/llmgw/anthropic",
+		"ROUNDPEN_USER":       userName,
+	}
+	if key := strings.TrimSpace(p.Config.VirtualKey); key != "" {
+		env["OPENAI_API_KEY"] = key
+		env["ANTHROPIC_API_KEY"] = key
+		env["ANTHROPIC_AUTH_TOKEN"] = key
 	}
 	ApplyDefaultModel(env, p.Config.DefaultModel)
 
 	sb, err := p.Sandboxes.Create(ctx, sandbox.CreateRequest{
-		Name:        name,
-		Category:    cat,
-		TemplateID:  tpl,
-		WorkspaceID: workspace.UserWorkspaceID(userName),
-		Env:         env,
+		Name:             name,
+		Category:         cat,
+		TemplateID:       tpl,
+		AccountWorkspace: true,
+		Env:              env,
 		Metadata: map[string]string{
 			"roundpen.agent_session": sessionID,
 			"roundpen.agent_id":      agentID,
@@ -91,13 +89,6 @@ func (p *Provisioner) Provision(ctx context.Context, sessionID, agentID, userNam
 
 	env["ROUNDPEN_SANDBOX_ID"] = sb.ID
 	env["ROUNDPEN_BROWSER_MCP_URL"] = fmt.Sprintf("%s/v1/sandboxes/%s/browser/mcp", base, sb.ID)
-
-	// Persist env file for agents that source it.
-	var b strings.Builder
-	for k, v := range env {
-		fmt.Fprintf(&b, "export %s=%q\n", k, v)
-	}
-	_ = p.Sandboxes.WriteFile(ctx, sb.ID, ".roundpen/env", strings.NewReader(b.String()))
 
 	return &Result{Sandbox: sb, Env: env}, nil
 }

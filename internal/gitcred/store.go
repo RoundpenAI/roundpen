@@ -40,6 +40,27 @@ func (s *Store) List(ctx context.Context, userID string) ([]Cred, error) {
 	return out, rows.Err()
 }
 
+type binding struct{ ID, Host string }
+
+// Most commands never contact Git. Only fetch secrets for authenticated RPCs.
+func (s *Store) bindings(ctx context.Context, user string) ([]binding, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT id, host FROM user_git_credentials WHERE user_id = $1 AND token <> '' ORDER BY host`, user)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var hosts []binding
+	for rows.Next() {
+		var b binding
+		if err := rows.Scan(&b.ID, &b.Host); err != nil {
+			return nil, err
+		}
+		hosts = append(hosts, b)
+	}
+	return hosts, rows.Err()
+}
+
 func (s *Store) Get(ctx context.Context, userID, id string) (*Cred, error) {
 	if s == nil || s.DB == nil {
 		return nil, sql.ErrNoRows
@@ -83,6 +104,9 @@ func (s *Store) Upsert(ctx context.Context, userID string, in UpsertInput) (*Cre
 		prev, err := s.Get(ctx, userID, id)
 		if err != nil {
 			return nil, err
+		}
+		if host != prev.Host && (strings.TrimSpace(in.Token) == "" || settings.IsSecretMask(in.Token)) {
+			return nil, fmt.Errorf("a new token is required when changing host")
 		}
 		token := settings.ResolveSecret(in.Token, prev.Token)
 		if token == "" {

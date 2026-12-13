@@ -3,8 +3,10 @@ package local
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,249 +28,206 @@ type FS struct {
 // Root is cleaned to an absolute path so listings do not depend on process cwd.
 func New(root string) *FS {
 	abs := root
-	if root != "" {
-		if a, err := filepath.Abs(root); err == nil {
-			abs = a
-		}
+	if a, err := filepath.Abs(root); err == nil {
+		abs = a
 	}
 	return &FS{Root: abs}
 }
 
-func (f *FS) sandboxDir(id string) string {
-	return filepath.Join(f.Root, "sandboxes", id)
-}
-
-func (f *FS) workspacePath(id string) string {
-	return filepath.Join(f.sandboxDir(id), "workspace")
-}
-
-func (f *FS) homePath(id string) string {
-	return filepath.Join(f.sandboxDir(id), "home")
-}
-
-func (f *FS) legacyWorkspacePath(id string) string {
-	return filepath.Join(f.Root, "workspaces", id)
-}
-
-// base returns the host directory that backs guest /workspace.
-func (f *FS) base(id string) string {
-	p := f.workspacePath(id)
-	if fi, err := os.Stat(p); err == nil && fi.IsDir() {
-		return p
+func (f *FS) dataRoot(id string, create bool) (*os.Root, error) {
+	if !filepath.IsLocal(id) || filepath.Base(id) != id || id == "." || strings.ContainsAny(id, "/\\\x00") {
+		return nil, fmt.Errorf("invalid workspace id")
 	}
-	legacy := f.legacyWorkspacePath(id)
-	if fi, err := os.Stat(legacy); err == nil && fi.IsDir() {
-		return legacy
-	}
-	return p
-}
-
-func (f *FS) Create(ctx context.Context, id string, ephemeral bool) (*workspace.Info, error) {
-	_ = ctx
-	ws := f.workspacePath(id)
-	home := f.homePath(id)
-	if err := os.MkdirAll(ws, 0o755); err != nil {
-		return nil, err
-	}
-	if err := os.MkdirAll(home, 0o755); err != nil {
-		return nil, err
-	}
-	return &workspace.Info{ID: id, HostPath: ws, HomePath: home, Ephemeral: ephemeral}, nil
-}
-
-func (f *FS) Get(ctx context.Context, id string) (*workspace.Info, error) {
-	_ = ctx
-	ws := f.base(id)
-	fi, err := os.Stat(ws)
-	if err != nil {
-		return nil, err
-	}
-	if !fi.IsDir() {
-		return nil, fmt.Errorf("workspace %s: not a directory", id)
-	}
-	home := f.homePath(id)
-	if filepath.Dir(ws) == f.sandboxDir(id) {
-		_ = os.MkdirAll(home, 0o755)
-	} else {
-		// Legacy workspaces/{id}: keep home as sibling next to workspace dir.
-		home = filepath.Join(filepath.Dir(ws), id+".home")
-		_ = os.MkdirAll(home, 0o755)
-	}
-	return &workspace.Info{ID: id, HostPath: ws, HomePath: home}, nil
-}
-
-func (f *FS) Remove(ctx context.Context, id string) error {
-	_ = ctx
-	_ = os.RemoveAll(f.sandboxDir(id))
-	_ = os.RemoveAll(f.legacyWorkspacePath(id))
-	_ = os.RemoveAll(filepath.Join(f.Root, "workspaces", id+".home"))
-	return nil
-}
-
-func (f *FS) resolve(id, relPath string) (string, error) {
-	base := f.base(id)
-	cleaned := filepath.Clean(strings.TrimSpace(relPath))
-	if cleaned == "." || cleaned == "" || cleaned == string(filepath.Separator) {
-		return confineExisting(base, base)
-	}
-	// Never pass an absolute cleaned path to Join — it would discard base.
-	cleaned = strings.TrimPrefix(cleaned, string(filepath.Separator))
-	if cleaned == ".." || strings.HasPrefix(cleaned, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("path escapes workspace")
-	}
-	full := filepath.Join(base, cleaned)
-	rel, err := filepath.Rel(base, full)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("path escapes workspace")
-	}
-	return confinePath(base, full)
-}
-
-func stayUnder(base, path string) error {
-	rel, err := filepath.Rel(base, path)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return fmt.Errorf("path escapes workspace")
-	}
-	return nil
-}
-
-func confineExisting(base, path string) (string, error) {
-	if err := stayUnder(base, path); err != nil {
-		return "", err
-	}
-	return path, nil
-}
-
-func followIfSafe(base, path string) (string, error) {
-	fi, err := os.Lstat(path)
-	if err != nil {
-		return "", err
-	}
-	if fi.Mode()&os.ModeSymlink == 0 {
-		return path, nil
-	}
-	target, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return "", fmt.Errorf("path escapes workspace")
-	}
-	if err := stayUnder(base, target); err != nil {
-		return "", err
-	}
-	return target, nil
-}
-
-// confinePath walks parent directories with Lstat. Intermediate symlinks may
-// be followed only when the target stays under base. The final component is
-// returned as-is so callers can unlink a dangling or outbound symlink.
-func confinePath(base, full string) (string, error) {
-	rel, err := filepath.Rel(base, full)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("path escapes workspace")
-	}
-	if rel == "." {
-		return confineExisting(base, base)
-	}
-	parts := strings.Split(rel, string(filepath.Separator))
-	current := base
-	for i, part := range parts {
-		if part == "." || part == "" {
-			continue
+	if create {
+		if err := os.MkdirAll(f.Root, 0o755); err != nil {
+			return nil, err
 		}
-		next := filepath.Join(current, part)
-		last := i == len(parts)-1
-		fi, err := os.Lstat(next)
-		if os.IsNotExist(err) {
-			return full, nil
+	}
+	return os.OpenRoot(f.Root)
+}
+
+// Control-plane directories are never links, even to siblings. Check the
+// identity of the opened descriptor so a rename between checks cannot redirect
+// access into a different account. Links *within* a workspace use os.Root.
+func directory(parent *os.Root, name string, create bool) (*os.Root, error) {
+	if create {
+		if err := parent.Mkdir(name, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
+			return nil, err
+		}
+	}
+	before, err := parent.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !before.IsDir() {
+		return nil, fmt.Errorf("workspace component %q is not a directory", name)
+	}
+	dir, err := parent.OpenRoot(name)
+	if err != nil {
+		return nil, err
+	}
+	after, err := dir.Stat(".")
+	if err != nil || !os.SameFile(before, after) {
+		dir.Close()
+		return nil, fmt.Errorf("workspace directory %q changed", name)
+	}
+	return dir, nil
+}
+
+// openWorkspace pins one workspace, independent of subsequent renames. Keep
+// using an existing legacy directory when a persistent instance is replaced.
+func (f *FS) openWorkspace(id string, create, ensureHome bool) (*os.Root, string, error) {
+	data, err := f.dataRoot(id, create)
+	if err != nil {
+		return nil, "", err
+	}
+	defer data.Close()
+	open := func(legacy, makeDirs bool) (*os.Root, string, error) {
+		parents := []string{"sandboxes", id}
+		wsName, homeName := "workspace", "home"
+		if legacy {
+			parents = []string{"workspaces"}
+			wsName, homeName = id, id+".home"
+		}
+		base := data
+		for _, name := range parents {
+			dir, err := directory(base, name, makeDirs)
+			if err != nil {
+				return nil, "", err
+			}
+			defer dir.Close()
+			base = dir
+		}
+		ws, err := directory(base, wsName, makeDirs)
+		if err != nil {
+			return nil, "", err
+		}
+		if ensureHome {
+			home, err := directory(base, homeName, true)
+			if err != nil {
+				ws.Close()
+				return nil, "", err
+			}
+			home.Close()
+		}
+		return ws, filepath.Join(base.Name(), homeName), nil
+	}
+	ws, home, err := open(false, false)
+	if errors.Is(err, os.ErrNotExist) {
+		ws, home, err = open(true, false)
+	}
+	if create && errors.Is(err, os.ErrNotExist) {
+		return open(false, true)
+	}
+	return ws, home, err
+}
+
+func (f *FS) Create(_ context.Context, id string, ephemeral bool) (*workspace.Info, error) {
+	ws, home, err := f.openWorkspace(id, true, true)
+	if err != nil {
+		return nil, err
+	}
+	defer ws.Close()
+	return &workspace.Info{ID: id, HostPath: ws.Name(), HomePath: home, Ephemeral: ephemeral}, nil
+}
+
+func (f *FS) Get(_ context.Context, id string) (*workspace.Info, error) {
+	ws, home, err := f.openWorkspace(id, false, true)
+	if err != nil {
+		return nil, err
+	}
+	defer ws.Close()
+	return &workspace.Info{ID: id, HostPath: ws.Name(), HomePath: home}, nil
+}
+
+func (f *FS) Remove(_ context.Context, id string) error {
+	data, err := f.dataRoot(id, false)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer data.Close()
+	for _, layout := range []string{"sandboxes", "workspaces"} {
+		base, err := directory(data, layout, false)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
 		}
 		if err != nil {
-			return "", err
-		}
-		if fi.Mode()&os.ModeSymlink != 0 {
-			if last {
-				return next, nil
-			}
-			target, err := filepath.EvalSymlinks(next)
-			if err != nil {
-				return "", fmt.Errorf("path escapes workspace")
-			}
-			if err := stayUnder(base, target); err != nil {
-				return "", err
-			}
-			current = target
-			continue
-		}
-		current = next
-	}
-	return current, nil
-}
-
-func (f *FS) Open(ctx context.Context, id, relPath string) (io.ReadCloser, error) {
-	_ = ctx
-	p, err := f.resolve(id, relPath)
-	if err != nil {
-		return nil, err
-	}
-	p, err = followIfSafe(f.base(id), p)
-	if err != nil {
-		return nil, err
-	}
-	return os.Open(p)
-}
-
-func (f *FS) Write(ctx context.Context, id, relPath string, r io.Reader) error {
-	_ = ctx
-	p, err := f.resolve(id, relPath)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		return err
-	}
-	if _, err := os.Lstat(p); err == nil {
-		if _, err := followIfSafe(f.base(id), p); err != nil {
 			return err
 		}
+		defer base.Close()
+		if err := base.RemoveAll(id); err != nil {
+			return err
+		}
+		if layout == "workspaces" {
+			return base.RemoveAll(id + ".home")
+		}
 	}
-	file, err := os.Create(p)
+	return nil
+}
+
+func (f *FS) resolve(id, relPath string) (*os.Root, string, error) {
+	// The Files API accepts paths relative to /workspace with an optional
+	// leading slash. Normalize before checking for traversal and root deletion.
+	rel := filepath.Clean(strings.TrimLeft(strings.TrimSpace(relPath), string(filepath.Separator)))
+	if !filepath.IsLocal(rel) {
+		return nil, "", fmt.Errorf("path escapes workspace")
+	}
+	ws, _, err := f.openWorkspace(id, false, false)
+	return ws, rel, err
+}
+
+func (f *FS) Open(_ context.Context, id, relPath string) (io.ReadCloser, error) {
+	ws, rel, err := f.resolve(id, relPath)
+	if err != nil {
+		return nil, err
+	}
+	defer ws.Close()
+	return ws.Open(rel)
+}
+
+func (f *FS) Write(_ context.Context, id, relPath string, r io.Reader) error {
+	ws, rel, err := f.resolve(id, relPath)
 	if err != nil {
 		return err
 	}
-	defer file.Close()
+	defer ws.Close()
+	if err := ws.MkdirAll(filepath.Dir(rel), 0o755); err != nil {
+		return err
+	}
+	file, err := ws.Create(rel)
+	if err != nil {
+		return err
+	}
 	_, err = io.Copy(file, r)
-	return err
+	return errors.Join(err, file.Close())
 }
 
-func (f *FS) Stat(ctx context.Context, id, relPath string) (os.FileInfo, error) {
-	_ = ctx
-	p, err := f.resolve(id, relPath)
+func (f *FS) Stat(_ context.Context, id, relPath string) (os.FileInfo, error) {
+	ws, rel, err := f.resolve(id, relPath)
 	if err != nil {
 		return nil, err
 	}
-	p, err = followIfSafe(f.base(id), p)
-	if err != nil {
-		return nil, err
-	}
-	return os.Stat(p)
+	defer ws.Close()
+	return ws.Stat(rel)
 }
 
-func (f *FS) List(ctx context.Context, id, relPath string) ([]workspace.DirEntry, error) {
-	_ = ctx
-	p, err := f.resolve(id, relPath)
+func (f *FS) List(_ context.Context, id, relPath string) ([]workspace.DirEntry, error) {
+	ws, rel, err := f.resolve(id, relPath)
 	if err != nil {
 		return nil, err
 	}
-	p, err = followIfSafe(f.base(id), p)
-	if err != nil {
-		return nil, err
-	}
-	entries, err := os.ReadDir(p)
+	defer ws.Close()
+	entries, err := fs.ReadDir(ws.FS(), filepath.ToSlash(rel))
 	if err != nil {
 		return nil, err
 	}
 	out := make([]workspace.DirEntry, 0, len(entries))
 	for _, e := range entries {
 		de := workspace.DirEntry{Name: e.Name(), IsDir: e.IsDir()}
-		if fi, err := e.Info(); err == nil {
+		if fi, err := ws.Lstat(filepath.Join(rel, e.Name())); err == nil {
 			de.Size = fi.Size()
 			de.ModTime = fi.ModTime().UTC()
 		}
@@ -277,23 +236,20 @@ func (f *FS) List(ctx context.Context, id, relPath string) ([]workspace.DirEntry
 	return out, nil
 }
 
-func (f *FS) RemovePath(ctx context.Context, id, relPath string) error {
-	_ = ctx
-	if relPath == "" || relPath == "." || relPath == "/" {
-		return fmt.Errorf("refusing to remove workspace root; use Remove")
-	}
-	p, err := f.resolve(id, relPath)
+func (f *FS) RemovePath(_ context.Context, id, relPath string) error {
+	ws, rel, err := f.resolve(id, relPath)
 	if err != nil {
 		return err
 	}
-	fi, err := os.Lstat(p)
-	if err != nil {
+	defer ws.Close()
+	if rel == "." {
+		return fmt.Errorf("refusing to remove workspace root")
+	}
+	if _, err := ws.Lstat(rel); err != nil {
 		return err
 	}
-	if fi.Mode()&os.ModeSymlink != 0 {
-		return os.Remove(p)
-	}
-	return os.RemoveAll(p)
+	// RemoveAll unlinks the final symlink without following it.
+	return ws.RemoveAll(rel)
 }
 
 var _ workspace.FS = (*FS)(nil)

@@ -27,6 +27,7 @@ import (
 
 	"github.com/RoundpenAI/roundpen/internal/backend"
 	"github.com/RoundpenAI/roundpen/internal/config"
+	"github.com/RoundpenAI/roundpen/internal/policy"
 	"github.com/RoundpenAI/roundpen/internal/workspace"
 )
 
@@ -108,12 +109,17 @@ func (b *Backend) Create(ctx context.Context, opts backend.CreateOpts) (string, 
 		SecurityOpt: []string{"no-new-privileges:true"},
 	}
 	if opts.MountDir != "" {
+		source, err := b.daemonPath(ctx, opts.MountDir)
+		if err != nil {
+			return "", err
+		}
 		hostCfg.Mounts = append(hostCfg.Mounts, mount.Mount{
 			Type:   mount.TypeBind,
-			Source: opts.MountDir,
+			Source: source,
 			Target: "/workspace",
 		})
 	}
+	hostCfg.ExtraHosts = gatewayHosts(opts.Env["ROUNDPEN_URL"])
 	if b.runtime != "" {
 		hostCfg.Runtime = b.runtime
 	}
@@ -147,6 +153,9 @@ func (b *Backend) ensureImage(ctx context.Context, ref string) error {
 	_, _, err := b.cli.ImageInspectWithRaw(ctx, ref)
 	if err == nil {
 		return nil
+	}
+	if config.IsLocalAgentImage(ref) {
+		return fmt.Errorf("local image %s unavailable; build the Agent image on this Docker host: %w", ref, err)
 	}
 	rc, err := b.cli.ImagePull(ctx, ref, types.ImagePullOptions{})
 	if err != nil {
@@ -212,7 +221,19 @@ func (b *Backend) Exec(ctx context.Context, sandboxID string, opts backend.ExecO
 		defer cancel()
 	}
 
-	createResp, err := b.cli.ContainerExecCreate(execCtx, containerName(sandboxID), types.ExecConfig{
+	target := containerName(sandboxID)
+	if profile := policy.FromContext(execCtx); profile != nil {
+		isolated, cleanup, err := b.restrictedTarget(execCtx, target, profile)
+		if err != nil {
+			return nil, err
+		}
+		defer cleanup()
+		target = isolated
+		if profile.NetworkTier == policy.NetworkDevSites {
+			cmd = withRelay(cmd)
+		}
+	}
+	createResp, err := b.cli.ContainerExecCreate(execCtx, target, types.ExecConfig{
 		AttachStdout: true,
 		AttachStderr: true,
 		Env:          env,
@@ -228,10 +249,15 @@ func (b *Backend) Exec(ctx context.Context, sandboxID string, opts backend.ExecO
 		return nil, fmt.Errorf("exec attach: %w", err)
 	}
 	defer attach.Close()
+	stop := context.AfterFunc(execCtx, attach.Close)
+	defer stop()
 
 	var stdout, stderr strings.Builder
 	_, err = stdcopy.StdCopy(&stdout, &stderr, attach.Reader)
-	if err != nil && execCtx.Err() == nil {
+	if execCtx.Err() != nil {
+		return nil, execCtx.Err()
+	}
+	if err != nil {
 		return nil, fmt.Errorf("exec copy: %w", err)
 	}
 

@@ -5,16 +5,15 @@
 FROM node:22-bookworm AS ui
 WORKDIR /src
 COPY web/package.json web/package-lock.json ./web/
-RUN cd web && npm ci
+RUN npm --prefix web ci --replace-registry-host=always
 COPY web/ ./web/
-RUN mkdir -p internal/ui/dist \
-	&& cd web && npm run build \
-	&& touch internal/ui/dist/.gitkeep
+RUN npm --prefix web run build && test -s internal/ui/dist/index.html
 
 # --- Go ---
-FROM golang:1.25-bookworm AS gobuild
+FROM golang:1.26-bookworm AS gobuild
 WORKDIR /src
 COPY go.mod go.sum ./
+COPY third_party/acp-go-sdk/go.mod ./third_party/acp-go-sdk/
 RUN go mod download
 COPY . .
 COPY --from=ui /src/internal/ui/dist ./internal/ui/dist

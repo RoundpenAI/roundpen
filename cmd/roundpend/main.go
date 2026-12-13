@@ -131,6 +131,11 @@ func main() {
 		os.Exit(1)
 	}
 
+	if err := gitcred.CleanLegacy(ctx, db.SQL, wsFS); err != nil {
+		logger.Error("clean legacy workspace credentials", slog.Any("err", err))
+		os.Exit(1)
+	}
+
 	var mgr sandbox.Manager
 	var sbSvc *sandbox.Service
 	store := storage.NewSandboxStore(db)
@@ -191,12 +196,24 @@ func main() {
 		return err == nil && ok
 	}
 	probe.DockerCheck = eng.HasDocker
-	sbSvc = sandbox.NewService(store, eng, wsFS, cfg.DefaultImage, cfg.DefaultTTL, logger, sandbox.WithTemplates(tplSvc), sandbox.WithBrowser(browserHub))
+	publicURL := cfg.LLMGW.PublicURL
+	if publicURL == "" {
+		publicURL = cfg.PreviewPublicURL
+	}
+	if publicURL == "" {
+		// HTTPAddr is a listen address (":19001" or "0.0.0.0:19001"), not a URL.
+		// Concatenating it onto http://127.0.0.1 produced http://127.0.0.10.0.0.0:19001.
+		publicURL = sysagent.LoopbackBase(cfg.HTTPAddr)
+	}
+	gitStore := &gitcred.Store{DB: db.SQL}
+	gitProxy := gitcred.NewProxy(gitStore, publicURL, os.Getenv("ROUNDPEN_GIT_PRIVATE_HOSTS"))
+	sbSvc = sandbox.NewService(store, eng, wsFS, cfg.DefaultImage, cfg.DefaultTTL, logger, sandbox.WithTemplates(tplSvc), sandbox.WithBrowser(browserHub), sandbox.WithGitEnvironment(gitProxy.ExecEnv))
 	mgr = sbSvc
 	logger.Info("using multi backend", slog.String("default_agent_engine", cfg.Backend))
 	browserHub.SetDialer(sbSvc)
 
 	mux := http.NewServeMux()
+	mux.Handle(gitcred.ProxyPath, gitProxy)
 	auth.Mount(mux, userStore, sessionStore, allowRegistration)
 	(&platform.Handler{Manager: mgr, Templates: tplSvc}).Mount(mux)
 	native := &httpapi.Handler{Manager: mgr, PublicURL: firstNonEmpty(cfg.PreviewPublicURL, cfg.LLMGW.PublicURL)}
@@ -211,11 +228,9 @@ func main() {
 	previewHandler.Mount(mux)
 
 	envStore := &userenv.Store{DB: db.SQL}
-	gitStore := &gitcred.Store{DB: db.SQL}
 	envSvc := &userenv.Service{
 		Store:     envStore,
 		Sandboxes: mgr,
-		Git:       gitStore,
 		Probe:     probe,
 		Config: userenv.Config{
 			BrowserTemplate: cfg.DefaultBrowserTemplate,
@@ -295,31 +310,23 @@ func main() {
 
 	(&memory.Handler{Store: memStore, Service: memSvc}).Mount(mux)
 
-	publicURL := cfg.LLMGW.PublicURL
-	if publicURL == "" {
-		publicURL = cfg.PreviewPublicURL
-	}
-	if publicURL == "" {
-		// HTTPAddr is a listen address (":19001" or "0.0.0.0:19001"), not a URL.
-		// Concatenating it onto http://127.0.0.1 produced http://127.0.0.10.0.0.0:19001.
-		publicURL = sysagent.LoopbackBase(cfg.HTTPAddr)
-	}
-
 	setupSvc.PlanLLM = func(ctx context.Context, w hostsetup.WizardContext, f hostsetup.HostFacts) (hostsetup.Plan, error) {
 		if !cfg.LLMGW.Enabled || cfg.LLMGW.OpenAI == nil {
 			return hostsetup.Plan{}, fmt.Errorf("openai upstream not configured")
 		}
 		p := &hostsetup.LLMPlanner{
-			BaseURL: publicURL,
+			BaseURL: sysagent.LoopbackBase(cfg.HTTPAddr),
 			APIKey:  llmgw.InternalVirtualKey,
 			Model:   cfg.LLMGW.DefaultModel,
 		}
 		return p.Plan(ctx, w, f)
 	}
 
-	envSvc.SetGateway(publicURL, llmgw.InternalVirtualKey)
+	envSvc.SetGateway(publicURL, "")
 	envSvc.Config.DefaultModel = gw.DefaultModel
 	agentStore := &agentsession.Store{DB: db.SQL}
+	assistantStore := &assistant.Store{DB: db.SQL}
+	denialStore := &policy.DenialStore{DB: db.SQL}
 	loopback := sysagent.LoopbackBase(cfg.HTTPAddr)
 	acpMgr := manager.New(logger, mgr, providers.Default(), manager.SysDeps{
 		LoopbackBase: loopback,
@@ -329,6 +336,8 @@ func main() {
 		BrowserSlots: envSvc,
 		AgentSlots:   envSvc,
 		History:      agentStore,
+		Policy:       assistantStore.ExecutionPolicy(agentStore, gitProxy.ServeProxy),
+		Denials:      denialStore,
 	})
 	provisioner := &agentenv.Provisioner{
 		Sandboxes: mgr,
@@ -339,23 +348,27 @@ func main() {
 		},
 	}
 	agentHandler := &agentapi.Handler{
-		Log:         logger,
-		Store:       agentStore,
-		ACP:         acpMgr,
-		Provisioner: provisioner,
-		Sandboxes:   mgr,
-		LLMGW:       gw,
-		Hub:         browserHub,
-		Envs:        envSvc,
-		Tasks:       &browsetask.Store{DB: db.SQL},
-		Tickets:     nil, // set below after ticketStore
-		DestroySbx:  true,
+		ValidateConnection: auth.ConnectionValidator(userStore, sessionStore),
+		Log:                logger,
+		Store:              agentStore,
+		Assistants:         assistantStore,
+		ACP:                acpMgr,
+		Provisioner:        provisioner,
+		Sandboxes:          mgr,
+		LLMGW:              gw,
+		Hub:                browserHub,
+		Envs:               envSvc,
+		Tasks:              &browsetask.Store{DB: db.SQL},
+		Tickets:            nil, // set below after ticketStore
+		DestroySbx:         true,
 	}
 	ticketStore := &assistticket.Store{DB: db.SQL}
+	if err := ticketStore.CancelInterrupted(ctx); err != nil {
+		logger.Error("cancel interrupted permissions", slog.Any("err", err))
+		os.Exit(1)
+	}
 	agentHandler.Tickets = ticketStore
 	agentHandler.Mount(mux)
-	assistantStore := &assistant.Store{DB: db.SQL}
-	denialStore := &policy.DenialStore{DB: db.SQL}
 	(&assistant.Handler{
 		Store:    assistantStore,
 		Sessions: agentStore,

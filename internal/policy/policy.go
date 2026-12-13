@@ -30,6 +30,8 @@ type DirGrant struct {
 
 // Profile is the constitution slice needed for checks (avoids importing assistant).
 type Profile struct {
+	AssistantID      string
+	GitProxy         GitProxy
 	Capabilities     Caps
 	NetworkTier      string
 	NetworkAllowlist []string
@@ -129,12 +131,16 @@ func CheckNetwork(p *Profile, rawURL string) Decision {
 	case NetworkNone:
 		d.Reason = "网络策略为禁止上网（可申请放行）"
 		return d
-	default:
+	case NetworkDevSites:
 		if hostAllowed(host, DevSites) || hostAllowed(host, p.NetworkAllowlist) {
 			d.Allowed = true
 			return d
 		}
 		d.Reason = "不在常用开发站白名单（可申请允许一次或加入白名单）"
+		return d
+	default:
+		d.Reason = "unknown network policy"
+		d.Appliable = false
 		return d
 	}
 }
