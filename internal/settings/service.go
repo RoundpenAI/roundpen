@@ -2,6 +2,7 @@ package settings
 
 import (
 	"context"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -14,14 +15,15 @@ import (
 
 // RuntimeDeps are subsystems updated on PUT /v1/admin/settings.
 type RuntimeDeps struct {
-	AllowPublicReg   func(bool)
-	PreviewTokens    *preview.Store
-	PreviewHandler   *preview.Handler
-	Sandbox          *sandbox.Service
-	Templates        *template.Service
-	ReattachBuilder  func() error
-	ReconfigureLLMGW func(context.Context) error
-	LlmgwMounted     bool
+	AllowPublicReg     func(bool)
+	PreviewTokens      *preview.Store
+	PreviewHandler     *preview.Handler
+	Sandbox            *sandbox.Service
+	Templates          *template.Service
+	ReattachBuilder    func() error
+	ReconfigureLLMGW   func(context.Context) error
+	ReconfigureBrowser func(*config.Config)
+	LlmgwMounted       bool
 }
 
 // Service manages persisted app settings.
@@ -30,8 +32,9 @@ type Service struct {
 	cfg   *config.Config
 	deps  RuntimeDeps
 
-	mu      sync.RWMutex
-	current AppSettings
+	updateMu sync.Mutex
+	mu       sync.RWMutex
+	current  AppSettings
 }
 
 // NewService constructs a settings service.
@@ -56,6 +59,14 @@ func Bootstrap(ctx context.Context, store *Store, cfg *config.Config) (AppSettin
 	if err != nil {
 		return AppSettings{}, err
 	}
+	if config.IsLegacyDiskImage(got.DefaultImage) {
+		got.DefaultImage = cfg.DefaultImage
+	}
+	if err := got.normalizeCDP(); err != nil {
+		// Invalid legacy URLs must not reset unrelated credentials and settings.
+		slog.Warn("browser disabled until the CDP endpoint is configured", "err", err)
+		got.CDPProvider, got.CDPEndpoint, got.CDPToken = config.CDPProviderAuto, "", ""
+	}
 	if err := got.Validate(); err != nil {
 		got = FromConfig(cfg)
 		if err := store.Upsert(ctx, got); err != nil {
@@ -77,9 +88,13 @@ func (s *Service) Current() AppSettings {
 
 // Update validates, persists, and hot-applies settings.
 func (s *Service) Update(ctx context.Context, next AppSettings) error {
+	s.updateMu.Lock()
+	defer s.updateMu.Unlock()
 	prev := s.Current()
 	next.MergeSecrets(prev)
-	next.normalizeCDP()
+	if err := next.normalizeCDP(); err != nil {
+		return err
+	}
 	if err := next.Validate(); err != nil {
 		return err
 	}
@@ -93,7 +108,12 @@ func (s *Service) Update(ctx context.Context, next AppSettings) error {
 		return err
 	}
 	if err := s.store.Upsert(ctx, next); err != nil {
+		_ = ApplyToConfig(&prev, s.cfg)
+		_ = s.applyRuntime(ctx, prev)
 		return err
+	}
+	if s.deps.ReconfigureBrowser != nil {
+		s.deps.ReconfigureBrowser(s.cfg)
 	}
 	s.mu.Lock()
 	s.current = next
@@ -138,5 +158,7 @@ func (s *Service) Response() (AppSettings, SystemInfo) {
 
 // System returns read-only infrastructure metadata.
 func (s *Service) System() SystemInfo {
+	s.updateMu.Lock()
+	defer s.updateMu.Unlock()
 	return SystemFromConfig(s.cfg, s.deps.LlmgwMounted)
 }

@@ -76,7 +76,7 @@ func (h *Handler) getTemplate(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("templateID")
 	detail, err := h.Templates.Get(r.Context(), id)
-	if errors.Is(err, template.ErrNotFound) {
+	if errors.Is(err, template.ErrNotFound) || errors.Is(err, template.ErrUnsupportedTemplate) {
 		writeErr(w, http.StatusNotFound, "template not found")
 		return
 	}
@@ -129,7 +129,7 @@ func (h *Handler) deleteTemplate(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("templateID")
 	err := h.Templates.Delete(r.Context(), id)
-	if errors.Is(err, template.ErrNotFound) {
+	if errors.Is(err, template.ErrNotFound) || errors.Is(err, template.ErrUnsupportedTemplate) {
 		writeErr(w, http.StatusNotFound, "template not found")
 		return
 	}

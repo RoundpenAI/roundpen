@@ -31,7 +31,8 @@ func TestAdminSettingsHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := settings.NewService(store, cfg, settings.RuntimeDeps{}, current)
+	var applied config.CDPConfig
+	svc := settings.NewService(store, cfg, settings.RuntimeDeps{ReconfigureBrowser: func(c *config.Config) { applied = c.CDP }}, current)
 
 	users := storage.NewMemoryUserStore()
 	sessions := storage.NewMemorySessionStore()
@@ -57,6 +58,7 @@ func TestAdminSettingsHTTP(t *testing.T) {
 		DefaultTtlSeconds:      3600,
 		PreviewTokenTtlSeconds: 900,
 		TemplateBuilder:        "docker",
+		CDPProvider:            "remote", CDPEndpoint: "ws://browserless:3000?token=private-token",
 	})
 	req = httptest.NewRequest(http.MethodPut, "/v1/admin/settings", bytes.NewReader(body))
 	req.Header.Set("X-API-Key", "rp-admin")
@@ -64,6 +66,9 @@ func TestAdminSettingsHTTP(t *testing.T) {
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PUT status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if applied.Endpoint != "ws://browserless:3000" || applied.Token != "private-token" || bytes.Contains(rec.Body.Bytes(), []byte("private-token")) {
+		t.Fatal("CDP settings were not applied privately")
 	}
 	if cfg.DefaultImage != "python" {
 		t.Fatalf("cfg not updated: %q", cfg.DefaultImage)

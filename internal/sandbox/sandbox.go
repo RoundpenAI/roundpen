@@ -33,7 +33,7 @@ var ErrNotFound = errors.New("not found")
 type Sandbox struct {
 	ID            string
 	Name          string // human-readable label; unique (case-insensitive)
-	Category      string // free-form class, e.g. Browser / Code
+	Category      string // free-form class, e.g. Code / Shell
 	IsDefault     bool   // default sandbox within Category
 	ContainerID   string
 	Status        Status

@@ -223,9 +223,7 @@ func (h *Handler) ensureSession(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(list) > 0 {
 			existing := list[0]
-			// Prefer an in-process provider when present. Sandbox-backed
-			// sessions (e.g. legacy claude) are skipped so we can open a
-			// sysadmin chat without QEMU for now.
+			// Reuse an in-process provider for system chat.
 			if meta, ok := providers.ByID(providers.Default(), existing.ProviderID); ok && !providers.NeedsSandbox(meta) {
 				writeJSON(w, http.StatusOK, map[string]any{"sessionId": existing.ID})
 				return

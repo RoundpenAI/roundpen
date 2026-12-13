@@ -25,7 +25,11 @@ import (
 // ErrUnauthorized is returned when a Manager method is called without an actor.
 var ErrUnauthorized = errors.New("unauthorized")
 
-// BrowserCloser tears down a host-side browser sidecar for a sandbox.
+// ErrUnsupportedRuntime keeps stored instances separate from missing ones.
+// A missing instance can trigger automatic replacement and workspace cleanup.
+var ErrUnsupportedRuntime = errors.New("sandbox uses an unsupported runtime, archive its data before creating a Docker agent")
+
+// BrowserCloser releases browser sessions associated with a sandbox.
 type BrowserCloser interface {
 	CloseSandbox(id string)
 }
@@ -87,7 +91,7 @@ func WithTemplates(t *template.Service) ServiceOption {
 	return func(s *Service) { s.templates = t }
 }
 
-// WithBrowser attaches a host-side browser sidecar closer.
+// WithBrowser releases associated browser sessions when a sandbox stops.
 func WithBrowser(b BrowserCloser) ServiceOption {
 	return func(s *Service) { s.browser = b }
 }
@@ -105,6 +109,16 @@ func (s *Service) SetDefaults(image string, ttl time.Duration) {
 func (s *Service) Create(ctx context.Context, req CreateRequest) (*Sandbox, error) {
 	actor, err := requireActor(ctx)
 	if err != nil {
+		return nil, err
+	}
+	// Check caller-supplied values before template defaults overwrite them.
+	if err := validateAgentMetadata(req.Metadata); err != nil {
+		return nil, err
+	}
+	if err := template.ValidateAgentSlot(req.Env["ROUNDPEN_SLOT"], ""); err != nil {
+		return nil, err
+	}
+	if err := template.ValidateAgentRef(req.TemplateID); err != nil {
 		return nil, err
 	}
 	templateRef := req.TemplateID
@@ -146,9 +160,6 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (*Sandbox, erro
 			if resolved.Slot != "" {
 				req.Metadata["slot"] = resolved.Slot
 			}
-			if strings.EqualFold(resolved.Slot, "browser") || strings.EqualFold(resolved.Profile, "browser") {
-				useImageCmd = true
-			}
 		}
 	}
 	if image == "" {
@@ -156,6 +167,9 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (*Sandbox, erro
 	}
 	if image == "" {
 		image = s.defaultImage
+	}
+	if err := template.ValidateAgentRef(image); err != nil {
+		return nil, err
 	}
 	if templateRef == "" {
 		templateRef = image
@@ -330,6 +344,23 @@ func (s *Service) load(ctx context.Context, id string) (*Sandbox, error) {
 	return sb, nil
 }
 
+func validateAgentMetadata(metadata map[string]string) error {
+	if engine := strings.TrimSpace(metadata["engine"]); engine != "" && !strings.EqualFold(engine, "docker") {
+		return ErrUnsupportedRuntime
+	}
+	if err := template.ValidateAgentSlot(metadata["slot"], metadata["profile"]); err != nil {
+		return err
+	}
+	return template.ValidateAgentRef(metadata["templateID"])
+}
+
+// The retired backend stored the sandbox ID itself as its engine ID. Guard
+// this case even for historical records with no slot and a custom disk name.
+func supportedInstance(sb *Sandbox) bool {
+	return (sb.ContainerID == "" || sb.ContainerID != sb.ID) &&
+		validateAgentMetadata(sb.Metadata) == nil && template.ValidateAgentRef(sb.Image) == nil
+}
+
 func authorize(ctx context.Context, sb *Sandbox) error {
 	a, err := requireActor(ctx)
 	if err != nil {
@@ -337,6 +368,9 @@ func authorize(ctx context.Context, sb *Sandbox) error {
 	}
 	if !a.CanAccess(sb.Owner) {
 		return ErrNotFound
+	}
+	if !supportedInstance(sb) {
+		return ErrUnsupportedRuntime
 	}
 	return nil
 }
@@ -372,7 +406,7 @@ func (s *Service) List(ctx context.Context, filter ListFilter) ([]*Sandbox, erro
 	}
 	out := make([]*Sandbox, 0, len(list))
 	for _, sb := range list {
-		if !admin && sb.Owner != owner {
+		if (!admin && sb.Owner != owner) || !supportedInstance(sb) {
 			continue
 		}
 		fillDefaultName(sb)
@@ -425,7 +459,7 @@ func (s *Service) Resolve(ctx context.Context, req ResolveRequest) (*Sandbox, er
 		return nil, listErr
 	}
 	for _, cand := range list {
-		if !admin && cand.Owner != owner {
+		if (!admin && cand.Owner != owner) || !supportedInstance(cand) {
 			continue
 		}
 		fillDefaultName(cand)
@@ -819,11 +853,14 @@ func (s *Service) AttachTerminal(ctx context.Context, id, sessionKey string, opt
 }
 
 func (s *Service) ResizeTerminal(ctx context.Context, id, sessionKey string, rows, cols uint16) error {
+	if _, err := s.load(ctx, id); err != nil {
+		return err
+	}
 	return s.backend.ResizePTY(ctx, id, sessionKey, rows, cols)
 }
 
 func (s *Service) AttachExec(ctx context.Context, id string, opts AttachExecOpts, stdin io.Reader, stdout, stderr io.Writer) error {
-	sb, err := s.store.Get(ctx, id)
+	sb, err := s.load(ctx, id)
 	if err != nil {
 		return err
 	}

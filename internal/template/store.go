@@ -52,8 +52,8 @@ func (s *Store) SeedBuiltin(ctx context.Context, backend, defaultImage string) e
 }
 
 func (s *Store) upsertSeed(ctx context.Context, e seedEntry) error {
-	if e.Slot == "" {
-		e.Slot = SlotFromProfile(e.Profile)
+	if err := validateStoredTemplate(e.Namespace, e.Name, e.Slot, e.Profile, e.ArtifactRef); err != nil {
+		return err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -197,6 +197,9 @@ func (s *Store) List(ctx context.Context) ([]Record, error) {
 	var out []Record
 	for rows.Next() {
 		rec, err := scanRecord(rows)
+		if errors.Is(err, ErrUnsupportedTemplate) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -210,10 +213,10 @@ func (s *Store) ResolveByTag(ctx context.Context, ref ParsedRef) (Resolved, erro
 	row := s.db.QueryRowContext(ctx, `
 		SELECT t.id, t.namespace, t.name, t.profile, t.slot,
 			b.id, b.artifact_ref, b.cpu_count, b.memory_mb, b.disk_size_mb,
-			b.start_cmd, b.snapshot
+			b.start_cmd, b.snapshot, b.status
 		FROM templates t
-		JOIN template_tags tg ON tg.template_id=t.id AND tg.tag=$3
-		JOIN template_builds b ON b.id=tg.build_id AND b.status='ready'
+		LEFT JOIN template_tags tg ON tg.template_id=t.id AND tg.tag=$3
+		LEFT JOIN template_builds b ON b.id=tg.build_id
 		WHERE t.namespace=$1 AND t.name=$2`,
 		ref.Namespace, ref.Name, ref.Tag)
 	return scanResolved(row, ref)
@@ -224,10 +227,10 @@ func (s *Store) ResolveByBuildID(ctx context.Context, buildID string) (Resolved,
 	row := s.db.QueryRowContext(ctx, `
 		SELECT t.id, t.namespace, t.name, t.profile, t.slot,
 			b.id, b.artifact_ref, b.cpu_count, b.memory_mb, b.disk_size_mb,
-			b.start_cmd, b.snapshot
+			b.start_cmd, b.snapshot, b.status
 		FROM template_builds b
 		JOIN templates t ON t.id=b.template_id
-		WHERE b.id=$1 AND b.status='ready'`, buildID)
+		WHERE b.id=$1`, buildID)
 	return scanResolved(row, ParsedRef{BuildID: buildID})
 }
 
@@ -246,17 +249,25 @@ type rowScanner interface {
 func scanResolved(row rowScanner, ref ParsedRef) (Resolved, error) {
 	var (
 		tplID, ns, name, profile, slot string
-		buildID, artifact              string
-		cpu, mem, disk                 int
+		buildID, artifact, status      sql.NullString
+		cpu, mem, disk                 sql.NullInt64
 		startCmd                       sql.NullString
-		snapshot                       bool
+		snapshot                       sql.NullBool
 	)
-	err := row.Scan(&tplID, &ns, &name, &profile, &slot, &buildID, &artifact, &cpu, &mem, &disk, &startCmd, &snapshot)
+	err := row.Scan(&tplID, &ns, &name, &profile, &slot, &buildID, &artifact, &cpu, &mem, &disk, &startCmd, &snapshot, &status)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Resolved{}, ErrNotFound
 	}
 	if err != nil {
 		return Resolved{}, err
+	}
+	// Check slot even for missing tags and unfinished builds. Treating them as
+	// unknown would let the legacy raw-image fallback pull a retired template.
+	if err := validateStoredTemplate(ns, name, slot, profile, artifact.String); err != nil {
+		return Resolved{}, err
+	}
+	if status.String != string(BuildReady) {
+		return Resolved{}, ErrNotFound
 	}
 	alias := DisplayName(ns, name)
 	if ref.Tag != "" && ref.Tag != DefaultTag {
@@ -265,25 +276,18 @@ func scanResolved(row rowScanner, ref ParsedRef) (Resolved, error) {
 	if ref.BuildID != "" {
 		alias = ref.BuildID
 	}
-	if slot == "" {
-		if strings.EqualFold(profile, "browser") {
-			slot = "browser"
-		} else {
-			slot = "agent"
-		}
-	}
 	res := Resolved{
 		TemplateID:  tplID,
-		BuildID:     buildID,
+		BuildID:     buildID.String,
 		Alias:       alias,
-		Image:       artifact,
+		Image:       artifact.String,
 		Profile:     profile,
-		Slot:        slot,
-		CPUCount:    cpu,
-		MemoryMB:    mem,
-		DiskSizeMB:  disk,
-		Snapshot:    snapshot,
-		UseImageCmd: snapshot,
+		Slot:        "agent",
+		CPUCount:    int(cpu.Int64),
+		MemoryMB:    int(mem.Int64),
+		DiskSizeMB:  int(disk.Int64),
+		Snapshot:    snapshot.Bool,
+		UseImageCmd: snapshot.Bool,
 	}
 	if startCmd.Valid {
 		res.StartCmd = startCmd.String
@@ -307,9 +311,10 @@ func scanRecord(row rowScanner) (Record, error) {
 	if err != nil {
 		return Record{}, err
 	}
-	if rec.Slot == "" {
-		rec.Slot = SlotFromProfile(rec.Profile)
+	if err := validateStoredTemplate(rec.Namespace, rec.Name, rec.Slot, rec.Profile, artifact.String); err != nil {
+		return Record{}, err
 	}
+	rec.Slot = "agent"
 	if buildID.Valid {
 		rec.BuildID = buildID.String
 	}
@@ -352,7 +357,6 @@ func scanRecord(row rowScanner) (Record, error) {
 
 func builtinEntries(backend, defaultImage string) []seedEntry {
 	agentArtifact := getenv("ROUNDPEN_AGENT_IMAGE", config.DefaultAgentImage)
-	browserArtifact := getenv("ROUNDPEN_BROWSER_IMAGE", "images/browser-qemu/out/browser.qcow2")
 	return []seedEntry{
 		{
 			Namespace: DefaultNamespace, Name: "base",
@@ -378,13 +382,6 @@ func builtinEntries(backend, defaultImage string) []seedEntry {
 			Profile:     "dev", Slot: "agent",
 			ArtifactRef: agentArtifact, BaseImage: "ubuntu:22.04",
 			CPUCount: 2, MemoryMB: 2048, DiskSizeMB: 10240, Public: true,
-		},
-		{
-			Namespace: DefaultNamespace, Name: "browser-desktop",
-			Description: "XFCE + Chrome browser VM (QEMU qcow2; CDP :9222)",
-			Profile:     "browser", Slot: "browser",
-			ArtifactRef: browserArtifact, BaseImage: browserArtifact,
-			CPUCount: 2, MemoryMB: 4096, DiskSizeMB: 20480, Public: true,
 		},
 	}
 }

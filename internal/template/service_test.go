@@ -56,7 +56,7 @@ func TestService_List(t *testing.T) {
 		t.Fatal(err)
 	}
 	list, err := svc.List(ctx)
-	if err != nil || len(list) < 5 {
+	if err != nil || len(list) < 4 {
 		t.Fatalf("list: err=%v len=%d", err, len(list))
 	}
 }

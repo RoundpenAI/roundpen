@@ -105,7 +105,7 @@ func (h *Handler) terminal(w http.ResponseWriter, r *http.Request) {
 
 	if len(first) > 0 {
 		if strings.HasPrefix(string(first), `{"rows"`) {
-			h.handleResize(id, sessionKey, first)
+			h.handleResize(ctx, id, sessionKey, first)
 		} else {
 			_, _ = stdinW.Write(first)
 		}
@@ -137,7 +137,7 @@ func (h *Handler) terminal(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = conn.SetReadDeadline(time.Now().Add(60 * time.Second))
 		if mt == websocket.TextMessage && strings.HasPrefix(string(data), `{"rows"`) {
-			h.handleResize(id, sessionKey, data)
+			h.handleResize(ctx, id, sessionKey, data)
 			continue
 		}
 		if _, err := stdinW.Write(data); err != nil {
@@ -147,7 +147,7 @@ func (h *Handler) terminal(w http.ResponseWriter, r *http.Request) {
 	<-errCh
 }
 
-func (h *Handler) handleResize(sandboxID, sessionKey string, data []byte) {
+func (h *Handler) handleResize(ctx context.Context, sandboxID, sessionKey string, data []byte) {
 	var sz struct {
 		Rows uint16 `json:"rows"`
 		Cols uint16 `json:"cols"`
@@ -155,5 +155,5 @@ func (h *Handler) handleResize(sandboxID, sessionKey string, data []byte) {
 	if json.Unmarshal(data, &sz) != nil || sz.Rows == 0 || sz.Cols == 0 {
 		return
 	}
-	_ = h.Manager.ResizeTerminal(context.Background(), sandboxID, sessionKey, sz.Rows, sz.Cols)
+	_ = h.Manager.ResizeTerminal(ctx, sandboxID, sessionKey, sz.Rows, sz.Cols)
 }

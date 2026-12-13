@@ -1,4 +1,4 @@
-// Package template manages environment image templates (slot=agent|browser|mobile).
+// Package template manages OCI agent templates.
 package template
 
 import "time"
@@ -27,7 +27,7 @@ type Record struct {
 	Name          string
 	Description   string
 	Profile       string
-	Slot          string // agent | browser | mobile
+	Slot          string // agent
 	Public        bool
 	CPUCount      int
 	MemoryMB      int
@@ -52,7 +52,7 @@ type Resolved struct {
 	Alias       string // user-facing ref, e.g. host or default/python
 	Image       string // artifact_ref passed to backend
 	Profile     string
-	Slot        string // agent | browser | mobile
+	Slot        string // agent
 	CPUCount    int
 	MemoryMB    int
 	DiskSizeMB  int

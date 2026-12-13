@@ -40,11 +40,8 @@ func DecodeAppSettings(raw []byte, fallback AppSettings) (AppSettings, error) {
 	if _, ok := keys["kanikoRegistryMirrors"]; !ok {
 		out.KanikoRegistryMirrors = fallback.KanikoRegistryMirrors
 	}
-	if _, ok := keys["cdpProvider"]; !ok {
-		out.CDPProvider = fallback.CDPProvider
-		out.CDPEndpoint = fallback.CDPEndpoint
-		out.CDPToken = fallback.CDPToken
-		out.CDPPort = fallback.CDPPort
+	if _, ok := keys["cdpToken"]; !ok && out.CDPEndpoint != fallback.CDPEndpoint {
+		out.CDPToken = ""
 	}
 	return out, nil
 }

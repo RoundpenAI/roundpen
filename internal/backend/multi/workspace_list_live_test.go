@@ -16,7 +16,8 @@ func TestLiveListWorkspaceDir(t *testing.T) {
 	if id == "" {
 		t.Skip("set ROUNDPEN_TEST_SANDBOX_ID=<sandbox id> to run")
 	}
-	b := New(Options{DisableQEMU: true})
+	b := New(Options{})
+	defer b.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 

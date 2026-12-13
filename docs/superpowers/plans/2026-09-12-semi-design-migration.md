@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Replace the Roundpen `web/` console UI (Tailwind + DaisyUI) with Semi Design official components in one delivery, including theme toggle, zh_CN locale wiring, AI chat components, Tree file browser, and Semi shells around terminal/VNC.
+**Goal:** Replace the Roundpen `web/` console UI (Tailwind + DaisyUI) with Semi Design official components in one delivery, including theme toggle, zh_CN locale wiring, AI chat components, Tree file browser, and Semi shells around terminal and browser panel.
 
 **Architecture:** Install React-19 Semi packages (`@douyinfe/semi-ui-19`, `@douyinfe/semi-icons`), wrap the app in `ConfigProvider` + UI preference (theme/locale), rewrite every page/shell to Semi primitives, add a pure data adapter from ACP/`AgentMessage` to Semi `AIChatDialogue` messages, then delete DaisyUI/Tailwind. Intermediate commits may still list Daisy in `package.json` until the final cleanup task; no new Daisy classes after a file is migrated.
 
@@ -575,7 +575,6 @@ git commit -m "feat(web): Semi AssistantLayout shell"
 - `web/src/pages/SettingsPage.tsx`
 - `web/src/pages/TemplatesPage.tsx`
 - `web/src/pages/SandboxesPage.tsx`
-- `web/src/pages/BrowserPage.tsx`
 - `web/src/pages/AssistantCreatePage.tsx`
 - `web/src/pages/AssistantDetailPage.tsx`
 - `web/src/components/SetupWorkstation.tsx`
@@ -589,9 +588,9 @@ Replace selects/inputs/buttons with Semi `Form`/`Select`/`Input`/`Button`/`Tabs`
 
 `Table` for lists, `Modal` for create/edit/build, `Popconfirm` for destructive actions, `Tag` for status.
 
-- [ ] **Step 3: Migrate BrowserPage chrome**
+- [ ] **Step 3. Migrate the chat browser panel**
 
-Keep VNC/screenshot behavior; toolbar → Semi `Button`/`Spin`/`Banner`.
+Keep the screenshot and input controls. Use Semi `Button`, `Spin` and `Banner` for the toolbar.
 
 - [ ] **Step 4: Migrate AssistantCreatePage + SetupWorkstation + AssistantDetailPage**
 
@@ -786,7 +785,7 @@ git commit -m "feat(web): chat UI on Semi AIChatDialogue and AIChatInput"
 
 ---
 
-### Task 10: FileTree → Semi Tree; Workbench/Terminal/VNC shells
+### Task 10: FileTree → Semi Tree; Workbench/Terminal and browser panel shells
 
 **Files:**
 - Modify: `web/src/components/FileTree.tsx`
@@ -803,7 +802,7 @@ Refresh: Semi `Button` + `IconRefresh`.
 
 - [ ] **Step 2: TerminalPane / AgentBrowserPanel chrome**
 
-Keep xterm and noVNC. Wrap headers/toolbars in Semi `Button`/`Spin`/`Typography`/`Tabs`. Remove Daisy `btn` classes.
+Keep xterm and the CDP screenshot panel. Wrap headers/toolbars in Semi `Button`/`Spin`/`Typography`/`Tabs`. Remove Daisy `btn` classes.
 
 - [ ] **Step 3: WorkbenchPage layout**
 
@@ -814,7 +813,7 @@ Semi `Layout`/`Tabs`/`Card` for panes; compose FileTree + Terminal + editor/prev
 ```bash
 cd web && npm run build
 git add web/src/components/FileTree.tsx web/src/components/TerminalPane.tsx web/src/components/AgentBrowserPanel.tsx web/src/pages/WorkbenchPage.tsx
-git commit -m "feat(web): Semi Tree and workbench/terminal/VNC chrome"
+git commit -m "feat(web): Semi Tree and workbench/terminal and browser panel chrome"
 ```
 
 ---
@@ -906,7 +905,6 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: resolve(root, 'index.html'),
-        vnc: resolve(root, 'vnc.html'),
       },
     },
   },
@@ -959,7 +957,7 @@ Fix failures by adjusting selectors — prefer `getByRole` / `getByLabel` / `dat
 1. No Daisy/Tailwind in `web/package.json`
 2. Theme toggle flips dark/light and survives refresh
 3. Default Semi zh_CN strings on components (DatePicker etc. if present)
-4. Chat uses AIChatDialogue + AIChatInput; files use Tree; terminal/VNC have Semi chrome
+4. Chat uses AIChatDialogue + AIChatInput; files use Tree; terminal and browser panel have Semi chrome
 5. Login → assistant → send message path works
 
 - [ ] **Step 5: Final commit if e2e fixes remain**
@@ -982,7 +980,7 @@ git commit -m "test(web): align e2e with Semi Design UI"
 | Standard pages Semi | Task 7 |
 | AIChatDialogue + AIChatInput + adapter | Tasks 8–9 |
 | Tree file browser | Task 10 |
-| Terminal/VNC shells | Task 10 |
+| Terminal and browser panel shells | Task 10 |
 | Remove Daisy/Tailwind | Task 11 |
 | E2E + acceptance | Task 12 |
 | MCP config | Already committed in `.cursor/mcp.json` |

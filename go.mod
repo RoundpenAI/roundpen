@@ -3,10 +3,9 @@ module github.com/RoundpenAI/roundpen
 go 1.26
 
 require (
-	github.com/coder/acp-go-sdk v0.13.5
 	github.com/chromedp/cdproto v0.0.0-20260714215040-dc233986426f
 	github.com/chromedp/chromedp v0.16.0
-	github.com/creack/pty v1.1.24
+	github.com/coder/acp-go-sdk v0.13.5
 	github.com/docker/cli v27.5.1+incompatible
 	github.com/docker/docker v25.0.6+incompatible
 	github.com/google/uuid v1.6.0

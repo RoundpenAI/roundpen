@@ -4,7 +4,6 @@ import (
 	"context"
 	"strings"
 
-	"github.com/RoundpenAI/roundpen/internal/backend/qemu"
 	"github.com/RoundpenAI/roundpen/internal/config"
 )
 
@@ -26,13 +25,15 @@ type Snapshot struct {
 	Setup       []SetupStep `json:"setup,omitempty"`
 }
 
-// Probe inspects the host for Docker (Agent) and QEMU (Browser) readiness.
+// Probe checks Docker readiness and external browser configuration.
 type Probe struct {
 	Cfg         *config.Config
 	DockerReady bool
 	DockerErr   string
 	// DockerCheck re-pings Docker live; when set it takes precedence over DockerReady.
 	DockerCheck func() bool
+	// BrowserConfigured reads live settings under the configuration owner's lock.
+	BrowserConfigured func() bool
 	// HasImage reports whether an OCI image ref is already present locally.
 	HasImage func(ctx context.Context, ref string) bool
 }
@@ -45,17 +46,10 @@ func (p *Probe) cfg() *config.Config {
 }
 
 func (p *Probe) agentImage() string {
-	if v := strings.TrimSpace(p.cfg().AgentImage); v != "" {
+	if v := strings.TrimSpace(p.cfg().AgentImage); v != "" && !config.IsLegacyDiskImage(v) {
 		return v
 	}
 	return config.DefaultAgentImage
-}
-
-func (p *Probe) browserImage() string {
-	if v := strings.TrimSpace(p.cfg().BrowserImage); v != "" {
-		return v
-	}
-	return "images/browser-qemu/out/browser.qcow2"
 }
 
 // Snapshot builds a live Agent (Docker) readiness report.
@@ -128,33 +122,22 @@ func (p *Probe) RequireAgent(engine string) error {
 	}
 }
 
-// RequireBrowser returns NotReady when QEMU cannot run the Browser slot.
+// RequireBrowser checks configuration only. CDP connectivity is tested on use.
 func (p *Probe) RequireBrowser() error {
-	var missing []string
-	var setup []SetupStep
-	if err := qemu.BinariesAvailable(); err != nil {
-		missing = append(missing, "QEMU binaries (qemu-system-x86_64, qemu-img)")
-		setup = append(setup, SetupStep{
-			Title:   "Install QEMU",
-			Detail:  err.Error(),
-			Command: "sudo apt install qemu-system-x86 qemu-utils",
-		})
+	configured := func() bool { return config.BrowserConfigured(p.cfg()) }
+	if p != nil && p.BrowserConfigured != nil {
+		configured = p.BrowserConfigured
 	}
-	if err := qemu.ValidateImage(p.browserImage()); err != nil {
-		missing = append(missing, "browser qcow2 image")
-		setup = append(setup, SetupStep{
-			Title:   "Build the Browser VM image",
-			Detail:  err.Error(),
-			Command: "make browser-image",
-		})
-	}
-	if len(missing) == 0 {
+	if configured() {
 		return nil
 	}
 	return &NotReady{
-		Engine:  EngineQEMU,
-		Message: "QEMU needs setup: " + strings.Join(missing, "; "),
-		Setup:   setup,
+		Engine:  "cdp",
+		Message: "Browser service is not configured",
+		Setup: []SetupStep{{
+			Title:  "Connect Docker Browserless or a remote browser service",
+			Detail: "Enter the CDP endpoint in Browser settings.",
+		}},
 	}
 }
 

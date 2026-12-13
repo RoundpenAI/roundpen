@@ -8,20 +8,33 @@ import (
 )
 
 func TestNormalizeAndEngineOfImage(t *testing.T) {
-	if NormalizeEngine("QEMU") != EngineQEMU {
-		t.Fatal("qemu")
-	}
-	if NormalizeEngine("docker") != EngineDocker {
+	if NormalizeEngine(" Docker ") != EngineDocker {
 		t.Fatal("docker")
 	}
 	if NormalizeEngine("kern") != "" {
 		t.Fatal("kern must be removed")
 	}
-	if EngineOfImage("images/x.qcow2") != EngineQEMU {
-		t.Fatal("qcow2")
+	if EngineOfImage("images/x.QCOW2") != "" {
+		t.Fatal("legacy disk must not map to Docker")
 	}
 	if EngineOfImage("python:3.12") != EngineDocker {
 		t.Fatal("oci")
+	}
+}
+
+func TestRequireBrowser(t *testing.T) {
+	p := &Probe{}
+	n := AsNotReady(p.RequireBrowser())
+	if n == nil || n.Engine != "cdp" || len(n.Setup) != 1 || n.Setup[0].Command != "" {
+		t.Fatalf("expected browser configuration instructions, got %+v", n)
+	}
+	p.Cfg = &config.Config{CDP: config.CDPConfig{Provider: "remote", Endpoint: "wss://browser.example.test"}}
+	if err := p.RequireBrowser(); err != nil {
+		t.Fatal(err)
+	}
+	p.BrowserConfigured = func() bool { return false }
+	if err := p.RequireBrowser(); err == nil {
+		t.Fatal("live browser settings must take precedence")
 	}
 }
 

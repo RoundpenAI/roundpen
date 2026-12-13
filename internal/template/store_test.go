@@ -98,7 +98,7 @@ func TestStore_ListAndRecordSpawn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list) < 5 {
+	if len(list) < 4 {
 		t.Fatalf("expected seeded templates, got %d", len(list))
 	}
 	if err := store.RecordSpawn(ctx, list[0].TemplateID); err != nil {

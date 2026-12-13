@@ -173,9 +173,8 @@ export function TemplateDetailDialog({
   const profileOptions = [
     { value: 'shell', label: 'shell — workspace + terminal' },
     { value: 'dev', label: 'dev — shell + ports' },
-    { value: 'browser', label: 'browser — dev + Chrome / MCP tools' },
   ]
-  if (profile && !['shell', 'dev', 'browser'].includes(profile)) {
+  if (profile && !profileOptions.some((option) => option.value === profile)) {
     profileOptions.push({ value: profile, label: profile })
   }
 

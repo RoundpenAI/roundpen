@@ -11,8 +11,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/RoundpenAI/roundpen/internal/api/auth"
 	"github.com/RoundpenAI/roundpen/internal/sandbox"
+	"github.com/RoundpenAI/roundpen/internal/storage"
 )
 
 type fakeEngine struct {
@@ -114,8 +117,8 @@ func TestHandler_navigateAndSnapshot(t *testing.T) {
 	hub.newEngine = func(string, int, int) (Engine, error) { return eng, nil }
 
 	sb := &sandbox.Sandbox{
-		ID: "sb-1", Name: "cursor-browser", Category: "Browser",
-		Status: sandbox.StatusRunning, Metadata: map[string]string{"profile": "browser"},
+		ID: "sb-1", Name: "cursor", Category: "Agent",
+		Status: sandbox.StatusRunning, Metadata: map[string]string{"profile": "agent"},
 	}
 	h := &Handler{Sandboxes: &stubView{sb: sb}, Hub: hub}
 	mux := http.NewServeMux()
@@ -140,7 +143,7 @@ func TestHandler_navigateAndSnapshot(t *testing.T) {
 		t.Fatalf("file url status=%d body=%s", rec.Code, rec.Body.String())
 	}
 
-	req = httptest.NewRequest(http.MethodGet, "/v1/browser", nil)
+	req = httptest.NewRequest(http.MethodGet, "/v1/browser?category=Agent", nil)
 	rec = httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -161,7 +164,7 @@ func TestHandler_navigateAndSnapshot(t *testing.T) {
 		t.Fatalf("missing tools: %s", rec.Body.String())
 	}
 
-	req = httptest.NewRequest(http.MethodPost, "/v1/browser/mcp", strings.NewReader(
+	req = httptest.NewRequest(http.MethodPost, "/v1/browser/mcp?name=cursor", strings.NewReader(
 		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"browser_click","arguments":{"ref":"e1"}}}`))
 	rec = httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
@@ -181,5 +184,64 @@ func TestHandler_navigateAndSnapshot(t *testing.T) {
 	png, _ := io.ReadAll(rec.Body)
 	if len(png) < 4 {
 		t.Fatal("empty png")
+	}
+}
+
+func TestDefaultBrowserRequiresDistinctUsers(t *testing.T) {
+	hub := NewHub(t.TempDir(), nil)
+	defer hub.Close()
+	hub.newEngine = func(string, int, int) (Engine, error) { return &fakeEngine{}, nil }
+	h := &Handler{Hub: hub}
+	mux := http.NewServeMux()
+	h.Mount(mux)
+	request := func(user *storage.User, method, path, body string, want int) string {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		if user != nil {
+			req = req.WithContext(auth.WithUser(req.Context(), user))
+		}
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("%s: status=%d %s", path, rec.Code, rec.Body.String())
+		}
+		return rec.Body.String()
+	}
+	alice := &storage.User{Username: "alice", CreatedAt: time.Unix(1, 0)}
+	bob := &storage.User{Username: "bob", CreatedAt: time.Unix(1, 0)}
+	recreated := &storage.User{Username: "alice", CreatedAt: time.Unix(2, 0)}
+	request(nil, "GET", "/v1/browser", "", http.StatusUnauthorized)
+	request(nil, "POST", "/v1/browser/mcp", "", http.StatusUnauthorized)
+	request(alice, "POST", "/v1/browser/navigate", `{"url":"https://alice.example"}`, http.StatusOK)
+	status := request(alice, "GET", "/v1/browser", "", http.StatusOK)
+	if !strings.Contains(status, "alice.example") || !strings.Contains(status, `"mcp":"/v1/browser/mcp"`) || strings.Contains(status, "sandboxID") {
+		t.Fatalf("unexpected status %s", status)
+	}
+	for _, user := range []*storage.User{bob, recreated} {
+		status := request(user, "GET", "/v1/browser", "", http.StatusOK)
+		if !strings.Contains(status, `"attached":false`) || strings.Contains(status, "alice.example") {
+			t.Fatalf("shared default session %s", status)
+		}
+	}
+	request(alice, "POST", "/v1/browser/mcp",
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"browser_navigate","arguments":{"url":"https://mcp.example"}}}`, http.StatusOK)
+	status = request(alice, "GET", "/v1/browser", "", http.StatusOK)
+	if !strings.Contains(status, "mcp.example") {
+		t.Fatalf("REST and MCP did not share the account's session: %s", status)
+	}
+	request(alice, "GET", "/v1/browser?name=someone-else", "", http.StatusNotFound)
+}
+
+func TestUnconfiguredBrowserService(t *testing.T) {
+	hub := NewHub(t.TempDir(), nil)
+	defer hub.Close()
+	mux := http.NewServeMux()
+	(&Handler{Hub: hub}).Mount(mux)
+	user := &storage.User{Username: "alice", CreatedAt: time.Unix(1, 0)}
+	req := httptest.NewRequestWithContext(auth.WithUser(t.Context(), user), "GET", "/v1/browser/screenshot", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "Browserless") {
+		t.Fatalf("status=%d %s", rec.Code, rec.Body.String())
 	}
 }

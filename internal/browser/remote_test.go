@@ -1,137 +1,253 @@
 package browser
 
 import (
-	"bytes"
 	"context"
-	"io"
+	"errors"
+	"fmt"
 	"net"
-	"strconv"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
-	"github.com/RoundpenAI/roundpen/internal/authz"
+	"github.com/RoundpenAI/roundpen/internal/config"
+	"github.com/RoundpenAI/roundpen/internal/policy"
+	"github.com/gorilla/websocket"
 )
 
-type scriptDial struct {
-	body string
-}
-
-func (s *scriptDial) Dial(context.Context, string, int) (net.Conn, error) {
-	a, b := net.Pipe()
-	go func() {
-		defer b.Close()
-		buf := make([]byte, 256)
-		n, _ := b.Read(buf)
-		for n > 0 && !bytes.Contains(buf[:n], []byte("\r\n\r\n")) {
-			more, err := b.Read(buf[n:])
-			if err != nil {
-				break
+func TestRemoteWebSocketTokenAndRedaction(t *testing.T) {
+	const token = "secret +/=?"
+	requests := make(chan string, 4)
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests <- r.RequestURI
+		http.Error(w, token, http.StatusUnauthorized)
+	}))
+	defer s.Close()
+	h := NewHub(t.TempDir(), nil)
+	defer h.Close()
+	h.SetConfig(&config.Config{CDP: config.CDPConfig{
+		Endpoint: "ws" + strings.TrimPrefix(s.URL, "http") + "/chrome?z=a%20b&launch=%7B%7D",
+		Token:    token,
+	}})
+	for range 2 {
+		_, err := h.Ensure(t.Context(), "a")
+		if err == nil || strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "/chrome") {
+			t.Fatalf("expected sanitized WebSocket failure, got %v", err)
+		}
+		select {
+		case got := <-requests:
+			if want := "/chrome?z=a%20b&launch=%7B%7D&token=secret+%2B%2F%3D%3F"; got != want {
+				t.Fatalf("unexpected request path %q", got)
 			}
-			n += more
+		default:
+			t.Fatal("did not dial the WebSocket endpoint")
 		}
-		if s.body != "" {
-			_, _ = io.WriteString(b, s.body)
+	}
+}
+
+func TestDiscovery(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/prefix/json/version" || r.URL.Query().Get("token") != "secret" {
+			t.Error("unexpected discovery request")
 		}
-	}()
-	return a, nil
-}
-
-func TestProbeGuestCDP(t *testing.T) {
-	ok := &scriptDial{body: "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{\"Browser\":\"Chrome\",\"webSocketDebuggerUrl\":\"ws://127.0.0.1:9333/devtools/browser/x\"}"}
-	if err := probeGuestCDP(t.Context(), ok, "sb", 9222); err != nil {
-		t.Fatal(err)
+		fmt.Fprint(w, `{"webSocketDebuggerUrl":"ws://other.example/devtools/browser/test"}`)
+	}))
+	defer s.Close()
+	got, err := debuggerURL(t.Context(), config.CDPConfig{Endpoint: s.URL + "/prefix", Token: "secret"})
+	want := "ws" + strings.TrimPrefix(s.URL, "http") + "/devtools/browser/test?token=secret"
+	if err != nil || got != want {
+		t.Fatalf("unexpected debugger URL %q, %v", got, err)
 	}
-	empty := &scriptDial{body: ""}
-	err := probeGuestCDP(t.Context(), empty, "sb", 9222)
-	if err == nil || !cdpRetryable(err) {
-		t.Fatalf("empty: %v", err)
+	got, err = discoveredURL(&url.URL{Scheme: "https", Host: "cdp.example:9443"}, "ws://127.0.0.1:9222/devtools/browser/abc", "key")
+	if err != nil || got != "wss://cdp.example:9443/devtools/browser/abc?token=key" {
+		t.Fatalf("HTTPS discovery did not retain its secure origin: %q, %v", got, err)
 	}
 }
 
-func TestCDPRetryableEmptyChrome(t *testing.T) {
-	if !cdpRetryable(errChromeDown()) {
-		t.Fatal("expected retry")
+func TestDiscoveryRejectsRedirect(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/json/version" {
+			t.Error("followed redirect")
+		}
+		http.Redirect(w, r, "/redirect?token=secret", http.StatusFound)
+	}))
+	defer s.Close()
+	_, err := debuggerURL(t.Context(), config.CDPConfig{Endpoint: s.URL, Token: "secret"})
+	if err == nil || strings.Contains(err.Error(), "secret") {
+		t.Fatalf("redirect accepted or leaked a secret: %v", err)
 	}
 }
 
-func TestProbeGuestCDPKeepAlive(t *testing.T) {
-	body := `{"Browser":"Chrome","webSocketDebuggerUrl":"ws://127.0.0.1:9333/devtools/browser/x"}`
-	ok := &holdDial{body: "HTTP/1.1 200 OK\r\nContent-Length: " + strconv.Itoa(len(body)) + "\r\n\r\n" + body}
-	if err := probeGuestCDP(t.Context(), ok, "sb", 9222); err != nil {
-		t.Fatal(err)
+func TestDiscoveryCancellation(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	defer s.Close()
+	h := NewHub(t.TempDir(), nil)
+	defer h.Close()
+	h.SetConfig(&config.Config{CDP: config.CDPConfig{Endpoint: s.URL, Token: "secret"}})
+	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
+	defer cancel()
+	if _, err := h.Ensure(ctx, "a"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected a deadline, got %v", err)
 	}
 }
 
-// holdDial writes a complete HTTP response and leaves the connection open,
-// like Chrome DevTools on :9333.
-type holdDial struct {
-	body string
-}
-
-func (s *holdDial) Dial(context.Context, string, int) (net.Conn, error) {
-	a, b := net.Pipe()
-	go func() {
-		buf := make([]byte, 256)
-		n, _ := b.Read(buf)
-		for n > 0 && !bytes.Contains(buf[:n], []byte("\r\n\r\n")) {
-			more, err := b.Read(buf[n:])
-			if err != nil {
-				_ = b.Close()
+func TestStalledRemoteBrowser(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upgrader := websocket.Upgrader{}
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.Close()
+		_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+		for {
+			if _, _, err := conn.ReadMessage(); err != nil {
 				return
 			}
-			n += more
 		}
-		_, _ = io.WriteString(b, s.body)
-		// keep b open until the client closes
-		_, _ = io.Copy(io.Discard, b)
-	}()
-	return a, nil
-}
-
-func errChromeDown() error {
-	return probeGuestCDP(context.Background(), &scriptDial{body: ""}, "sb", 9222)
-}
-
-type actorDial struct {
-	up     net.Conn
-	called chan context.Context
-}
-
-func (d actorDial) Dial(ctx context.Context, _ string, _ int) (net.Conn, error) {
-	d.called <- ctx
-	return d.up, nil
-}
-
-func TestCDPProxyPreservesActorAndCancelsStreams(t *testing.T) {
-	actor := authz.Actor{Username: "alice"}
-	req, cancelReq := context.WithCancel(authz.WithActor(t.Context(), actor))
-	proxy, stop := cdpProxyContext(req)
-	defer stop()
-	cancelReq()
-	client, browser := net.Pipe()
-	defer browser.Close()
-	up, guest := net.Pipe()
-	defer guest.Close()
-	d := actorDial{up: up, called: make(chan context.Context, 1)}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		proxyCDPConn(proxy, d, "sb", 9222, client)
-	}()
-	ctx := <-d.called
-	if got, ok := authz.From(ctx); !ok || got != actor || ctx.Err() != nil {
-		t.Fatalf("CDP dial actor=%v context=%v", got, ctx.Err())
+	}))
+	defer s.Close()
+	h := NewHub(t.TempDir(), nil)
+	defer h.Close()
+	h.SetConfig(&config.Config{CDP: config.CDPConfig{Endpoint: "ws" + strings.TrimPrefix(s.URL, "http")}})
+	ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := h.Ensure(ctx, "stalled")
+	if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > time.Second {
+		t.Fatalf("did not respect connection deadline: %v", err)
 	}
-	stop()
+}
+
+// Expose a real local Chrome through a token-protected WebSocket endpoint.
+// The test can terminate a single client without shutting down Chrome.
+func browserService(t *testing.T, host string) (config.CDPConfig, <-chan net.Conn) {
+	t.Helper()
+	ws, err := debuggerURL(t.Context(), config.CDPConfig{Endpoint: "http://" + host})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Scheme = "http"
+	proxy := httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
+		*r.Out.URL = *u
+		r.Out.Host = u.Host
+	}}
+	s := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/chrome" || r.URL.Query().Get("token") != "key" {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	clients := make(chan net.Conn, 4)
+	s.Config.ConnState = func(conn net.Conn, state http.ConnState) {
+		if state == http.StateHijacked {
+			clients <- conn
+		}
+	}
+	s.Start()
+	t.Cleanup(s.Close)
+	return config.CDPConfig{Endpoint: "ws" + strings.TrimPrefix(s.URL, "http") + "/chrome", Token: "key"}, clients
+}
+
+func TestRemoteChromeIsolation(t *testing.T) {
+	if !ChromeOnPATH() {
+		t.Skip("requires local Chromium or CHROME_PATH")
+	}
+	dir := t.TempDir()
+	chrome, err := newChromeEngine(dir, 1280, 800)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer chrome.Close()
+	active, err := os.ReadFile(filepath.Join(dir, "DevToolsActivePort"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := "127.0.0.1:" + strings.SplitN(string(active), "\n", 2)[0]
+	h := NewHub(t.TempDir(), nil)
+	defer h.Close()
+	cfg, clients := browserService(t, host)
+	h.SetConfig(&config.Config{CDP: cfg})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "<html><body>Test</body></html>")
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	open := func(id string) *Session {
+		t.Helper()
+		req, end := context.WithCancel(ctx)
+		sess, err := h.Ensure(req, AgentBrowserID(id))
+		end()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := sess.Engine.Navigate(ctx, server.URL); err != nil {
+			t.Fatal(err)
+		}
+		return sess
+	}
+	check := func(sess *Session, js, want string) {
+		t.Helper()
+		result, err := sess.Engine.Evaluate(ctx, js)
+		if err != nil || string(result) != want {
+			t.Fatalf("%s: got %s, %v; want %s", js, result, err, want)
+		}
+	}
+	const read = `[document.cookie, localStorage.getItem("value")]`
+	first := open("first")
+	check(first, `document.cookie = "id=first"; localStorage.setItem("value", "one"); true`, "true")
+	second := open("second")
+	check(second, read, `["",null]`)
+	check(first, read, `["id=first","one"]`)
+	h.CloseSandbox(first.SandboxID)
+	check(second, read, `["",null]`)
 	select {
-	case <-done:
-	case <-time.After(time.Second):
-		t.Fatal("CDP stream survived teardown")
+	case <-clients: // first session
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
 	}
-}
-
-func TestRemoteAllocationFailureCloses(t *testing.T) {
-	if _, err := newRemoteEngine("://invalid", 100, 100); err == nil {
-		t.Fatal("invalid remote endpoint accepted")
+	select {
+	case conn := <-clients:
+		_ = conn.Close()
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	select {
+	case <-second.lost:
+	case <-time.After(3 * time.Second):
+		t.Fatal("did not observe disconnect")
+	}
+	if h.StatusEx(second.SandboxID).Attached {
+		t.Fatal("disconnected session still attached")
+	}
+	next := open("second")
+	if next == second {
+		t.Fatal("reused disconnected session")
+	}
+	p := &policy.Profile{AssistantID: "helper", NetworkTier: policy.NetworkDevSites, NetworkAllowlist: []string{"127.0.0.1"}}
+	restricted := policy.WithProfile(ctx, p)
+	child, err := h.EnsureAgent(restricted, next.SandboxID, "second")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := child.Engine.Navigate(restricted, server.URL); err != nil {
+		t.Fatal(err)
+	}
+	if err := child.Engine.Navigate(restricted, "http://localhost/"); err == nil {
+		t.Fatal("allowed cross-host navigation")
 	}
 }

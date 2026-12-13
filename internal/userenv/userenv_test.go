@@ -50,23 +50,26 @@ func TestGatewayEnv(t *testing.T) {
 	}
 }
 
-func TestEnsureBrowserCreates(t *testing.T) {
+func TestEnsureAgentCreates(t *testing.T) {
 	ctx := authz.WithActor(context.Background(), authz.Actor{Username: "alice"})
 	boxes := &fakeSandboxes{}
 	svc := &Service{Store: &memSlots{}, Sandboxes: boxes}
 
-	sb, err := svc.EnsureBrowser(ctx, "alice")
+	sb, err := svc.EnsureAgent(ctx, "alice")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sb.Name != "browser-alice" || sb.Status != sandbox.StatusRunning {
+	if sb.Name != "agent-alice" || sb.Status != sandbox.StatusRunning {
 		t.Fatalf("got %+v", sb)
+	}
+	if sb.ID == "alice" || !boxes.lastCreate.AccountWorkspace || boxes.lastCreate.ID != "" {
+		t.Fatalf("expected independent instance ID and account workspace, got %+v", boxes.lastCreate)
 	}
 	if boxes.creates != 1 {
 		t.Fatalf("creates=%d", boxes.creates)
 	}
 
-	again, err := svc.EnsureBrowser(ctx, "alice")
+	again, err := svc.EnsureAgent(ctx, "alice")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,14 +78,14 @@ func TestEnsureBrowserCreates(t *testing.T) {
 	}
 }
 
-func TestEnsureBrowserResumesUnmappedName(t *testing.T) {
+func TestEnsureAgentResumesUnmappedName(t *testing.T) {
 	ctx := authz.WithActor(context.Background(), authz.Actor{Username: "alice"})
 	boxes := &fakeSandboxes{byID: map[string]*sandbox.Sandbox{
-		"old": {ID: "old", Name: "browser-alice", Status: sandbox.StatusStopped},
+		"old": {ID: "old", Name: "agent-alice", Status: sandbox.StatusStopped},
 	}}
 	svc := &Service{Store: &memSlots{}, Sandboxes: boxes}
 
-	sb, err := svc.EnsureBrowser(ctx, "alice")
+	sb, err := svc.EnsureAgent(ctx, "alice")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,20 +98,20 @@ func TestEnsureBrowserResumesUnmappedName(t *testing.T) {
 	if boxes.creates != 0 {
 		t.Fatalf("should not create, creates=%d", boxes.creates)
 	}
-	mapped, err := svc.Store.Get(ctx, "alice", SlotBrowser)
+	mapped, err := svc.Store.Get(ctx, "alice", SlotAgent)
 	if err != nil || mapped == nil || mapped.SandboxID != "old" {
 		t.Fatalf("mapping: %+v err=%v", mapped, err)
 	}
 }
 
-func TestEnsureBrowserReplacesFailed(t *testing.T) {
+func TestEnsureAgentReplacesFailed(t *testing.T) {
 	ctx := authz.WithActor(context.Background(), authz.Actor{Username: "alice"})
 	boxes := &fakeSandboxes{byID: map[string]*sandbox.Sandbox{
-		"dead": {ID: "dead", Name: "browser-alice", Status: sandbox.StatusFailed},
+		"dead": {ID: "dead", Name: "agent-alice", Status: sandbox.StatusFailed},
 	}}
 	svc := &Service{Store: &memSlots{}, Sandboxes: boxes}
 
-	sb, err := svc.EnsureBrowser(ctx, "alice")
+	sb, err := svc.EnsureAgent(ctx, "alice")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,16 +126,16 @@ func TestEnsureBrowserReplacesFailed(t *testing.T) {
 	}
 }
 
-func TestEnsureBrowserSurfacesConnectError(t *testing.T) {
+func TestEnsureAgentSurfacesConnectError(t *testing.T) {
 	ctx := authz.WithActor(context.Background(), authz.Actor{Username: "alice"})
-	boom := errors.New("qemu start failed")
+	boom := errors.New("container start failed")
 	boxes := &fakeSandboxes{
-		byID:       map[string]*sandbox.Sandbox{"old": {ID: "old", Name: "browser-alice", Status: sandbox.StatusStopped}},
+		byID:       map[string]*sandbox.Sandbox{"old": {ID: "old", Name: "agent-alice", Status: sandbox.StatusStopped}},
 		connectErr: boom,
 	}
 	svc := &Service{Store: &memSlots{}, Sandboxes: boxes}
 
-	_, err := svc.EnsureBrowser(ctx, "alice")
+	_, err := svc.EnsureAgent(ctx, "alice")
 	if !errors.Is(err, boom) {
 		t.Fatalf("err=%v", err)
 	}
@@ -141,12 +144,12 @@ func TestEnsureBrowserSurfacesConnectError(t *testing.T) {
 	}
 }
 
-func TestListDiscoversUnmappedBrowser(t *testing.T) {
+func TestListDiscoversUnmappedAgent(t *testing.T) {
 	ctx := authz.WithActor(context.Background(), authz.Actor{Username: "alice"})
 	boxes := &fakeSandboxes{byID: map[string]*sandbox.Sandbox{
 		"old": {
-			ID: "old", Name: "browser-alice", Status: sandbox.StatusStopped,
-			Metadata: map[string]string{"templateID": "browser-desktop"},
+			ID: "old", Name: "agent-alice", Status: sandbox.StatusStopped,
+			Metadata: map[string]string{"templateID": "code-agent"},
 		},
 	}}
 	svc := &Service{Store: &memSlots{}, Sandboxes: boxes}
@@ -155,47 +158,37 @@ func TestListDiscoversUnmappedBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var browser EnvView
+	var agent EnvView
 	for _, v := range list {
-		if v.Slot == SlotBrowser {
-			browser = v
+		if v.Slot == SlotAgent {
+			agent = v
 		}
 	}
-	if browser.Status != string(sandbox.StatusStopped) || browser.SandboxID != "old" {
-		t.Fatalf("browser view: %+v", browser)
+	if agent.Status != string(sandbox.StatusStopped) || agent.SandboxID != "old" {
+		t.Fatalf("agent view: %+v", agent)
 	}
 }
 
-func TestEnsureAgentRecreatesNonDockerImage(t *testing.T) {
-	ctx := authz.WithActor(context.Background(), authz.Actor{Username: "alice"})
-	boxes := &fakeSandboxes{byID: map[string]*sandbox.Sandbox{
-		"old-qemu": {
-			ID:     "old-qemu",
-			Name:   "agent-alice",
-			Status: sandbox.StatusRunning,
-			Image:  "images/agent-qemu/out/agent.qcow2",
-		},
-	}}
-	svc := &Service{Store: &memSlots{}, Sandboxes: boxes}
-	if err := svc.Store.Upsert(ctx, "alice", SlotAgent, "old-qemu", "agent-claude"); err != nil {
-		t.Fatal(err)
-	}
-
-	sb, err := svc.EnsureAgent(ctx, "alice")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if sb.ID == "old-qemu" {
-		t.Fatal("should replace qemu agent sandbox with Docker")
-	}
-	if sb.ID == "alice" || !boxes.lastCreate.AccountWorkspace || boxes.lastCreate.ID != "" {
-		t.Fatalf("expected independent instance ID and account workspace, got %+v", boxes.lastCreate)
-	}
-	if boxes.creates != 1 {
-		t.Fatalf("creates=%d", boxes.creates)
-	}
-	if _, err := boxes.Get(ctx, "old-qemu"); !errors.Is(err, sandbox.ErrNotFound) {
-		t.Fatalf("qemu sandbox should be deleted: %v", err)
+func TestEnsureAgentPreservesUnsupportedInstance(t *testing.T) {
+	ctx := authz.WithActor(t.Context(), authz.Actor{Username: "alice"})
+	for _, status := range []sandbox.Status{sandbox.StatusFailed, sandbox.StatusStopped, sandbox.StatusRunning} {
+		boxes := &fakeSandboxes{byID: map[string]*sandbox.Sandbox{
+			"old": {ID: "old", Name: "agent-alice", Status: status, Image: "images/legacy/disk.qcow2"},
+		}}
+		svc := &Service{Store: &memSlots{}, Sandboxes: boxes}
+		if err := svc.Store.Upsert(ctx, "alice", SlotAgent, "old", "legacy"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.EnsureAgent(ctx, "alice"); err == nil {
+			t.Fatal("unsupported instance reused")
+		}
+		sb, err := boxes.Get(ctx, "old")
+		if err != nil || sb.Status != status || boxes.creates != 0 {
+			t.Fatalf("changed instance: %+v, err=%v", sb, err)
+		}
+		if m, err := svc.Store.Get(ctx, "alice", SlotAgent); err != nil || m == nil || m.SandboxID != "old" {
+			t.Fatalf("lost binding: %+v, err=%v", m, err)
+		}
 	}
 }
 

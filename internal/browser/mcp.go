@@ -130,7 +130,7 @@ func (h *Handler) dispatchMCP(r *http.Request, bc browserCtx, req rpcRequest) rp
 
 func mcpTools() []map[string]any {
 	return []map[string]any{
-		toolSchema("browser_navigate", "Open a URL in the sandbox browser.", map[string]any{
+		toolSchema("browser_navigate", "Open a URL in the active browser session.", map[string]any{
 			"url": map[string]any{"type": "string", "description": "Absolute URL to open"},
 		}, []string{"url"}),
 		toolSchema("browser_snapshot", "Accessibility-style snapshot of the current page (refs for click/type).", nil, nil),
@@ -178,7 +178,7 @@ func (h *Handler) callTool(r *http.Request, bc browserCtx, name string, args map
 	if err != nil {
 		return "", nil, err
 	}
-	_ = h.Sandboxes.Touch(ctx, bc.id)
+	h.touch(ctx, bc)
 	switch name {
 	case "browser_navigate":
 		url, _ := args["url"].(string)

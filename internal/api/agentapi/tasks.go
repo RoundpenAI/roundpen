@@ -50,6 +50,8 @@ type createTaskReq struct {
 	Brief string `json:"brief"`
 }
 
+const browserSetupHint = "请先在设置中配置 Docker Browserless 或远程浏览器服务的 CDP 地址"
+
 func (h *Handler) createBrowserTask(w http.ResponseWriter, r *http.Request) {
 	user := auth.GetUser(r.Context())
 	if user == nil {
@@ -86,6 +88,10 @@ func (h *Handler) createBrowserTask(w http.ResponseWriter, r *http.Request) {
 	}
 	if d := policy.CheckNetwork(&policy.Profile{NetworkTier: a.NetworkTier, NetworkAllowlist: a.NetworkAllowlist}, startURL); !d.Allowed {
 		writeErr(w, http.StatusForbidden, d.Reason)
+		return
+	}
+	if h.Hub == nil || !h.Hub.Configured() {
+		writeErr(w, http.StatusServiceUnavailable, browserSetupHint)
 		return
 	}
 	sess, err := h.startSession(r.Context(), user, title, DefaultAssistantProvider, a.ID)

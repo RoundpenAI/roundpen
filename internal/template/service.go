@@ -52,6 +52,9 @@ func (s *Service) List(ctx context.Context) ([]Record, error) {
 // Resolve maps a templateID string to image and resource limits.
 // Unknown refs fall back to treating templateID as a raw image when fallbackLegacy is enabled.
 func (s *Service) Resolve(ctx context.Context, templateID string) (Resolved, error) {
+	if err := ValidateAgentRef(templateID); err != nil {
+		return Resolved{}, err
+	}
 	ref := ParseRef(templateID)
 	var (
 		res Resolved
@@ -67,15 +70,6 @@ func (s *Service) Resolve(ctx context.Context, templateID string) (Resolved, err
 		if res.Alias == "" {
 			res.Alias = templateID
 		}
-		if strings.EqualFold(res.Slot, "browser") || strings.EqualFold(res.Profile, "browser") {
-			res.UseImageCmd = true
-			if res.Slot == "" {
-				res.Slot = "browser"
-			}
-		}
-		if res.Slot == "" {
-			res.Slot = "agent"
-		}
 		return res, nil
 	}
 	if !s.fallbackLegacy || !errors.Is(err, ErrNotFound) {
@@ -84,6 +78,9 @@ func (s *Service) Resolve(ctx context.Context, templateID string) (Resolved, err
 	img := templateID
 	if img == "" {
 		img = s.defaultImage
+		if err := ValidateAgentRef(img); err != nil {
+			return Resolved{}, err
+		}
 	}
 	return Resolved{
 		RequestRef: templateID,

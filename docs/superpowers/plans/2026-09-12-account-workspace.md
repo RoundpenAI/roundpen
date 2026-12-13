@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-09-12-agent-docker-workspace-design.md` (§4–§5.1, §5.3 partial)
 
-**Follow-on:** `docs/superpowers/plans/2026-09-12-agent-docker-backend-cleanup.md` — Kern removal, Agent-QEMU demotion, runtime settings UI removal, GHCR publish + default `artifact_ref`.
+**Follow-on:** `docs/superpowers/plans/2026-09-12-agent-docker-backend-cleanup.md` — Kern removal, runtime settings UI removal, GHCR publish + default `artifact_ref`.
 
 ---
 
@@ -117,7 +117,7 @@ func (s *Service) EnsureAgent(ctx context.Context, userID string) (*sandbox.Sand
 }
 ```
 
-Update tests that assumed qemu/kern for Agent.
+Update tests to use Docker for Agent execution.
 
 - [ ] **Step 6: Run tests — expect pass**
 

@@ -2,17 +2,18 @@ package browser
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
 
+	"github.com/RoundpenAI/roundpen/internal/api/auth"
 	"github.com/RoundpenAI/roundpen/internal/sandbox"
 )
-
-const defaultCategory = "Browser"
 
 // SandboxView is the sandbox lookup surface the browser handler needs.
 type SandboxView interface {
@@ -68,6 +69,10 @@ type handlerFunc func(http.ResponseWriter, *http.Request, browserCtx)
 func (h *Handler) withSandbox(next handlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
+		if h.Sandboxes == nil {
+			writeErr(w, http.StatusNotFound, "sandbox not found")
+			return
+		}
 		sb, err := h.Sandboxes.Get(r.Context(), id)
 		if errors.Is(err, sandbox.ErrNotFound) {
 			writeErr(w, http.StatusNotFound, "sandbox not found")
@@ -88,15 +93,28 @@ func (h *Handler) withSandbox(next handlerFunc) http.HandlerFunc {
 func (h *Handler) withDefault(next handlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		cat := strings.TrimSpace(r.URL.Query().Get("category"))
-		if cat == "" {
-			cat = defaultCategory
+		name := strings.TrimSpace(r.URL.Query().Get("name"))
+		if name == "" && cat == "" {
+			user := auth.GetUser(r.Context())
+			if user == nil || user.Username == "" || user.CreatedAt.IsZero() {
+				writeErr(w, http.StatusUnauthorized, "authenticated user required")
+				return
+			}
+			// Including creation time prevents a recreated username from inheriting
+			// a previous account's cookies. The hash is safe as a host profile name.
+			identity := fmt.Sprintf("%s\x00%d", user.Username, user.CreatedAt.UnixNano())
+			id := fmt.Sprintf("user-%x", sha256.Sum256([]byte(identity)))
+			next(w, r, browserCtx{id: id})
+			return
 		}
-		sb, err := h.Sandboxes.Resolve(r.Context(), sandbox.ResolveRequest{
-			Name:     strings.TrimSpace(r.URL.Query().Get("name")),
-			Category: cat,
-		})
+		// Explicit resource selectors still require the normal owner checks.
+		if h.Sandboxes == nil {
+			writeErr(w, http.StatusNotFound, "sandbox not found")
+			return
+		}
+		sb, err := h.Sandboxes.Resolve(r.Context(), sandbox.ResolveRequest{Name: name, Category: cat})
 		if errors.Is(err, sandbox.ErrNotFound) {
-			writeErr(w, http.StatusNotFound, "no "+cat+" sandbox")
+			writeErr(w, http.StatusNotFound, "sandbox not found")
 			return
 		}
 		if err != nil {
@@ -111,20 +129,44 @@ func (h *Handler) withDefault(next handlerFunc) http.HandlerFunc {
 	}
 }
 
+func (h *Handler) touch(ctx context.Context, bc browserCtx) {
+	if bc.sb != nil {
+		_ = h.Sandboxes.Touch(ctx, bc.sb.ID)
+	}
+}
+
 func (h *Handler) status(w http.ResponseWriter, r *http.Request, bc browserCtx) {
 	attached, url, width, height := h.Hub.Status(bc.id)
-	writeJSON(w, http.StatusOK, map[string]any{
-		"sandboxID": bc.id,
-		"name":      bc.sb.Name,
-		"category":  bc.sb.Category,
-		"profile":   metadataProfile(bc.sb),
-		"attached":  attached,
-		"url":       url,
-		"width":     width,
-		"height":    height,
-		"mcp":       "/v1/sandboxes/" + bc.id + "/browser/mcp",
-		"tools":     []string{"navigate", "snapshot", "click", "type", "press", "screenshot", "viewport", "evaluate"},
-	})
+	status := map[string]any{
+		"provider": h.Hub.Provider(),
+		"attached": attached,
+		"url":      url,
+		"width":    width,
+		"height":   height,
+		"mcp":      "/v1/browser/mcp",
+		"tools":    []string{"navigate", "snapshot", "click", "type", "press", "screenshot", "viewport", "evaluate"},
+	}
+	if bc.sb != nil {
+		status["sandboxID"] = bc.sb.ID
+		status["name"] = bc.sb.Name
+		status["category"] = bc.sb.Category
+		status["profile"] = metadataProfile(bc.sb)
+		status["mcp"] = "/v1/sandboxes/" + bc.sb.ID + "/browser/mcp"
+	}
+	writeJSON(w, http.StatusOK, status)
+}
+
+func (h *Handler) ensureBrowser(w http.ResponseWriter, r *http.Request, bc browserCtx) (*Session, bool) {
+	sess, err := h.Hub.Ensure(r.Context(), bc.id)
+	if errors.Is(err, errNotConfigured) {
+		writeErr(w, http.StatusServiceUnavailable, errNotConfigured.Error())
+		return nil, false
+	}
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, "browser connection failed")
+		return nil, false
+	}
+	return sess, true
 }
 
 type navigateReq struct {
@@ -141,16 +183,15 @@ func (h *Handler) navigate(w http.ResponseWriter, r *http.Request, bc browserCtx
 		writeErr(w, http.StatusBadRequest, "unsupported url scheme")
 		return
 	}
-	sess, err := h.Hub.Ensure(r.Context(), bc.id)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "internal error")
+	sess, ok := h.ensureBrowser(w, r, bc)
+	if !ok {
 		return
 	}
 	if err := sess.Engine.Navigate(r.Context(), req.URL); err != nil {
 		writeErr(w, http.StatusBadGateway, "upstream error")
 		return
 	}
-	_ = h.Sandboxes.Touch(r.Context(), bc.id)
+	h.touch(r.Context(), bc)
 	snap, err := sess.Engine.Snapshot(r.Context())
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"url": sess.Engine.URL()})
@@ -160,9 +201,8 @@ func (h *Handler) navigate(w http.ResponseWriter, r *http.Request, bc browserCtx
 }
 
 func (h *Handler) snapshot(w http.ResponseWriter, r *http.Request, bc browserCtx) {
-	sess, err := h.Hub.Ensure(r.Context(), bc.id)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "internal error")
+	sess, ok := h.ensureBrowser(w, r, bc)
+	if !ok {
 		return
 	}
 	snap, err := sess.Engine.Snapshot(r.Context())
@@ -183,16 +223,15 @@ func (h *Handler) click(w http.ResponseWriter, r *http.Request, bc browserCtx) {
 		writeErr(w, http.StatusBadRequest, "ref is required")
 		return
 	}
-	sess, err := h.Hub.Ensure(r.Context(), bc.id)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "internal error")
+	sess, ok := h.ensureBrowser(w, r, bc)
+	if !ok {
 		return
 	}
 	if err := sess.Engine.Click(r.Context(), req.Ref); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	_ = h.Sandboxes.Touch(r.Context(), bc.id)
+	h.touch(r.Context(), bc)
 	snap, err := sess.Engine.Snapshot(r.Context())
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "url": sess.Engine.URL()})
@@ -213,16 +252,15 @@ func (h *Handler) typ(w http.ResponseWriter, r *http.Request, bc browserCtx) {
 		writeErr(w, http.StatusBadRequest, "ref is required")
 		return
 	}
-	sess, err := h.Hub.Ensure(r.Context(), bc.id)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "internal error")
+	sess, ok := h.ensureBrowser(w, r, bc)
+	if !ok {
 		return
 	}
 	if err := sess.Engine.Type(r.Context(), req.Ref, req.Text, req.Submit); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	_ = h.Sandboxes.Touch(r.Context(), bc.id)
+	h.touch(r.Context(), bc)
 	snap, err := sess.Engine.Snapshot(r.Context())
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
@@ -241,9 +279,8 @@ func (h *Handler) press(w http.ResponseWriter, r *http.Request, bc browserCtx) {
 		writeErr(w, http.StatusBadRequest, "key is required")
 		return
 	}
-	sess, err := h.Hub.Ensure(r.Context(), bc.id)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "internal error")
+	sess, ok := h.ensureBrowser(w, r, bc)
+	if !ok {
 		return
 	}
 	if err := sess.Engine.Press(r.Context(), req.Key); err != nil {
@@ -254,9 +291,8 @@ func (h *Handler) press(w http.ResponseWriter, r *http.Request, bc browserCtx) {
 }
 
 func (h *Handler) screenshot(w http.ResponseWriter, r *http.Request, bc browserCtx) {
-	sess, err := h.Hub.Ensure(r.Context(), bc.id)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "internal error")
+	sess, ok := h.ensureBrowser(w, r, bc)
+	if !ok {
 		return
 	}
 	png, err := sess.Engine.Screenshot(r.Context())
@@ -288,9 +324,8 @@ func (h *Handler) viewport(w http.ResponseWriter, r *http.Request, bc browserCtx
 		writeErr(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	sess, err := h.Hub.Ensure(r.Context(), bc.id)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "internal error")
+	sess, ok := h.ensureBrowser(w, r, bc)
+	if !ok {
 		return
 	}
 	if err := sess.SetViewport(r.Context(), req.Width, req.Height); err != nil {
@@ -310,9 +345,8 @@ func (h *Handler) evaluate(w http.ResponseWriter, r *http.Request, bc browserCtx
 		writeErr(w, http.StatusBadRequest, "expression is required")
 		return
 	}
-	sess, err := h.Hub.Ensure(r.Context(), bc.id)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "internal error")
+	sess, ok := h.ensureBrowser(w, r, bc)
+	if !ok {
 		return
 	}
 	raw, err := sess.Engine.Evaluate(r.Context(), req.Expression)

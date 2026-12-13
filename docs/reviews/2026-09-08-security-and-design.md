@@ -207,6 +207,8 @@ var terminalUpgrader = websocket.Upgrader{
 
 #### S14. Host Chrome + `evaluate` = 在宿主机浏览器里跑任意 JS
 
+> 本节记录评审时的行为。当前 `auto` 不会自动启动本机 Chrome。生产部署请按[浏览器接入说明](../architecture/browser.md)使用 Docker Browserless 或远程 CDP。
+
 `CDPProvider=host`（或 auto 且本机有 Chrome）时，Hub 在 **roundpend 进程旁**拉起 Chrome，user-data 在 `{dataRoot}/browser/{id}`。`POST /v1/sandboxes/{id}/browser/evaluate` 执行调用方提供的表达式。`navigate` 不限制 `file://` / 内网 URL。
 
 这不是「沙箱里的浏览器」，是控制面宿主机浏览器。任意已认证用户（S1）都能用它读 `file://`、打内网、在有已登录 profile 时碰本地会话（当前每次新 user-data，风险略低，但仍在宿主机网络里）。

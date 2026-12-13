@@ -261,7 +261,7 @@ export const templates = {
         memoryMB: input.memoryMB,
         public: input.public ?? true,
         slot: input.slot,
-        profile: input.profile ?? (input.slot === 'browser' ? 'browser' : 'dev'),
+        profile: input.profile ?? 'dev',
       }),
     }),
   createBuild: (
@@ -438,6 +438,7 @@ export function terminalWsUrl(id: string): string {
 }
 
 export type EnvironmentView = {
+  provider?: string
   slot: string
   sandboxId?: string
   templateId?: string
@@ -445,28 +446,14 @@ export type EnvironmentView = {
   name?: string
 }
 
-export type DesktopLink = {
-  sandboxId: string
-  wsUrl: string
-  token: string
-  expiresAt: string
-}
-
 export const environments = {
   list: () =>
     api<{ environments: EnvironmentView[] }>('/v1/me/environments'),
-  ensureBrowser: () =>
-    api<{ slot: string; sandboxId: string; status: string; name: string }>(
-      '/v1/me/environments/browser/ensure',
-      { method: 'POST' },
-    ),
   ensureAgent: () =>
     api<{ slot: string; sandboxId: string; status: string; name: string }>(
       '/v1/me/environments/agent/ensure',
       { method: 'POST', body: '{}' },
     ),
-  browserDesktop: () =>
-    api<DesktopLink>('/v1/me/environments/browser/desktop'),
 }
 
 export type SetupPrivilege = 'auto' | 'manual'
@@ -551,8 +538,8 @@ export const browserTasks = {
     }),
 }
 
-/** Suggested categories for agent resolve (e.g. open Browser → default). */
-export const SUGGESTED_CATEGORIES = ['Browser', 'Code', 'Shell'] as const
+/** Suggested categories for Agent sandboxes. */
+export const SUGGESTED_CATEGORIES = ['Code', 'Shell'] as const
 
 export type AppSettings = {
   allowPublicRegistration: boolean
@@ -580,7 +567,6 @@ export type AppSettings = {
   cdpProvider: string
   cdpEndpoint: string
   cdpToken: string
-  cdpPort: number
 }
 
 export type SystemInfo = {

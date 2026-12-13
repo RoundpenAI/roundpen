@@ -4,7 +4,7 @@
 
 **Goal:** Unify 助手 / 设置 / 镜像 under a shared `AppShell` (collapsible primary rail + optional secondary column + content), and move Agent runtime + Git personal tokens into settings secondary sections alongside existing admin tabs.
 
-**Architecture:** Nested layouts. `AppShell` owns the primary icon rail (折叠持久化). Module layouts under `/a` and `/settings` add a secondary column; `/registry` renders content only. Pure helpers in `web/src/lib/appNav.ts` own menu/section tables and default-section resolution. `PageShell` remains only for advanced pages (`/browser`, sandboxes).
+**Architecture:** Nested layouts. `AppShell` owns the primary icon rail (折叠持久化). Module layouts under `/a` and `/settings` add a secondary column; `/registry` renders content only. Pure helpers in `web/src/lib/appNav.ts` own menu/section tables and default-section resolution. `PageShell` remains only for advanced sandbox pages.
 
 **Tech Stack:** React 19, react-router-dom 7, Semi Design (`@douyinfe/semi-ui-19`), `node:test` unit tests via `node --test --experimental-strip-types`.
 
@@ -24,7 +24,7 @@
 | `web/src/pages/SettingsPage.tsx` | Render one section’s content; drop `PageShell` + horizontal `Tabs`; keep dirty admin form |
 | `web/src/pages/TemplatesPage.tsx` | Drop `PageShell`; scrollable content pane styles |
 | `web/src/App.tsx` | Mount modules under `AppShell` routes |
-| `web/src/components/PageShell.tsx` | Keep for `/browser` (+ sandboxes); import shared labels from `appNav` only if needed — do not drive 助手/设置/镜像 |
+| `web/src/components/PageShell.tsx` | Keep for advanced sandbox views |
 
 ---
 
@@ -650,7 +650,6 @@ import { SettingsLayout } from './pages/SettingsLayout'
 </Route>
 
 {/* keep outside AppShell */}
-<Route path="/browser" element={<RequireAuth><BrowserPage /></RequireAuth>} />
 <Route path="/s/:id" element={<RequireAuth><WorkbenchPage /></RequireAuth>} />
 ```
 
@@ -705,7 +704,7 @@ EOF
 ### Task 6: PageShell / nav cleanup + regression pass
 
 **Files:**
-- Modify: `web/src/components/PageShell.tsx` (optional comment / leave as-is for browser)
+- Review `web/src/components/PageShell.tsx` for remaining sandbox views.
 - Modify: any leftover links to bare `/settings` that should still work (index redirect handles it)
 - Check: `AssistantDetailPage` / `AssistantCreatePage` links to `/settings` — OK via index → `runtime`
 
@@ -714,7 +713,7 @@ EOF
 Run: `rg "PageShell|from '\\./PageShell'|NAV" web/src`
 
 Expected:
-- `PageShell` still used by `BrowserPage` / `SandboxesPage` only.
+- `PageShell` still used by `SandboxesPage` only.
 - `AssistantLayout` no longer imports `NAV`.
 - No settings/templates wrapped in `PageShell`.
 
@@ -734,7 +733,7 @@ Verify:
 3. Non-admin: no 镜像; settings only runtime + git.
 4. Admin: Save/Reload still works after editing General then switching to Preview (dirty retained).
 5. `/settings` redirects to `/settings/runtime`.
-6. `/browser` still loads via PageShell.
+6. Browser configuration is available in admin settings.
 
 - [ ] **Step 4: Final commit if cleanup edits landed**
 
@@ -763,7 +762,7 @@ Skip empty commit if nothing changed.
 | Registry: primary + content only | Task 5 |
 | No PageShell for settings/registry | Task 3, 5 |
 | Dirty admin form retained across section switch | Task 3 |
-| Advanced `/browser` untouched shell | Task 5–6 |
+| Browser settings | Task 5–6 |
 | localStorage primary collapse | Task 1–2 |
 
 ## Plan self-review notes

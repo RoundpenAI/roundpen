@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type CSSProperties } from 'react'
+import { useEffect, useState, type CSSProperties } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   Banner,
@@ -8,12 +8,13 @@ import {
   Typography,
 } from '@douyinfe/semi-ui-19'
 import {
-  ApiError,
+  agents,
   browserTasks,
   environments,
   type BrowserTask,
   type EnvironmentView,
 } from '../api'
+import { useAuth } from '../auth'
 import { PageShell } from '../components/PageShell'
 
 const sectionGap: CSSProperties = {
@@ -35,76 +36,58 @@ const fieldLabel: CSSProperties = {
 
 export function BrowserPage() {
   const navigate = useNavigate()
+  const auth = useAuth()
+  const isAdmin = auth.status === 'ok' && auth.user.role === 'admin'
   const [envs, setEnvs] = useState<EnvironmentView[]>([])
   const [tasks, setTasks] = useState<BrowserTask[]>([])
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [loading, setLoading] = useState(true)
   const [kind, setKind] = useState<'explore' | 'verify'>('explore')
-  const [url, setUrl] = useState(() =>
-    typeof window !== 'undefined' ? window.location.origin : '',
-  )
+  const [url, setUrl] = useState('')
   const [brief, setBrief] = useState('')
 
-  const load = useCallback(async () => {
-    setError(null)
-    try {
-      const res = await environments.list()
-      setEnvs(res.environments || [])
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'failed to load environments')
-    } finally {
-      setLoading(false)
-    }
-    try {
-      const listed = await browserTasks.list()
-      setTasks(listed.tasks || [])
-    } catch {
-      setTasks([])
+  useEffect(() => {
+    let active = true
+    environments.list()
+      .then((res) => {
+        if (active) setEnvs(res.environments || [])
+      })
+      .catch((e: unknown) => {
+        if (active) setError(e instanceof Error ? e.message : 'Could not load browser settings')
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    browserTasks.list()
+      .then((res) => {
+        if (active) setTasks(res.tasks || [])
+      })
+      .catch(() => {
+        // Task history is optional. The connection status remains usable.
+      })
+    return () => {
+      active = false
     }
   }, [])
 
-  useEffect(() => {
-    void load()
-  }, [load])
-
   const browser = envs.find((e) => e.slot === 'browser')
+  const configured = browser?.status === 'configured'
 
-  async function ensure() {
-    setBusy(true)
+  async function openChat(sessionId?: string) {
+    if (!sessionId) return
     setError(null)
     try {
-      await environments.ensureBrowser()
-      await load()
+      const session = await agents.getSession(sessionId)
+      navigate(`/a/${session.assistantId}/s/${sessionId}`)
     } catch (e) {
-      if (e instanceof ApiError && e.setup?.length) {
-        setError(e.message)
-      } else {
-        setError(e instanceof Error ? e.message : 'ensure failed')
-      }
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function openDesktop() {
-    setBusy(true)
-    setError(null)
-    try {
-      const link = await environments.browserDesktop()
-      const desktop = `/vnc.html?url=${encodeURIComponent(link.wsUrl)}`
-      window.open(desktop, '_blank', 'noopener,noreferrer')
-      await load()
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'desktop link failed')
-    } finally {
-      setBusy(false)
+      setError(e instanceof Error ? e.message : 'Could not open chat')
     }
   }
 
   async function startTask() {
     const startURL = url.trim()
-    if (!startURL || busy) return
+    if (!configured || !startURL || busy) return
     setBusy(true)
     setError(null)
     try {
@@ -131,7 +114,7 @@ export function BrowserPage() {
   }
 
   return (
-    <PageShell subtitle="Browser environment" current="browser" maxWidthClass="max-w-3xl">
+    <PageShell subtitle="Browser tasks" current="browser" maxWidthClass="max-w-3xl">
       {error && (
         <div role="alert" style={{ marginBottom: 16 }}>
           <Banner
@@ -149,8 +132,8 @@ export function BrowserPage() {
             Browser
           </Typography.Title>
           <Typography.Text type="tertiary" size="small" style={{ display: 'block', marginTop: 4 }}>
-            One fixed desktop per user: XFCE + Chrome in QEMU. Agents control Chrome
-            over CDP; you can take over the display via VNC.
+            Each chat opens its own browser session on demand. View screenshots
+            and take control from the chat while a task is running.
           </Typography.Text>
         </div>
 
@@ -159,62 +142,24 @@ export function BrowserPage() {
             <Typography.Text type="tertiary" size="small">
               Loading…
             </Typography.Text>
+          ) : !browser ? (
+            <Typography.Text type="tertiary">Browser service status unavailable</Typography.Text>
           ) : (
             <>
-              <dl
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'auto 1fr',
-                  columnGap: 16,
-                  rowGap: 8,
-                  margin: 0,
-                }}
-              >
-                <Typography.Text type="tertiary" component="dt">
-                  Status
-                </Typography.Text>
-                <Typography.Text strong component="dd" style={{ margin: 0 }}>
-                  {browser?.status || 'absent'}
-                </Typography.Text>
-                <Typography.Text type="tertiary" component="dt">
-                  Sandbox
-                </Typography.Text>
-                <Typography.Text
-                  component="dd"
-                  style={{
-                    margin: 0,
-                    fontFamily: 'var(--semi-font-family-code)',
-                    fontSize: 12,
-                  }}
-                >
-                  {browser?.sandboxId || '—'}
-                </Typography.Text>
-                <Typography.Text type="tertiary" component="dt">
-                  Template
-                </Typography.Text>
-                <Typography.Text component="dd" style={{ margin: 0 }}>
-                  {browser?.templateId || 'browser-desktop'}
-                </Typography.Text>
-              </dl>
-              <div style={{ marginTop: 16, display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                <Button
-                  theme="solid"
-                  type="primary"
-                  size="small"
-                  loading={busy}
-                  onClick={() => void ensure()}
-                >
-                  Start / resume
-                </Button>
-                <Button
-                  type="tertiary"
-                  size="small"
-                  disabled={busy}
-                  onClick={() => void openDesktop()}
-                >
-                  Open desktop
-                </Button>
-              </div>
+              <Typography.Title heading={5} style={{ margin: 0 }}>
+                {configured ? 'Browser service configured' : 'Browser service not configured'}
+                {configured && browser.provider && <Typography.Text type="tertiary"> ({browser.provider})</Typography.Text>}
+              </Typography.Title>
+              <Typography.Paragraph style={{ margin: '8px 0' }}>
+                {configured
+                  ? 'Enable browser access for the system assistant before starting a task.'
+                  : 'Connect Docker Browserless or a remote browser service over CDP to start a task.'}
+              </Typography.Paragraph>
+              {isAdmin ? (
+                <Link to="/settings/browser">Browser settings</Link>
+              ) : !configured ? (
+                <Typography.Text type="tertiary">Ask an administrator to configure the service.</Typography.Text>
+              ) : null}
             </>
           )}
         </div>
@@ -290,7 +235,7 @@ export function BrowserPage() {
             size="small"
             style={{ marginTop: 16 }}
             loading={busy}
-            disabled={!url.trim()}
+            disabled={!configured || !url.trim()}
             onClick={() => void startTask()}
           >
             {kind === 'verify' ? 'Start verify' : 'Start explore'}
@@ -336,11 +281,9 @@ export function BrowserPage() {
                     {t.url}
                   </Typography.Text>
                   {t.sessionId ? (
-                    <Link to={`/a`} style={{ flexShrink: 0 }}>
-                      <Typography.Text link size="small">
-                        Open chat
-                      </Typography.Text>
-                    </Link>
+                    <Button size="small" theme="borderless" onClick={() => void openChat(t.sessionId)}>
+                      Open chat
+                    </Button>
                   ) : (
                     <Typography.Text type="tertiary" size="small" style={{ flexShrink: 0 }}>
                       {t.status}
@@ -351,15 +294,6 @@ export function BrowserPage() {
             </ul>
           )}
         </div>
-
-        <Typography.Text type="tertiary" size="small">
-          Build the guest disk with{' '}
-          <code style={{ fontFamily: 'var(--semi-font-family-code)' }}>
-            images/browser-qemu/build.sh
-          </code>{' '}
-          before first start. Desktop uses QEMU VNC over a Unix socket proxied as
-          WebSocket (no guest noVNC).
-        </Typography.Text>
       </section>
     </PageShell>
   )

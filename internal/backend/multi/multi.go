@@ -1,7 +1,4 @@
-// Package multi routes Create/lifecycle calls to qemu or docker.
-//
-// Browser/mobile slots and .qcow2 images always use QEMU. Agent sandboxes
-// always use Docker. There is no per-user engine picker anymore.
+// Package multi attaches Docker lazily so startup can precede daemon readiness.
 package multi
 
 import (
@@ -15,71 +12,40 @@ import (
 
 	"github.com/RoundpenAI/roundpen/internal/backend"
 	dockerbackend "github.com/RoundpenAI/roundpen/internal/backend/docker"
-	"github.com/RoundpenAI/roundpen/internal/backend/qemu"
+	"github.com/RoundpenAI/roundpen/internal/config"
 	"github.com/RoundpenAI/roundpen/internal/workspace"
 )
 
 // Options configure lazy engine attachment.
 type Options struct {
-	DataRoot      string
 	DockerHost    string
 	DockerRuntime string
-	DisableQEMU   bool
 }
 
-// Backend picks an engine per sandbox based on slot and image.
+// Backend retries Docker attachment after failures.
 type Backend struct {
-	DataRoot      string
 	DockerHost    string
 	DockerRuntime string
-	disableQEMU   bool
 
 	mu     sync.Mutex
-	qemu   *qemu.Backend
 	docker *dockerbackend.Backend
-	routes map[string]string // sandboxID -> qemu|docker
-	qerr   error
 	derr   error
 }
 
-// New wraps qemu/docker. Engines that are missing on the host are attached
-// later when binaries or the daemon appear (no process restart required).
+// New configures a Docker backend without contacting the daemon.
 func New(opts Options) *Backend {
 	return &Backend{
-		DataRoot:      opts.DataRoot,
 		DockerHost:    opts.DockerHost,
 		DockerRuntime: opts.DockerRuntime,
-		disableQEMU:   opts.DisableQEMU,
-		routes:        make(map[string]string),
 	}
 }
 
-// Warm tries to attach QEMU and Docker so existing VMs/containers are recovered.
+// Warm attempts to connect to Docker ahead of the first request.
 func (b *Backend) Warm() {
-	_, _ = b.qemuEngine()
 	_, _ = b.dockerEngine()
 }
 
-func (b *Backend) Name() string { return "multi" }
-
-func (b *Backend) qemuEngine() (*qemu.Backend, error) {
-	if b.disableQEMU {
-		return nil, fmt.Errorf("qemu disabled (ROUNDPEN_QEMU_ENABLED=false)")
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.qemu != nil {
-		return b.qemu, nil
-	}
-	qb, err := qemu.New(b.DataRoot)
-	if err != nil {
-		b.qerr = err
-		return nil, err
-	}
-	b.qemu = qb
-	b.qerr = nil
-	return qb, nil
-}
+func (b *Backend) Name() string { return "docker" }
 
 func (b *Backend) dockerEngine() (*dockerbackend.Backend, error) {
 	b.mu.Lock()
@@ -115,204 +81,119 @@ func (b *Backend) Close() error {
 	return err
 }
 
-func (b *Backend) pickCreate(opts backend.CreateOpts) (backend.Backend, error) {
-	slot := strings.ToLower(strings.TrimSpace(opts.Slot))
-	if slot == "" {
-		slot = strings.ToLower(strings.TrimSpace(opts.Env["ROUNDPEN_SLOT"]))
-	}
-	switch routeKind(slot, opts.Image) {
-	case "qemu":
-		eng, err := b.qemuEngine()
-		if err != nil {
-			return nil, fmt.Errorf("qemu: %w", err)
-		}
-		return eng, nil
-	default:
-		return b.dockerEngine()
-	}
-}
-
-func routeKind(slot, image string) string {
-	slot = strings.ToLower(strings.TrimSpace(slot))
-	if slot == "browser" || slot == "mobile" || isQcow2(image) {
-		return "qemu"
-	}
-	return "docker"
-}
-
-func isQcow2(image string) bool {
-	return strings.Contains(strings.ToLower(image), ".qcow2")
-}
-
-func (b *Backend) remember(id string, eng backend.Backend) {
-	if eng == nil || id == "" {
-		return
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.routes[id] = eng.Name()
-}
-
-func (b *Backend) engine(id string) backend.Backend {
-	b.mu.Lock()
-	route := b.routes[id]
-	b.mu.Unlock()
-	switch route {
-	case "qemu":
-		if eng, err := b.qemuEngine(); err == nil {
-			return eng
-		}
-	case "docker":
-		if eng, err := b.dockerEngine(); err == nil {
-			return eng
-		}
-	}
-	if b.qemu != nil {
-		if _, err := b.qemu.VNCSock(id); err == nil {
-			b.remember(id, b.qemu)
-			return b.qemu
-		}
-	}
-	if qb, err := b.qemuEngine(); err == nil {
-		if _, err := qb.VNCSock(id); err == nil {
-			b.remember(id, qb)
-			return qb
-		}
-	}
-	if be, err := b.dockerEngine(); err == nil {
-		return be
-	}
-	return unavailableBackend{err: fmt.Errorf("no engine available for sandbox %s (Docker down and no QEMU instance)", id)}
-}
-
-// unavailableBackend fails every operation with a descriptive error instead of
-// panicking when neither Docker nor QEMU can be attached.
-type unavailableBackend struct{ err error }
-
-func (u unavailableBackend) Name() string { return "unavailable" }
-
-func (u unavailableBackend) Create(context.Context, backend.CreateOpts) (string, error) {
-	return "", u.err
-}
-func (u unavailableBackend) Start(context.Context, string) error  { return u.err }
-func (u unavailableBackend) Stop(context.Context, string) error   { return u.err }
-func (u unavailableBackend) Remove(context.Context, string) error { return u.err }
-func (u unavailableBackend) Exec(context.Context, string, backend.ExecOpts) (*backend.ExecResult, error) {
-	return nil, u.err
-}
-func (u unavailableBackend) Logs(context.Context, string) (io.ReadCloser, error) {
-	return nil, u.err
-}
-func (u unavailableBackend) Dial(context.Context, string, int) (net.Conn, error) {
-	return nil, u.err
-}
-func (u unavailableBackend) AttachPTY(context.Context, string, string, backend.PTYOpts, io.Reader, io.Writer) error {
-	return u.err
-}
-func (u unavailableBackend) ResizePTY(context.Context, string, string, uint16, uint16) error {
-	return u.err
-}
-func (u unavailableBackend) AttachExec(context.Context, string, backend.AttachExecOpts, io.Reader, io.Writer, io.Writer) error {
-	return u.err
-}
-
 func (b *Backend) Create(ctx context.Context, opts backend.CreateOpts) (string, error) {
-	eng, err := b.pickCreate(opts)
+	for _, slot := range []string{opts.Slot, opts.Env["ROUNDPEN_SLOT"]} {
+		if slot = strings.TrimSpace(slot); slot != "" && !strings.EqualFold(slot, "agent") {
+			return "", fmt.Errorf("unsupported sandbox slot %q: only agent is available", slot)
+		}
+	}
+	if engine := strings.TrimSpace(opts.Engine); engine != "" && !strings.EqualFold(engine, "docker") {
+		return "", fmt.Errorf("unsupported sandbox engine %q: use docker", engine)
+	}
+	if config.IsLegacyDiskImage(opts.Image) {
+		return "", fmt.Errorf("sandbox image must be an OCI reference")
+	}
+	eng, err := b.dockerEngine()
 	if err != nil {
 		return "", err
 	}
-	id, err := eng.Create(ctx, opts)
-	if err != nil {
-		return "", err
-	}
-	b.remember(opts.SandboxID, eng)
-	return id, nil
+	return eng.Create(ctx, opts)
 }
 
 func (b *Backend) Start(ctx context.Context, sandboxID string) error {
-	return b.engine(sandboxID).Start(ctx, sandboxID)
+	eng, err := b.dockerEngine()
+	if err != nil {
+		return err
+	}
+	return eng.Start(ctx, sandboxID)
 }
 
 func (b *Backend) Stop(ctx context.Context, sandboxID string) error {
-	return b.engine(sandboxID).Stop(ctx, sandboxID)
+	eng, err := b.dockerEngine()
+	if err != nil {
+		return err
+	}
+	return eng.Stop(ctx, sandboxID)
 }
 
 func (b *Backend) Remove(ctx context.Context, sandboxID string) error {
-	eng := b.engine(sandboxID)
-	err := eng.Remove(ctx, sandboxID)
-	b.mu.Lock()
-	delete(b.routes, sandboxID)
-	b.mu.Unlock()
-	return err
+	eng, err := b.dockerEngine()
+	if err != nil {
+		return err
+	}
+	return eng.Remove(ctx, sandboxID)
 }
 
 func (b *Backend) Exec(ctx context.Context, sandboxID string, opts backend.ExecOpts) (*backend.ExecResult, error) {
-	return b.engine(sandboxID).Exec(ctx, sandboxID, opts)
+	eng, err := b.dockerEngine()
+	if err != nil {
+		return nil, err
+	}
+	return eng.Exec(ctx, sandboxID, opts)
 }
 
 func (b *Backend) Logs(ctx context.Context, sandboxID string) (io.ReadCloser, error) {
-	return b.engine(sandboxID).Logs(ctx, sandboxID)
+	eng, err := b.dockerEngine()
+	if err != nil {
+		return nil, err
+	}
+	return eng.Logs(ctx, sandboxID)
 }
 
 func (b *Backend) Dial(ctx context.Context, sandboxID string, destPort int) (net.Conn, error) {
-	return b.engine(sandboxID).Dial(ctx, sandboxID, destPort)
+	eng, err := b.dockerEngine()
+	if err != nil {
+		return nil, err
+	}
+	return eng.Dial(ctx, sandboxID, destPort)
 }
 
 func (b *Backend) AttachPTY(ctx context.Context, sandboxID, sessionKey string, opts backend.PTYOpts, stdin io.Reader, stdout io.Writer) error {
-	return b.engine(sandboxID).AttachPTY(ctx, sandboxID, sessionKey, opts, stdin, stdout)
+	eng, err := b.dockerEngine()
+	if err != nil {
+		return err
+	}
+	return eng.AttachPTY(ctx, sandboxID, sessionKey, opts, stdin, stdout)
 }
 
 func (b *Backend) ResizePTY(ctx context.Context, sandboxID, sessionKey string, rows, cols uint16) error {
-	return b.engine(sandboxID).ResizePTY(ctx, sandboxID, sessionKey, rows, cols)
+	eng, err := b.dockerEngine()
+	if err != nil {
+		return err
+	}
+	return eng.ResizePTY(ctx, sandboxID, sessionKey, rows, cols)
 }
 
 func (b *Backend) AttachExec(ctx context.Context, sandboxID string, opts backend.AttachExecOpts, stdin io.Reader, stdout, stderr io.Writer) error {
-	return b.engine(sandboxID).AttachExec(ctx, sandboxID, opts, stdin, stdout, stderr)
-}
-
-// CopyToWorkspace forwards to Docker when the sandbox is on the docker engine.
-func (b *Backend) CopyToWorkspace(ctx context.Context, sandboxID, destRel string, r io.Reader) error {
-	eng := b.engine(sandboxID)
-	c, ok := eng.(interface {
-		CopyToWorkspace(context.Context, string, string, io.Reader) error
-	})
-	if !ok {
-		return fmt.Errorf("guest workspace IO requires Docker")
-	}
-	return c.CopyToWorkspace(ctx, sandboxID, destRel, r)
-}
-
-// CopyFromWorkspace forwards to Docker when the sandbox is on the docker engine.
-func (b *Backend) CopyFromWorkspace(ctx context.Context, sandboxID, srcRel string) (io.ReadCloser, error) {
-	eng := b.engine(sandboxID)
-	c, ok := eng.(interface {
-		CopyFromWorkspace(context.Context, string, string) (io.ReadCloser, error)
-	})
-	if !ok {
-		return nil, fmt.Errorf("guest workspace IO requires Docker")
-	}
-	return c.CopyFromWorkspace(ctx, sandboxID, srcRel)
-}
-
-// ListWorkspaceDir forwards to Docker when the sandbox is on the docker engine.
-func (b *Backend) ListWorkspaceDir(ctx context.Context, sandboxID, rel string) ([]workspace.DirEntry, error) {
-	eng := b.engine(sandboxID)
-	c, ok := eng.(interface {
-		ListWorkspaceDir(context.Context, string, string) ([]workspace.DirEntry, error)
-	})
-	if !ok {
-		return nil, fmt.Errorf("guest workspace IO requires Docker")
-	}
-	return c.ListWorkspaceDir(ctx, sandboxID, rel)
-}
-
-// VNCSock delegates to qemu when the sandbox is a VM.
-func (b *Backend) VNCSock(sandboxID string) (string, error) {
-	eng, err := b.qemuEngine()
+	eng, err := b.dockerEngine()
 	if err != nil {
-		return "", err
+		return err
 	}
-	return eng.VNCSock(sandboxID)
+	return eng.AttachExec(ctx, sandboxID, opts, stdin, stdout, stderr)
+}
+
+func (b *Backend) CopyToWorkspace(ctx context.Context, sandboxID, destRel string, r io.Reader) error {
+	eng, err := b.dockerEngine()
+	if err != nil {
+		return err
+	}
+	return eng.CopyToWorkspace(ctx, sandboxID, destRel, r)
+}
+
+func (b *Backend) CopyFromWorkspace(ctx context.Context, sandboxID, srcRel string) (io.ReadCloser, error) {
+	eng, err := b.dockerEngine()
+	if err != nil {
+		return nil, err
+	}
+	return eng.CopyFromWorkspace(ctx, sandboxID, srcRel)
+}
+
+func (b *Backend) ListWorkspaceDir(ctx context.Context, sandboxID, rel string) ([]workspace.DirEntry, error) {
+	eng, err := b.dockerEngine()
+	if err != nil {
+		return nil, err
+	}
+	return eng.ListWorkspaceDir(ctx, sandboxID, rel)
 }
 
 // DockerErr is the last docker attach error (for capability probes).
@@ -320,13 +201,6 @@ func (b *Backend) DockerErr() error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.derr
-}
-
-// QEMUErr is the last qemu attach error (for capability probes).
-func (b *Backend) QEMUErr() error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.qerr
 }
 
 // HasDocker reports whether Docker ping succeeded.
@@ -337,6 +211,9 @@ func (b *Backend) HasDocker() bool {
 
 // HasImage reports whether an OCI image ref is already present locally.
 func (b *Backend) HasImage(ctx context.Context, ref string) (bool, error) {
+	if config.IsLegacyDiskImage(ref) {
+		return false, fmt.Errorf("sandbox image must be an OCI reference")
+	}
 	be, err := b.dockerEngine()
 	if err != nil {
 		return false, err

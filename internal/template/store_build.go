@@ -22,17 +22,12 @@ func (s *Store) CreateTemplate(ctx context.Context, req CreateTemplateRequest) (
 	if !ValidateName(name) {
 		return CreateTemplateResult{}, fmt.Errorf("invalid template name %q", name)
 	}
-	profile := req.Profile
-	if profile == "" {
-		if strings.EqualFold(name, "browser") || strings.EqualFold(req.Slot, "browser") {
-			profile = "browser"
-		} else {
-			profile = "dev"
-		}
+	if err := validateStoredTemplate(ns, name, req.Slot, req.Profile, ""); err != nil {
+		return CreateTemplateResult{}, err
 	}
-	slot := NormalizeSlot(req.Slot)
-	if req.Slot == "" {
-		slot = SlotFromProfile(profile)
+	profile := strings.TrimSpace(req.Profile)
+	if profile == "" {
+		profile = "dev"
 	}
 	cpu := req.CPUCount
 	if cpu <= 0 {
@@ -65,7 +60,7 @@ func (s *Store) CreateTemplate(ctx context.Context, req CreateTemplateRequest) (
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO templates (id, namespace, name, profile, slot, public, build_count, created_by)
 		VALUES ($1,$2,$3,$4,$5,$6,0,$7)`,
-		tplID, ns, name, profile, slot, req.Public, req.CreatedBy)
+		tplID, ns, name, profile, "agent", req.Public, req.CreatedBy)
 	if err != nil {
 		return CreateTemplateResult{}, err
 	}
@@ -117,6 +112,9 @@ func (s *Store) CreateTemplate(ctx context.Context, req CreateTemplateRequest) (
 
 // GetBuild returns build metadata.
 func (s *Store) GetBuild(ctx context.Context, templateID, buildID string) (BuildInfo, error) {
+	if _, err := s.GetByID(ctx, templateID); err != nil {
+		return BuildInfo{}, err
+	}
 	row := s.db.QueryRowContext(ctx, `
 		SELECT id, template_id, status, artifact_ref, cache_key, spec_json,
 			start_cmd, ready_cmd, snapshot, error_message, cpu_count, memory_mb, disk_size_mb
@@ -409,9 +407,10 @@ func scanBuildInfo(row rowScanner) (BuildInfo, error) {
 		return BuildInfo{}, err
 	}
 	info.Status = BuildStatus(status)
-	if artifact.Valid {
-		info.ArtifactRef = artifact.String
+	if err := ValidateAgentRef(artifact.String); err != nil {
+		return BuildInfo{}, err
 	}
+	info.ArtifactRef = artifact.String
 	if cache.Valid {
 		info.CacheKey = cache.String
 	}

@@ -129,13 +129,8 @@ func (f *fakeSandboxes) Create(_ context.Context, req sandbox.CreateRequest) (*s
 		Metadata: req.Metadata,
 		Image:    req.Image,
 	}
-	if sb.Image == "" && req.Metadata != nil {
-		switch req.Metadata["engine"] {
-		case "docker":
-			sb.Image = "roundpen-code-agent:local"
-		case "qemu":
-			sb.Image = "images/browser-qemu/out/browser.qcow2"
-		}
+	if sb.Image == "" && req.Metadata["engine"] == "docker" {
+		sb.Image = "roundpen-code-agent:local"
 	}
 	f.put(sb)
 	return f.clone(sb), nil

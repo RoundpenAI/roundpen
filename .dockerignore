@@ -5,6 +5,7 @@
 .bin
 /bin
 /data
+/images/*/out/
 **/.pg0
 **/node_modules
 **/dist

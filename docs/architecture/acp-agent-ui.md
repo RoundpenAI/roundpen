@@ -1,6 +1,6 @@
 # ACP Gateway & Agent Web UI
 
-助手优先的控制面：浏览器经 WebSocket 与助手对话，控制面作为 ACP Client。**System Agent** 在控制面进程内运行（无沙箱）；coding / stdio Agent 仍在沙箱内拉起。每个助手（`/v1/assistants`）绑定一条主会话（`agent_sessions.assistant_id`）。
+浏览器经 WebSocket 与助手对话，控制面作为 ACP Client。**System Agent** 在控制面进程内运行，工作区命令交给 Docker，浏览器工具连接可选的 CDP 服务。助手和会话通过 `agent_sessions.assistant_id` 关联。
 
 相关：[environment-services.md](./environment-services.md)、[project-layout.md](./project-layout.md)、[assistant-first UI](../superpowers/specs/2026-09-12-assistant-first-ui-design.md)。
 
@@ -15,7 +15,7 @@
 | 概念 | 含义 |
 |------|------|
 | Assistant | 用户可见主体：简介、身份、能力、网络与目录授权 |
-| Provider | Agent 入口：`sysadmin`（进程内）、`claude`（QEMU `claude-agent-acp`）、或 `stdio`（自定义 AttachExec）；助手 ensure-session **当前默认 `sysadmin`**（暂不依赖沙箱） |
+| Provider | 仅开放进程内的 `sysadmin`，其他入口暂未开放 |
 | Agent Session | 助手下的对话会话；stdio 绑定 1 sandbox，sysadmin 可不绑沙箱 |
 | Provisioner | `internal/agentenv`：仅 NeedsSandbox 的 provider 创建沙箱并注入环境 |
 | AttachExec | 非 TTY 长驻 stdio 附着（coding ACP） |
@@ -43,13 +43,13 @@ Agent 可见工具对齐 Claude Code 命名；沙箱 / ensure 是实现细节（
 | Tool | 说明 |
 |------|------|
 | `Read` / `Write` / `Edit` | 工作区文件读写与精确替换（根 `/workspace`） |
-| `Glob` / `Grep` | 按路径模式找文件 / 内容搜索（guest `rg`/`find`） |
+| `Glob` / `Grep` | 按路径模式找文件 / 内容搜索（容器内 `rg`/`find`） |
 | `Bash` | 在 Agent workspace 跑 shell（替换旧 `sandbox_exec`） |
-| `ListEnvironments` | agent/browser 槽位状态（返回值剥离 `sandboxId`） |
+| `ListEnvironments` | Agent 槽位状态（返回值剥离 `sandboxId`） |
 | `ListTemplates` | 模板列表 |
 | `ListSessions` | 当前用户会话 |
 | `GetSettings` | 管理设置（admin） |
-| `browser_navigate` / `snapshot` / `click` / `type` / `press` / `screenshot` / `set_viewport` / `evaluate` | Browser Hub（对齐 MCP；首次调用隐式 ensure） |
+| `browser_navigate` / `snapshot` / `click` / `type` / `press` / `screenshot` / `set_viewport` / `evaluate` | Browser Hub 连接管理员配置的 CDP 服务 |
 
 `ListEnvironments` 里 agent `status=absent` 只表示还没启动——直接调用 `Bash` 或文件工具即可。
 
@@ -96,9 +96,9 @@ Git 个人令牌由控制面保存。助手使用[短期 Git 授权](../git-cred
 
 ### Chat 浏览器面板
 
-`/chats/:id` 宽屏左右分栏：左侧对话，右侧截图预览。出现 `browser_*` 工具或用户点 Show browser 时打开。Takeover 后可在预览上点击/打字处理验证码，Resume 后 Agent 继续控制。
+`/a/:assistantId/s/:id` 的浏览器面板通过 CDP 获取页面截图。用户接管后可点击页面或输入文字，交还后助手继续操作。
 
-这是 **headless CDP 截图流**，不是沙箱 noVNC。沙箱浏览器仍走 Workbench `preview-link` + :6080。
+部署和网络边界见[浏览器接入](browser.md)。
 
 ## System Agent 上下文（对齐 Claude Code）
 
@@ -118,7 +118,7 @@ Git 个人令牌由控制面保存。助手使用[短期 Git 授权](../git-cred
 
 ## Claude Code 上下文
 
-不能走 System Agent 那条「改 LLM messages 数组」的路径：`claude-agent-acp` 自己组请求。`session/load` 也只认 guest 磁盘上 Claude 自己的 session id，不是我们的 PG。
+不能走 System Agent 那条「改 LLM messages 数组」的路径：`claude-agent-acp` 自己组请求。`session/load` 也只认 执行环境中 Claude 自己的 session id，不是我们的 PG。
 
 同一套落库投影可以在 **stdio runtime 刚 `NewSession` 后的第一轮 Prompt** 里种进去：前面一块 restore 文本（user / assistant / tool 结果），后面仍是当前用户这句话。活着的 ACP session 后续轮次只发新字，避免和 Claude 内存历史叠两份。不要把历史再 `Prompt` 一遍，否则会重跑工具。
 
@@ -137,5 +137,4 @@ internal/browser  # Hub + agent session browser API
 - 用 ACP 驱动会话式 Agent UI
 - 完整 policy / toolgw 产品化（registry 仅 System Agent 内）
 - computer-use / 宿主机键鼠（预留扩展点；takeover 仅 CDP Input）
-- 聊天内嵌 noVNC / WebRTC 视频流
 - 替换 Sandboxes / Templates 运维页

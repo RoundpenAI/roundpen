@@ -9,6 +9,7 @@ import (
 	"github.com/RoundpenAI/roundpen/internal/agentsession"
 	"github.com/RoundpenAI/roundpen/internal/api/auth"
 	"github.com/RoundpenAI/roundpen/internal/browser"
+	"github.com/RoundpenAI/roundpen/internal/policy"
 )
 
 func (h *Handler) mountBrowser(mux *http.ServeMux) {
@@ -34,44 +35,11 @@ func (h *Handler) loadOwnedSession(w http.ResponseWriter, r *http.Request) (*age
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return nil, false
 	}
-	if sess.UserID != user.Username && user.Role != "admin" {
+	if sess.UserID != user.Username || sess.Status != "active" {
 		writeErr(w, http.StatusForbidden, "forbidden")
 		return nil, false
 	}
 	return sess, true
-}
-
-// hubKey resolves the browser Hub id without starting the Browser VM.
-// Status polls must stay cheap; use ensureHubKey when CDP work is needed.
-func (h *Handler) hubKey(r *http.Request, sess *agentsession.Session) string {
-	if h.Envs != nil && sess != nil {
-		userID := sess.UserID
-		if user := auth.GetUser(r.Context()); user != nil {
-			userID = user.Username
-		}
-		if id, err := h.Envs.BrowserSandboxID(r.Context(), userID); err == nil && id != "" {
-			return id
-		}
-	}
-	return browser.AgentBrowserID(sess.ID)
-}
-
-// ensureHubKey starts/resumes the user's Browser environment when present,
-// then returns the Hub id used for CDP.
-func (h *Handler) ensureHubKey(r *http.Request, sess *agentsession.Session) string {
-	if h.Envs != nil && sess != nil {
-		userID := sess.UserID
-		if user := auth.GetUser(r.Context()); user != nil {
-			userID = user.Username
-		}
-		if sb, err := h.Envs.EnsureBrowser(r.Context(), userID); err == nil && sb != nil {
-			return sb.ID
-		}
-		if id, err := h.Envs.BrowserSandboxID(r.Context(), userID); err == nil && id != "" {
-			return id
-		}
-	}
-	return browser.AgentBrowserID(sess.ID)
 }
 
 func (h *Handler) browserStatus(w http.ResponseWriter, r *http.Request) {
@@ -83,7 +51,7 @@ func (h *Handler) browserStatus(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, "browser hub not configured")
 		return
 	}
-	key := h.hubKey(r, sess)
+	key := browser.AgentBrowserID(sess.ID)
 	st := h.Hub.StatusEx(key)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"sessionId": sess.ID,
@@ -96,18 +64,39 @@ func (h *Handler) browserStatus(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// Apply the current assistant policy even if a human opens the browser first.
+func (h *Handler) sessionBrowser(w http.ResponseWriter, r *http.Request, sess *agentsession.Session) (*browser.Session, bool) {
+	a, err := h.Assistants.ExecutionAssistant(r.Context(), sess.UserID, sess.AssistantID)
+	if err != nil || !a.Capabilities.Browser {
+		writeErr(w, http.StatusForbidden, "browser capability disabled")
+		return nil, false
+	}
+	if h.Hub == nil || !h.Hub.Configured() {
+		writeErr(w, http.StatusServiceUnavailable, browserSetupHint)
+		return nil, false
+	}
+	if a.NetworkTier != policy.NetworkAll && a.NetworkTier != policy.NetworkDevSites {
+		writeErr(w, http.StatusForbidden, "browser network disabled")
+		return nil, false
+	}
+	ctx := policy.WithProfile(r.Context(), &policy.Profile{
+		AssistantID: a.ID, NetworkTier: a.NetworkTier, NetworkAllowlist: a.NetworkAllowlist,
+	})
+	bs, err := h.Hub.EnsureAgent(ctx, browser.AgentBrowserID(sess.ID), sess.ID)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return nil, false
+	}
+	return bs, true
+}
+
 func (h *Handler) browserScreenshot(w http.ResponseWriter, r *http.Request) {
 	sess, ok := h.loadOwnedSession(w, r)
 	if !ok {
 		return
 	}
-	if h.Hub == nil {
-		writeErr(w, http.StatusServiceUnavailable, "browser hub not configured")
-		return
-	}
-	bs, err := h.Hub.Ensure(r.Context(), h.ensureHubKey(r, sess))
-	if err != nil {
-		writeErr(w, http.StatusBadGateway, err.Error())
+	bs, ok := h.sessionBrowser(w, r, sess)
+	if !ok {
 		return
 	}
 	png, err := bs.Engine.Screenshot(r.Context())
@@ -139,11 +128,10 @@ func (h *Handler) browserTakeover(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	key := h.ensureHubKey(r, sess)
+	key := browser.AgentBrowserID(sess.ID)
 	if req.Enabled {
-		bs, err := h.Hub.Ensure(r.Context(), key)
-		if err != nil {
-			writeErr(w, http.StatusBadGateway, err.Error())
+		bs, ok := h.sessionBrowser(w, r, sess)
+		if !ok {
 			return
 		}
 		// Ensure there is a real page frame to screenshot (fresh Chrome is blank).
@@ -185,7 +173,7 @@ func (h *Handler) browserInput(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, "browser hub not configured")
 		return
 	}
-	key := h.ensureHubKey(r, sess)
+	key := browser.AgentBrowserID(sess.ID)
 	if !h.Hub.Takeover(key) {
 		writeErr(w, http.StatusConflict, "takeover not enabled")
 		return
@@ -195,11 +183,11 @@ func (h *Handler) browserInput(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	bs, err := h.Hub.Ensure(r.Context(), key)
-	if err != nil {
-		writeErr(w, http.StatusBadGateway, err.Error())
+	bs, ok := h.sessionBrowser(w, r, sess)
+	if !ok {
 		return
 	}
+	var err error
 	switch strings.ToLower(strings.TrimSpace(req.Type)) {
 	case "click":
 		err = bs.Engine.InputClick(r.Context(), req.X, req.Y)

@@ -1,4 +1,4 @@
-// Package userenv maps each user to fixed environment slots (agent / browser / mobile).
+// Package userenv maps each user to fixed environment slots.
 package userenv
 
 import (
@@ -17,9 +17,8 @@ import (
 )
 
 const (
-	SlotAgent   = "agent"
-	SlotBrowser = "browser"
-	SlotMobile  = "mobile"
+	SlotAgent  = "agent"
+	SlotMobile = "mobile"
 )
 
 // Store persists user → environment mappings.
@@ -100,11 +99,10 @@ var errSlotFailed = errors.New("sandbox is failed")
 
 // Config controls Ensure* defaults.
 type Config struct {
-	BrowserTemplate string // default "browser-desktop"
-	AgentTemplate   string // default "code-agent"
-	PublicURL       string // control-plane / llmgw base, e.g. http://127.0.0.1:9527
-	VirtualKey      string // llmgw virtual key (not an upstream key)
-	DefaultModel    func() string
+	AgentTemplate string // default "code-agent"
+	PublicURL     string // control-plane / llmgw base, e.g. http://127.0.0.1:9527
+	VirtualKey    string // llmgw virtual key (not an upstream key)
+	DefaultModel  func() string
 }
 
 // SetGateway records the public base URL and virtual key injected into new slots.
@@ -181,24 +179,6 @@ func (s *Service) lockSlot(ctx context.Context, userID, slot string) (func(), er
 	}
 }
 
-func (s *Service) browserTemplate() string {
-	t := strings.TrimSpace(s.Config.BrowserTemplate)
-	if t == "" {
-		return "browser-desktop"
-	}
-	return t
-}
-
-// EnsureBrowser starts or resumes the user's Browser QEMU environment.
-func (s *Service) EnsureBrowser(ctx context.Context, userID string) (*sandbox.Sandbox, error) {
-	if s.Probe != nil {
-		if err := s.Probe.RequireBrowser(); err != nil {
-			return nil, err
-		}
-	}
-	return s.ensure(ctx, userID, SlotBrowser, s.browserTemplate(), "Browser", runtime.EngineQEMU)
-}
-
 // EnsureAgent starts or resumes the user's Cloud Agent environment.
 // Agent is always Docker + code-agent (or Config.AgentTemplate override).
 func (s *Service) EnsureAgent(ctx context.Context, userID string) (*sandbox.Sandbox, error) {
@@ -221,16 +201,17 @@ type EnvView struct {
 	SandboxID  string `json:"sandboxId,omitempty"`
 	TemplateID string `json:"templateId,omitempty"`
 	Status     string `json:"status"`
+	Provider   string `json:"provider,omitempty"`
 	Name       string `json:"name,omitempty"`
 }
 
-// List returns agent/browser(+mobile placeholder) views for the user.
+// List returns the Agent environment and reserved mobile slot.
 func (s *Service) List(ctx context.Context, userID string) ([]EnvView, error) {
 	ctx, err := accountContext(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
-	slots := []string{SlotAgent, SlotBrowser, SlotMobile}
+	slots := []string{SlotAgent, SlotMobile}
 	maps, err := s.Store.List(ctx, userID)
 	if err != nil {
 		return nil, err
@@ -271,19 +252,6 @@ func (s *Service) List(ctx context.Context, userID string) ([]EnvView, error) {
 		out = append(out, v)
 	}
 	return out, nil
-}
-
-// BrowserSandboxID returns the mapped browser env id if present.
-func (s *Service) BrowserSandboxID(ctx context.Context, userID string) (string, error) {
-	ctx, err := accountContext(ctx, userID)
-	if err != nil {
-		return "", err
-	}
-	m, err := s.Store.Get(ctx, userID, SlotBrowser)
-	if err != nil || m == nil {
-		return "", err
-	}
-	return m.SandboxID, nil
 }
 
 func (s *Service) ensure(ctx context.Context, userID, slot, templateID, category, engine string) (*sandbox.Sandbox, error) {
@@ -358,6 +326,11 @@ func (s *Service) adopt(ctx context.Context, userID, slot, templateID, engine, s
 	if err != nil {
 		return nil, err
 	}
+	// An unsupported persisted instance may still contain user data. Keep
+	// its mapping intact and never restart it or enter failed-slot cleanup.
+	if runtime.EngineOfImage(sb.Image) != engine || (sb.Metadata["engine"] != "" && sb.Metadata["engine"] != engine) {
+		return nil, fmt.Errorf("sandbox %s uses an unsupported runtime: archive it before creating a Docker Agent", sandboxID)
+	}
 	switch sb.Status {
 	case sandbox.StatusRunning:
 	case sandbox.StatusPaused, sandbox.StatusStopped:
@@ -372,9 +345,6 @@ func (s *Service) adopt(ctx context.Context, userID, slot, templateID, engine, s
 		return nil, errSlotFailed
 	default:
 		return nil, fmt.Errorf("sandbox %s is %s", sandboxID, sb.Status)
-	}
-	if engine != "" && strings.TrimSpace(sb.Image) != "" && runtime.EngineOfImage(sb.Image) != engine {
-		return nil, errSlotFailed
 	}
 	if err := s.Store.Upsert(ctx, userID, slot, sb.ID, templateID); err != nil {
 		return sb, err
@@ -398,16 +368,14 @@ func (s *Service) createSlot(ctx context.Context, userID, slot, templateID, cate
 		meta["engine"] = engine
 	}
 	create := sandbox.CreateRequest{
-		TemplateID: templateID,
-		Name:       name,
-		Category:   category,
-		IsDefault:  true,
-		Env:        env,
-		Metadata:   meta,
-		TTL:        24 * time.Hour,
-	}
-	if slot == SlotAgent {
-		create.AccountWorkspace = true
+		TemplateID:       templateID,
+		AccountWorkspace: true,
+		Name:             name,
+		Category:         category,
+		IsDefault:        true,
+		Env:              env,
+		Metadata:         meta,
+		TTL:              24 * time.Hour,
 	}
 	return s.Sandboxes.Create(ctx, create)
 }

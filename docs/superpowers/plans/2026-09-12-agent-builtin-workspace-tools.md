@@ -512,7 +512,7 @@ Prior user messages, your replies, and tool calls/results are included when this
 - [ ] **Step 3: Update loop constants + `agentAbsentOnly`**
 
 ```go
-infraNudgeText = "Browser Chrome is not ready. Do not keep clicking page tools. Wait, then retry browser_* once. If it still fails, report that the Browser environment is not available."
+infraNudgeText = "The browser service is unavailable. Check the CDP configuration before retrying browser tools."
 infraStopText  = "Stopped: Browser DevTools is not reachable. Retrying page tools will not help."
 agentAbsentNudgeText = "Agent workspace is not started (status=absent). That is not a missing capability. Call Bash or a file tool now. Do not stop after listing, and do not use the Browser for git or shell."
 ```

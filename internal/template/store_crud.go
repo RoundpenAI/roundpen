@@ -46,16 +46,16 @@ const templateFromJoin = `
 
 // GetByID returns one template with its default-tag build metadata.
 func (s *Store) GetByID(ctx context.Context, templateID string) (Record, error) {
-	if err := s.RepairDefaultTag(ctx, templateID); err != nil {
-		return Record{}, err
-	}
 	row := s.db.QueryRowContext(ctx, `SELECT`+templateSelectCols+templateFromJoin+`
 		WHERE t.id=$1`, templateID)
 	rec, err := scanRecord(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Record{}, ErrNotFound
 	}
-	return rec, err
+	if err != nil {
+		return Record{}, err
+	}
+	return rec, s.RepairDefaultTag(ctx, templateID)
 }
 
 // ListBuilds returns builds for a template, newest first.
@@ -80,6 +80,9 @@ func (s *Store) ListBuilds(ctx context.Context, templateID string) ([]BuildSumma
 		); err != nil {
 			return nil, err
 		}
+		if ValidateAgentRef(b.ArtifactRef) != nil {
+			continue
+		}
 		b.Status = BuildStatus(status)
 		out = append(out, b)
 	}
@@ -88,14 +91,10 @@ func (s *Store) ListBuilds(ctx context.Context, templateID string) ([]BuildSumma
 
 // UpdateTemplate patches template metadata and default build resources.
 func (s *Store) UpdateTemplate(ctx context.Context, templateID string, req UpdateTemplateRequest) error {
+	if err := req.Validate(); err != nil {
+		return err
+	}
 	rec, err := s.GetByID(ctx, templateID)
-	if err != nil {
-		return err
-	}
-	if err := s.RepairDefaultTag(ctx, templateID); err != nil {
-		return err
-	}
-	rec, err = s.GetByID(ctx, templateID)
 	if err != nil {
 		return err
 	}
@@ -122,17 +121,9 @@ func (s *Store) UpdateTemplate(ctx context.Context, templateID string, req Updat
 				profile = "dev"
 			}
 		}
-		slot := rec.Slot
-		if req.Slot != nil {
-			slot = NormalizeSlot(*req.Slot)
-		} else if req.Profile != nil {
-			slot = SlotFromProfile(profile)
-		} else if slot == "" {
-			slot = SlotFromProfile(profile)
-		}
 		res, err := tx.ExecContext(ctx, `
 			UPDATE templates SET description=$2, public=$3, profile=$4, slot=$5, updated_at=now()
-			WHERE id=$1`, templateID, desc, public, profile, slot)
+			WHERE id=$1`, templateID, desc, public, profile, "agent")
 		if err != nil {
 			return err
 		}
@@ -211,19 +202,15 @@ func (req UpdateTemplateRequest) Validate() error {
 	if req.DiskSizeMB != nil && *req.DiskSizeMB <= 0 {
 		return fmt.Errorf("diskSizeMB must be positive")
 	}
+	var profile, slot string
 	if req.Profile != nil {
-		p := strings.TrimSpace(*req.Profile)
-		if p != "" && len([]rune(p)) > 32 {
+		profile = strings.TrimSpace(*req.Profile)
+		if len([]rune(profile)) > 32 {
 			return fmt.Errorf("profile too long")
 		}
 	}
 	if req.Slot != nil {
-		s := strings.ToLower(strings.TrimSpace(*req.Slot))
-		switch s {
-		case "", "agent", "browser", "mobile":
-		default:
-			return fmt.Errorf("slot must be agent, browser, or mobile")
-		}
+		slot = *req.Slot
 	}
-	return nil
+	return ValidateAgentSlot(slot, profile)
 }

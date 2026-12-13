@@ -1,10 +1,10 @@
 # Assistant Setup Wizard Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> Archived implementation notes. Follow [the deployment guide](../../../deploy/compose/README.md) and [the browser guide](../../architecture/browser.md) for the current setup.
 
 **Goal:** Extend assistant creation so the wizard first ensures LLM gateway is ready, then auto-detects host gaps, builds a whitelist install plan (LLM optional, deterministic fallback), runs installs with visible progress, and only creates the assistant after the workstation is ready.
 
-**Architecture:** New `internal/hostsetup` package owns privilege probe (`root` / `sudo -n` / `manual`), action catalog, in-memory plan+run state, runner (apt / `images/*/build.sh`), and HTTP under `/v1/setup/*`. Planner prefers LLMGW chat via `vk-roundpen-internal`; on failure uses Probe→actions mapping. Web `AssistantCreatePage` gains conditional「接通大脑」+「准备工位」steps; create API is only called after required actions succeed.
+The `internal/hostsetup` package owns Docker readiness, an action catalog, plan state and HTTP routes under `/v1/setup/*`. The planner can use the LLM gateway with a deterministic fallback. Browser access is an optional CDP service configured separately by an administrator.
 
 **Tech Stack:** Go control plane, existing `runtime.Probe` + LLMGW, React create wizard.
 
@@ -24,7 +24,7 @@
 | `internal/hostsetup/store.go` | In-memory plans/runs (YAGNI: no DB) |
 | `internal/hostsetup/http.go` | `/v1/setup/*` routes |
 | `internal/hostsetup/*_test.go` | Unit tests |
-| `cmd/roundpend/main.go` | Mount handler; inject Probe, Cfg, repo root, LLMGW |
+| `cmd/roundpend/main.go` | Mount handler and inject Probe, Cfg and LLMGW |
 | `web/src/api.ts` | Setup client types + methods |
 | `web/src/pages/AssistantCreatePage.tsx` | Full wizard UI |
 | `web/src/components/SetupWorkstation.tsx` | Action list + expand logs + confirm/recheck |
@@ -141,45 +141,29 @@ git commit -m "feat(hostsetup): probe non-interactive privilege for apt"
 - Create: `internal/hostsetup/plan.go`
 - Create: `internal/hostsetup/plan_test.go`
 
-- [ ] **Step 1: Failing test — browser preset pulls browser image when missing**
+- [ ] **Step 1. Test Docker readiness with both the code and browser presets.**
 
 ```go
 package hostsetup
 
-import (
-	"testing"
+import "testing"
 
-	"github.com/RoundpenAI/roundpen/internal/runtime"
-)
-
-func TestDeterministicPlanAgentAndBrowser(t *testing.T) {
+func TestDeterministicPlanDocker(t *testing.T) {
 	ctx := WizardContext{Preset: "code_browser"}
-	snap := runtime.Snapshot{
-		Engines: []runtime.EngineStatus{{
-			ID:      runtime.EngineQEMU,
-			Missing: []string{"QEMU binaries (qemu-system-x86_64, qemu-img)", "agent qcow2 image", "browser qcow2 image"},
-		}},
-	}
-	p := DeterministicPlan(ctx, snap, PrivilegeManual)
+	p := DeterministicPlan(ctx, HostFacts{}, PrivilegeManual)
 	ids := actionIDs(p)
-	if !contains(ids, ActionInstallQEMU) || !contains(ids, ActionBuildAgentImage) || !contains(ids, ActionBuildBrowserImage) {
+	if !contains(ids, ActionInstallDocker) {
 		t.Fatalf("ids=%v", ids)
 	}
 	for _, a := range p.Actions {
-		if a.ID == ActionInstallQEMU && a.Privilege != PrivilegeManual {
-			t.Fatalf("qemu privilege: %s", a.Privilege)
+		if a.ID == ActionInstallDocker && a.Privilege != PrivilegeManual {
+			t.Fatalf("docker privilege: %s", a.Privilege)
 		}
 	}
 }
 
 func TestDeterministicPlanEmptyWhenReady(t *testing.T) {
-	snap := runtime.Snapshot{
-		Engines: []runtime.EngineStatus{{
-			ID:         runtime.EngineQEMU,
-			AgentReady: true,
-		}},
-	}
-	p := DeterministicPlan(WizardContext{Preset: "code"}, snap, PrivilegeAuto)
+	p := DeterministicPlan(WizardContext{Preset: "code"}, HostFacts{DockerReady: true}, PrivilegeAuto)
 	if len(p.Actions) != 0 {
 		t.Fatalf("want empty, got %#v", p.Actions)
 	}
@@ -197,11 +181,7 @@ Run: `go test ./internal/hostsetup/ -run TestDeterministicPlan -count=1`
 `actions.go` constants:
 
 ```go
-const (
-	ActionInstallQEMU       = "install_qemu"
-	ActionBuildAgentImage   = "build_agent_image"
-	ActionBuildBrowserImage = "build_browser_image"
-)
+const ActionInstallDocker = "install_docker"
 
 type ActionDef struct {
 	ID       string
@@ -212,7 +192,7 @@ type ActionDef struct {
 }
 ```
 
-Register three defs. QEMU hint: root → `apt-get install -y qemu-system-x86 qemu-utils`; else → `sudo apt-get install -y qemu-system-x86 qemu-utils`. Build hints: `make agent-image` / `make browser-image`.
+The action catalog may offer Docker setup. For browser access, direct administrators to the CDP connection settings.
 
 `plan.go`:
 
@@ -238,23 +218,13 @@ type Plan struct {
 	Summary string          `json:"summary"`
 	Actions []PlannedAction `json:"actions"`
 }
-
-func DeterministicPlan(ctx WizardContext, snap runtime.Snapshot, priv Privilege) Plan {
-	// Find qemu engine; inspect Missing strings / AgentReady / BrowserReady.
-	// Always require agent image+binaries for default QEMU path unless AgentReady.
-	// If preset is code_browser OR capabilities imply browser, also browser image when !BrowserReady.
-	// Map missing → whitelist actions; set Privilege on install_qemu only.
-	// Summary in Chinese, short.
-}
 ```
 
-Match Probe missing text loosely (`strings.Contains`) or better: add exported helpers on Probe later if needed. Prefer checking `AgentReady`/`BrowserReady` and separately `qemu.BinariesAvailable()` / `qemu.ValidateImage` via injecting callbacks on `Planner` struct to keep tests fakeable:
+Inject the Docker readiness check so tests can provide their own facts.
 
 ```go
 type HostFacts struct {
-	BinariesOK   bool
-	AgentImageOK bool
-	BrowserImageOK bool
+	DockerReady bool
 }
 
 func PlanFromFacts(ctx WizardContext, f HostFacts, priv Privilege) Plan
@@ -293,23 +263,12 @@ func TestRunnerRejectsUnknownAction(t *testing.T) {
 }
 ```
 
-Use an `execFunc` field on Runner for tests of `install_qemu` building argv:
-
-```go
-func TestInstallQEMUArgvRoot(t *testing.T) {
-	argv := installQEMUArgv(true) // []string{"apt-get", "install", "-y", "qemu-system-x86", "qemu-utils"}
-	// assert
-}
-func TestInstallQEMUArgvSudoN(t *testing.T) {
-	argv := installQEMUArgv(false) // sudo -n apt-get ...
-}
-```
+Use a fake executor to test both root and non-interactive sudo paths. Reject unknown actions.
 
 - [ ] **Step 2: Implement runner**
 
 ```go
 type Runner struct {
-	RepoRoot string
 	mu       sync.Mutex
 	locks    map[string]*sync.Mutex // per action id
 	// LookPath / Command overridable in tests if needed
@@ -318,16 +277,12 @@ type Runner struct {
 func (r *Runner) Run(ctx context.Context, actionID string, priv Privilege, log io.Writer) error {
 	// acquire per-id lock
 	switch actionID {
-	case ActionInstallQEMU:
+	case ActionInstallDocker:
 		if priv != PrivilegeAuto {
-			return fmt.Errorf("install_qemu requires privilege=auto (use manual copy-paste flow)")
+			return fmt.Errorf("docker setup requires manual confirmation")
 		}
-		argv := installQEMUArgv(os.Geteuid() == 0)
+		argv := installDockerArgv(os.Geteuid() == 0)
 		return r.runCmd(ctx, argv[0], argv[1:], log)
-	case ActionBuildAgentImage:
-		return r.runCmd(ctx, "bash", []string{filepath.Join(r.RepoRoot, "images/agent-qemu/build.sh")}, log)
-	case ActionBuildBrowserImage:
-		return r.runCmd(ctx, "bash", []string{filepath.Join(r.RepoRoot, "images/browser-qemu/build.sh")}, log)
 	default:
 		return fmt.Errorf("unknown action %q", actionID)
 	}
@@ -335,8 +290,6 @@ func (r *Runner) Run(ctx context.Context, actionID string, priv Privilege, log i
 ```
 
 `runCmd`: `exec.CommandContext`, stdout+stderr to `log`, return error on non-zero.
-
-Repo root: from `ROUNDPEN_REPO_ROOT` or walk up from cwd for `images/agent-qemu/build.sh`.
 
 - [ ] **Step 3: Tests PASS + commit**
 
@@ -359,11 +312,11 @@ States: `pending_confirm` | `pending_manual` | `queued` | `running` | `succeeded
 
 ```go
 func TestCreatePlanStartsNonSensitive(t *testing.T) {
-	// plan with only build_agent_image → status becomes running/queued then succeeded with fake runner
+	// Test a non-sensitive action using a fake runner.
 }
 
 func TestSensitiveManualStaysPendingManual(t *testing.T) {
-	// install_qemu + PrivilegeManual → pending_manual; Confirm is no-op or returns error directing to Recheck
+	// Manual Docker setup remains pending until the user requests a recheck.
 }
 
 func TestSensitiveAutoConfirmRuns(t *testing.T) {
@@ -371,7 +324,7 @@ func TestSensitiveAutoConfirmRuns(t *testing.T) {
 }
 
 func TestRecheckSucceedsWhenFactOK(t *testing.T) {
-	// pending_manual; after facts say binaries OK → succeeded
+	// A successful Docker readiness probe completes the pending action.
 }
 ```
 
@@ -381,7 +334,7 @@ func TestRecheckSucceedsWhenFactOK(t *testing.T) {
 type Service struct {
 	Probe    *runtime.Probe
 	Runner   *Runner
-	Facts    func() HostFacts // default from Probe+qemu
+	Facts    func() HostFacts // default from the Docker probe
 	PlanLLM  func(ctx context.Context, w WizardContext, f HostFacts) (Plan, error) // optional
 	plans    sync.Map // id → *PlanRecord
 }
@@ -507,9 +460,9 @@ git commit -m "feat(hostsetup): expose /v1/setup LLM-ready and plan APIs"
 
 ```go
 func TestReconcilePlanDropsUnknown(t *testing.T) {
-	raw := Plan{Summary: "x", Actions: []PlannedAction{{ID: "rm_rf", Title: "bad"}, {ID: ActionBuildAgentImage, Title: "盘"}}}
-	out := Reconcile(raw, HostFacts{BinariesOK: true, AgentImageOK: false}, PrivilegeAuto, WizardContext{Preset: "code"})
-	if len(out.Actions) != 1 || out.Actions[0].ID != ActionBuildAgentImage {
+	raw := Plan{Summary: "x", Actions: []PlannedAction{{ID: "rm_rf", Title: "bad"}, {ID: ActionInstallDocker, Title: "Docker"}}}
+	out := Reconcile(raw, HostFacts{DockerReady: false}, PrivilegeAuto, WizardContext{Preset: "code"})
+	if len(out.Actions) != 1 || out.Actions[0].ID != ActionInstallDocker {
 		t.Fatalf("%#v", out.Actions)
 	}
 	if out.Actions[0].Command == "" {
@@ -644,7 +597,7 @@ type Step = 'llm' | 'name' | 'identity' | 'preset' | 'setup' | 'done'
 
 - [ ] **Step 2: Manual smoke**
 
-With LLM configured and missing qcow2: wizard shows build action running; after image exists, create succeeds.
+With the LLM configured and Docker ready, verify that assistant creation succeeds without a browser endpoint.
 
 - [ ] **Step 3: Commit**
 
@@ -659,22 +612,13 @@ git commit -m "feat(web): assistant create wizard with LLM gate and workstation"
 
 **Files:**
 - Modify: `internal/assistant/http.go` (optional): if desired, reject create when default engine not agent-ready — **prefer UI gate only** this plan to avoid breaking API scripts; document that.  
-- Modify: `README.md` or `docs/architecture/qemu-agent.md`: one paragraph pointing at wizard auto-build + sudo probe behavior.
+- Link to the [CDP deployment guide](../../architecture/browser.md) for optional browser access.
 
-- [ ] **Step 1: Short doc note under qemu-agent “首次使用”**
-
-- [ ] **Step 2: Full test**
+- [ ] **Run the full test suite**
 
 ```bash
 go test ./internal/hostsetup/ ./internal/runtime/ -count=1
 cd web && npx tsc --noEmit
-```
-
-- [ ] **Step 3: Commit**
-
-```bash
-git add docs/architecture/qemu-agent.md
-git commit -m "docs: note setup wizard auto-prepares QEMU workstation"
 ```
 
 ---

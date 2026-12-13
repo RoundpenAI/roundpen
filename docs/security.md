@@ -39,11 +39,11 @@ Roundpen 按「控制面 → 沙箱抽象 → 后端引擎 → 运行时」分�
 ```
 Agent / 框架
       │
-Environment Services   ← 终端、工作区、端口预览（及后续 Browser 等）
+Environment Services   ← 终端、工作区、端口预览
       │
 Sandbox Manager        ← 生命周期、执行、超时
       │
-Backend                ← Agent: Docker；Browser/Desktop/Mobile: QEMU（规划：Kubernetes）
+Backend                ← Docker Agent
       │
 OCI Runtime            ← runc / gVisor / Kata 等（Agent 容器按部署选择）
 ```
@@ -53,7 +53,7 @@ OCI Runtime            ← runc / gVisor / Kata 等（Agent 容器按部署选�
 | 控制面 | 鉴权、策略、审计、记忆、LLM 与工具网关 |
 | Environment Services | Agent 操作面：文件、终端、预览等 |
 | Sandbox 抽象 | 统一生命周期与 exec，不绑定具体引擎 |
-| Backend | 槽位固定后端：**Agent → Docker**；**Browser / Desktop / Mobile → QEMU**（规划：Kubernetes） |
+| Backend | Docker 执行 Agent 命令，浏览器由控制面独立连接 CDP 服务 |
 | OCI Runtime | Agent 容器由后端选用 runc / gVisor / Kata 等 |
 
 控制面与执行面职责分离：安全策略集中在控制面执行，更换后端引擎时不必重写规则。
@@ -67,20 +67,18 @@ OCI Runtime            ← runc / gVisor / Kata 等（Agent 容器按部署选�
 - 同一账号的文件会在多次调用之间保留。宿主机目录授权记录不会额外挂载目录。只在工作区存放允许该账号所有助手读取的内容。升级和备份流程见[工作区说明](architecture/account-workspaces.md)。
 - 助手的 Bash、Grep 和 Glob 各用独立的 Docker 容器，继承槽位镜像和资源限制，只挂载工作区以及白名单代理所需的临时套接字。工作区以外的安装和后台进程不会跨命令保留。人工终端和直接调用沙箱管理 API 属于用户操作，使用槽位实例，不受助手档案控制。
 - `none` 使用无外部网络的容器，同时禁止浏览器工具。`dev_sites` 同样关闭容器外部网络，只通过代理向允许的域名打开 443 端口隧道。代理检查解析出的公网地址。内网 Git 另需管理员明确许可，详见 [Git 凭证](git-credentials.md)。远程 Docker 或缺少中继工具的镜像在此模式下无法使用代理联网。`all` 使用 Docker 默认网络。
-- Browser 的 `dev_sites` 模式使用独立 Chrome 上下文和 HTTP(S) 域名控制。CDP 访问控制无法保证隔离浏览器的全部网络协议。高敏感部署请额外限制虚拟机出口，或关闭浏览器能力。详见 [Browser 限制](architecture/qemu-browser.md)。
+- 浏览器的 `dev_sites` 模式使用独立 Chrome 上下文和 HTTP(S) 域名控制。CDP 访问控制无法保证隔离浏览器的全部网络协议。高敏感部署请额外限制浏览器服务的网络出口，或关闭浏览器能力。详见[浏览器接入和网络权限](architecture/browser.md)。
 - 网络策略约束工具环境。模型仍会收到对话和工具输出。请单独审核上游模型、项目权限和工作区内容。白名单网站也可能接受外传的数据。
 
 ## 设计原则
 
-### 1. 槽位后端钉死
+### 1. 分开管理执行环境与浏览器服务
 
-用户不应被要求选择运行时。Roundpen 按槽位固定后端，减少错误配置面：
+控制面按能力选择执行方式。
 
 - **Agent → Docker**：容器默认丢弃特权（`CapDrop: ALL`）、禁止提权（`no-new-privileges`），可按需选用 `runc`、`crun`、`gVisor`、`Kata` 等 OCI 运行时。默认使用随源码构建的工具镜像。
-- **Browser / Desktop / Mobile → QEMU**：qemu 虚拟机提供画面与 CDP；与 Agent 容器隔离。
+- **浏览器 → CDP**。管理员可接入 Docker Browserless 或远程服务，助手按对话使用独立的浏览器上下文。
 - **Kubernetes**（规划中）：面向集群扩展，预留 Backend 接口。
-
-同一套 API、按槽位固定后端——不再提供 QEMU/Kern/Docker 三选一。
 
 ### 2. 工作区有边界，文件访问可管
 
@@ -116,13 +114,13 @@ OCI Runtime            ← runc / gVisor / Kata 等（Agent 容器按部署选�
 
 ### 6. 开放协议，降低接入成本
 
-Roundpen 提供原生 REST API 与 Web 控制台；用户登录后获得固定 Agent / Browser 环境槽位，便于私有化部署与策略审计。
+Roundpen 提供原生 REST API 与 Web 控制台。登录后，用户使用各自的 Docker Agent，可选的浏览器会话由控制面按对话管理。
 
 ## 已交付能力
 
 | 能力 | 说明 |
 |------|------|
-| 沙箱隔离与生命周期 | 创建、执行、停止、超时；按属主隔离；Agent 用 Docker、Browser 用 QEMU |
+| 沙箱隔离与生命周期 | Docker Agent 的创建、执行、停止、超时及属主隔离 |
 | 工作区与文件 API | 路径与 symlink 边界校验；Agent 工作区经容器读写（与 Agent 同身份） |
 | 终端与端口预览 | 认证终端 WebSocket（同源 Origin）；预览须短时令牌 |
 | 用户体系 | 密码登录 + 每用户 API Key；登录限流 |
@@ -145,7 +143,7 @@ Roundpen 提供原生 REST API 与 Web 控制台；用户登录后获得固定 A
 | 加固运行时 | gVisor、Kata 等的生产级配置与文档 | 部分可配置，文档与默认方案完善中 |
 | Kubernetes 后端（`backend/k8s`） | 集群环境下的沙箱调度 | 架构预留 |
 | 企业能力 | 多租户、SSO、合规级审计 | Open Core / 远期 |
-| 更多环境形态 | Browser、Desktop、Mobile 等 Agent 操作面 | Environment Services 扩展 |
+| 更多环境形态 | Desktop、Mobile 等 Agent 操作面 | Environment Services 扩展 |
 
 路线图阶段划分见仓库 [README.md](../README.md#路线图)。
 

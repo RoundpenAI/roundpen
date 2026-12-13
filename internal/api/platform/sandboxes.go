@@ -20,6 +20,9 @@ type Handler struct {
 }
 
 type newSandboxReq struct {
+	Slot       string            `json:"slot"`
+	Engine     string            `json:"engine"`
+	Profile    string            `json:"profile"`
 	Name       string            `json:"name"`
 	Category   string            `json:"category"`
 	IsDefault  bool              `json:"isDefault"`
@@ -90,6 +93,14 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid json")
 		return
 	}
+	if err := template.ValidateAgentSlot(req.Slot, req.Profile); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if engine := strings.TrimSpace(req.Engine); engine != "" && !strings.EqualFold(engine, "docker") {
+		writeErr(w, http.StatusBadRequest, "only the Docker agent engine is supported")
+		return
+	}
 	ttl := time.Duration(req.Timeout) * time.Second
 	sb, err := h.Manager.Create(r.Context(), sandbox.CreateRequest{
 		Name:       req.Name,
@@ -100,6 +111,10 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		Env:        req.EnvVars,
 		Metadata:   req.Metadata,
 	})
+	if errors.Is(err, template.ErrUnsupportedTemplate) || errors.Is(err, sandbox.ErrUnsupportedRuntime) {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if errors.Is(err, sandbox.ErrConflict) {
 		writeErr(w, http.StatusConflict, err.Error())
 		return
@@ -135,8 +150,7 @@ func (h *Handler) resolve(w http.ResponseWriter, r *http.Request) {
 		Name:     r.URL.Query().Get("name"),
 		Category: r.URL.Query().Get("category"),
 	})
-	if errors.Is(err, sandbox.ErrNotFound) {
-		writeErr(w, http.StatusNotFound, "sandbox not found")
+	if writeSandboxLookupError(w, err) {
 		return
 	}
 	if err != nil {
@@ -149,8 +163,7 @@ func (h *Handler) resolve(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("sandboxID")
 	sb, err := h.Manager.Get(r.Context(), id)
-	if errors.Is(err, sandbox.ErrNotFound) {
-		writeErr(w, http.StatusNotFound, "sandbox not found")
+	if writeSandboxLookupError(w, err) {
 		return
 	}
 	if err != nil {
@@ -180,8 +193,7 @@ func (h *Handler) patch(w http.ResponseWriter, r *http.Request) {
 		Category:  req.Category,
 		IsDefault: req.IsDefault,
 	})
-	if errors.Is(err, sandbox.ErrNotFound) {
-		writeErr(w, http.StatusNotFound, "sandbox not found")
+	if writeSandboxLookupError(w, err) {
 		return
 	}
 	if errors.Is(err, sandbox.ErrConflict) {
@@ -198,8 +210,7 @@ func (h *Handler) patch(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("sandboxID")
 	err := h.Manager.Delete(r.Context(), id)
-	if errors.Is(err, sandbox.ErrNotFound) {
-		writeErr(w, http.StatusNotFound, "sandbox not found")
+	if writeSandboxLookupError(w, err) {
 		return
 	}
 	if err != nil {
@@ -217,8 +228,7 @@ func (h *Handler) timeout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, err := h.Manager.SetTimeout(r.Context(), id, time.Duration(req.Timeout)*time.Second)
-	if errors.Is(err, sandbox.ErrNotFound) {
-		writeErr(w, http.StatusNotFound, "sandbox not found")
+	if writeSandboxLookupError(w, err) {
 		return
 	}
 	if err != nil {
@@ -234,8 +244,7 @@ func (h *Handler) connect(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewDecoder(r.Body).Decode(&body)
 
 	sb, resumed, err := h.Manager.Connect(r.Context(), id)
-	if errors.Is(err, sandbox.ErrNotFound) {
-		writeErr(w, http.StatusNotFound, "sandbox not found")
+	if writeSandboxLookupError(w, err) {
 		return
 	}
 	if err != nil {
@@ -256,8 +265,7 @@ func (h *Handler) connect(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) refreshes(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("sandboxID")
 	_, err := h.Manager.Refresh(r.Context(), id)
-	if errors.Is(err, sandbox.ErrNotFound) {
-		writeErr(w, http.StatusNotFound, "sandbox not found")
+	if writeSandboxLookupError(w, err) {
 		return
 	}
 	if err != nil {
@@ -265,6 +273,18 @@ func (h *Handler) refreshes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func writeSandboxLookupError(w http.ResponseWriter, err error) bool {
+	switch {
+	case errors.Is(err, sandbox.ErrNotFound):
+		writeErr(w, http.StatusNotFound, "sandbox not found")
+	case errors.Is(err, sandbox.ErrUnsupportedRuntime):
+		writeErr(w, http.StatusConflict, err.Error())
+	default:
+		return false
+	}
+	return true
 }
 
 func toResp(sb *sandbox.Sandbox) sandboxResp {

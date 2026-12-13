@@ -35,38 +35,24 @@ func WrapBrowserEnsure(err error) error {
 	}
 	return &InfraError{
 		Kind: "cdp_unavailable",
-		Msg: "Browser Chrome DevTools is not reachable. " +
-			"This is an environment problem, not a page problem. " +
-			"Do not keep retrying page tools; wait briefly and try browser_* once more, " +
-			"or report that the Browser is not ready. (" + shortInfra(msg) + ")",
+		Msg:  "Browser DevTools is not reachable. Check the Docker Browserless or remote CDP configuration before retrying.",
 	}
 }
 
 func isCDPInfraMessage(msg string) bool {
 	s := strings.ToLower(msg)
 	switch {
-	case strings.Contains(s, "nothing listening on guest"),
-		strings.Contains(s, "not serving devtools"),
+	case strings.Contains(s, "browser is not configured"),
+		strings.Contains(s, "cdp discovery"),
 		strings.Contains(s, "cdp attach"),
 		strings.Contains(s, "chrome not found"),
 		strings.Contains(s, "browser hub not configured"),
 		strings.Contains(s, "connection reset"),
-		strings.Contains(s, "env cdp"):
+		strings.Contains(s, "remote cdp"):
 		return true
 	default:
 		return false
 	}
-}
-
-func shortInfra(msg string) string {
-	msg = strings.TrimSpace(msg)
-	if i := strings.Index(msg, "Get \""); i >= 0 {
-		msg = strings.TrimSpace(msg[:i])
-	}
-	if len(msg) > 160 {
-		return msg[:160]
-	}
-	return msg
 }
 
 // InfraKind extracts a stable class from a tool result string.
@@ -79,7 +65,7 @@ func InfraKind(result string) string {
 			strings.Contains(s, "cdp attach") ||
 			strings.Contains(s, "connection reset") ||
 			strings.Contains(s, "chrome not found") ||
-			strings.Contains(s, "env cdp"))) {
+			strings.Contains(s, "remote cdp"))) {
 		return "cdp_unavailable"
 	}
 	return ""

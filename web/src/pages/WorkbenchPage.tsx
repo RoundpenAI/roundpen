@@ -3,7 +3,6 @@ import { Link, useParams } from 'react-router-dom'
 import {
   Banner,
   Button,
-  Card,
   InputNumber,
   Layout,
   Tabs,
@@ -47,7 +46,6 @@ export function WorkbenchPage() {
   const [port, setPort] = useState(3000)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [previewErr, setPreviewErr] = useState<string | null>(null)
-  const [mcpPath, setMcpPath] = useState<string | null>(null)
   const [editOpen, setEditOpen] = useState(false)
   const [editBusy, setEditBusy] = useState(false)
   const [editError, setEditError] = useState<string | null>(null)
@@ -57,15 +55,6 @@ export function WorkbenchPage() {
       const got = await sandboxes.get(id)
       setSb(got)
       setError(null)
-      const profile = got.metadata?.profile || ''
-      const isBrowser =
-        got.category?.toLowerCase() === 'browser' || profile === 'browser'
-      if (isBrowser) {
-        setPort((p) => (p === 3000 ? 8000 : p))
-        setMcpPath(`/v1/sandboxes/${id}/browser/mcp`)
-      } else {
-        setMcpPath(null)
-      }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'not found')
     }
@@ -516,48 +505,6 @@ export function WorkbenchPage() {
               >
                 Open preview
               </Button>
-              {mcpPath && (
-                <Card
-                  bodyStyle={{ padding: 8 }}
-                  style={{ background: 'var(--semi-color-fill-0)' }}
-                >
-                  <Typography.Text
-                    strong
-                    size="small"
-                    type="tertiary"
-                    style={{ display: 'block', marginBottom: 4 }}
-                  >
-                    Agent browser MCP
-                  </Typography.Text>
-                  <Typography.Text
-                    size="small"
-                    style={{
-                      display: 'block',
-                      wordBreak: 'break-all',
-                      fontFamily: 'var(--semi-font-family-code)',
-                      marginBottom: 8,
-                    }}
-                  >
-                    {mcpPath}
-                  </Typography.Text>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-                    {[
-                      { port: 8000, label: 'MCP 8000' },
-                      { port: 6080, label: 'noVNC 6080' },
-                    ].map((p) => (
-                      <Button
-                        key={p.port}
-                        theme="borderless"
-                        type="tertiary"
-                        size="small"
-                        onClick={() => setPort(p.port)}
-                      >
-                        {p.label}
-                      </Button>
-                    ))}
-                  </div>
-                </Card>
-              )}
               {previewErr && (
                 <Typography.Text type="danger" size="small">
                   {previewErr}

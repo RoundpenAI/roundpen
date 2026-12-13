@@ -1,27 +1,25 @@
 package runtime
 
-import "strings"
+import (
+	"strings"
 
-const (
-	EngineQEMU   = "qemu"
-	EngineDocker = "docker"
+	"github.com/RoundpenAI/roundpen/internal/config"
 )
 
-// NormalizeEngine returns qemu or docker (empty if unset/invalid).
+const EngineDocker = "docker"
+
+// NormalizeEngine returns the supported agent engine or an empty string.
 func NormalizeEngine(s string) string {
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case EngineQEMU, EngineDocker:
-		return strings.ToLower(strings.TrimSpace(s))
-	default:
-		return ""
+	if strings.EqualFold(strings.TrimSpace(s), EngineDocker) {
+		return EngineDocker
 	}
+	return ""
 }
 
-// EngineOfImage infers which engine a sandbox image belongs to.
+// EngineOfImage excludes legacy disk-backed instances from Docker adoption.
 func EngineOfImage(image string) string {
-	img := strings.ToLower(strings.TrimSpace(image))
-	if strings.Contains(img, ".qcow2") {
-		return EngineQEMU
+	if config.IsLegacyDiskImage(image) {
+		return ""
 	}
 	return EngineDocker
 }

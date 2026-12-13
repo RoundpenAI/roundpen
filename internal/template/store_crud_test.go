@@ -29,7 +29,7 @@ func TestStore_GetUpdateDeleteTemplate(t *testing.T) {
 	desc := "updated description"
 	pub := false
 	cpu := 4
-	profile := "browser"
+	profile := "shell"
 	if err := store.UpdateTemplate(ctx, created.TemplateID, UpdateTemplateRequest{
 		Description: &desc,
 		Public:      &pub,
@@ -43,7 +43,7 @@ func TestStore_GetUpdateDeleteTemplate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Description != desc || got.Public || got.CPUCount != 4 || got.Profile != "browser" {
+	if got.Description != desc || got.Public || got.CPUCount != 4 || got.Profile != "shell" {
 		t.Fatalf("after update: %+v", got)
 	}
 

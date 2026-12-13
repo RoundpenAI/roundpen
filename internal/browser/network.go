@@ -20,7 +20,7 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-// Keep at most one restricted page per browser slot. Never turn off interception
+// Keep at most one restricted page per session. Never turn off interception
 // on a live page. A different assistant, chat or allowlist gets a clean context.
 type restrictedSession struct {
 	Session
@@ -68,7 +68,7 @@ func (h *Hub) EnsureAgent(ctx context.Context, id, sessionID string) (*Session, 
 		AssistantID: p.AssistantID, NetworkTier: p.NetworkTier,
 		NetworkAllowlist: slices.Clone(p.NetworkAllowlist),
 	}
-	child, err := eng.newRestrictedEngine(profile)
+	child, err := eng.newRestrictedEngine(ctx, profile)
 	if err != nil {
 		return nil, fmt.Errorf("enabling browser network policy: %w", err)
 	}
@@ -114,60 +114,82 @@ func proxyBypassList(p *policy.Profile) string {
 	return strings.Join(rules, ";")
 }
 
-func (e *chromeEngine) newRestrictedEngine(p *policy.Profile) (*chromeEngine, error) {
+func (e *chromeEngine) newRestrictedEngine(req context.Context, p *policy.Profile) (*chromeEngine, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.ctx == nil {
 		return nil, fmt.Errorf("browser closed")
 	}
-	// Chrome needs a window for the first target in a new browser context.
-	browser := cdp.WithExecutor(e.ctx, chromedp.FromContext(e.ctx).Browser)
-	id, err := target.CreateBrowserContext().WithDisposeOnDetach(true).
-		WithProxyServer("http://127.0.0.1:0").WithProxyBypassList(proxyBypassList(p)).Do(browser)
+	connect, cancel := context.WithTimeout(req, cdpConnectTimeout)
+	defer cancel()
+	return newIsolatedEngine(connect, e.ctx, e.width, e.height, p)
+}
+
+// Each connection to shared Chrome needs a fresh browser context, even for
+// unrestricted sessions. A new tab alone would share cookies and storage.
+func newIsolatedEngine(connect, parent context.Context, width, height int, p *policy.Profile) (*chromeEngine, error) {
+	lifetime, abort := context.WithCancel(parent)
+	stop := context.AfterFunc(connect, abort)
+	defer stop()
+	browser := cdp.WithExecutor(lifetime, chromedp.FromContext(parent).Browser)
+	create := target.CreateBrowserContext().WithDisposeOnDetach(true)
+	if p != nil {
+		create = create.WithProxyServer("http://127.0.0.1:0").WithProxyBypassList(proxyBypassList(p))
+	}
+	id, err := create.Do(browser)
 	if err != nil {
+		abort()
 		return nil, err
 	}
 	dispose := func() {
-		cleanup, stop := context.WithTimeout(browser, 2*time.Second)
-		defer stop()
-		_ = target.DisposeBrowserContext(id).Do(cleanup)
+		defer abort()
+		cleanup, cancel := context.WithTimeout(parent, 2*time.Second)
+		defer cancel()
+		_ = target.DisposeBrowserContext(id).Do(cdp.WithExecutor(cleanup, chromedp.FromContext(parent).Browser))
 	}
+	// Chrome needs a window for the first target in a new browser context.
 	tab, err := target.CreateTarget("about:blank").WithBrowserContextID(id).WithNewWindow(true).Do(browser)
 	if err != nil {
 		dispose()
 		return nil, err
 	}
-	ctx, closeTarget := chromedp.NewContext(e.ctx, chromedp.WithTargetID(tab))
+	ctx, closeTarget := chromedp.NewContext(lifetime, chromedp.WithTargetID(tab))
 	cancel := func() {
 		closeTarget()
 		dispose()
 	}
-	// ListenTarget dispatches synchronously. CDP replies have to be sent from
-	// another goroutine so the event loop can continue processing responses.
-	chromedp.ListenTarget(ctx, func(ev any) {
-		if req, ok := ev.(*fetch.EventRequestPaused); ok {
-			go func() {
-				exec := cdp.WithExecutor(ctx, chromedp.FromContext(ctx).Target)
-				if req.Request == nil || checkBrowserURL(p, req.Request.URL) != nil {
-					_ = fetch.FailRequest(req.RequestID, network.ErrorReasonBlockedByClient).Do(exec)
-					return
-				}
-				_ = fetch.ContinueRequest(req.RequestID).Do(exec)
-			}()
-		}
-	})
-	if err := chromedp.Run(ctx,
-		network.SetBypassServiceWorker(true),
-		network.SetCacheDisabled(true),
-		fetch.Enable(),
-		emulation.SetDeviceMetricsOverride(int64(e.width), int64(e.height), 1, false),
+	var actions chromedp.Tasks
+	if p != nil {
+		// ListenTarget dispatches synchronously. CDP replies have to be sent from
+		// another goroutine so the event loop can continue processing responses.
+		chromedp.ListenTarget(ctx, func(ev any) {
+			if req, ok := ev.(*fetch.EventRequestPaused); ok {
+				go func() {
+					exec := cdp.WithExecutor(ctx, chromedp.FromContext(ctx).Target)
+					if req.Request == nil || checkBrowserURL(p, req.Request.URL) != nil {
+						_ = fetch.FailRequest(req.RequestID, network.ErrorReasonBlockedByClient).Do(exec)
+						return
+					}
+					_ = fetch.ContinueRequest(req.RequestID).Do(exec)
+				}()
+			}
+		})
+		actions = append(actions, network.SetBypassServiceWorker(true), network.SetCacheDisabled(true), fetch.Enable())
+	}
+	actions = append(actions,
+		emulation.SetDeviceMetricsOverride(int64(width), int64(height), 1, false),
 		emulation.SetUserAgentOverride(desktopChromeUA),
 		stealthInitAction(),
-	); err != nil {
+	)
+	if err := chromedp.Run(ctx, actions); err != nil {
 		cancel()
 		return nil, err
 	}
-	return &chromeEngine{ctx: ctx, cancel: cancel, profile: p, width: e.width, height: e.height}, nil
+	if !stop() {
+		cancel()
+		return nil, connect.Err()
+	}
+	return &chromeEngine{ctx: ctx, cancel: cancel, profile: p, width: width, height: height}, nil
 }
 
 // Consult Chrome's main frame rather than the cached URL or page JavaScript.

@@ -10,7 +10,7 @@ type Spec struct {
 	ReadyCmd     string `json:"readyCmd,omitempty"`
 	CPUCount     int    `json:"cpuCount,omitempty"`
 	MemoryMB     int    `json:"memoryMB,omitempty"`
-	// KeepImageCmd leaves the base image ENTRYPOINT/CMD unchanged (browser MCP images).
+	// KeepImageCmd leaves the base image ENTRYPOINT/CMD unchanged.
 	KeepImageCmd bool `json:"keepImageCmd,omitempty"`
 }
 

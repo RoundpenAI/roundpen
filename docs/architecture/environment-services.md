@@ -11,7 +11,6 @@ Agent / Framework
         │
    Environment Services     ← 本文
         │  Terminal · Workspace · Ports  (P0)
-        │  Browser / Computer / Mobile   (后续 Surface)
         │
    Sandbox Manager          ← 已有
         │
@@ -21,17 +20,17 @@ Agent / Framework
 | 概念 | 含义 | Roundpen 落点 |
 |------|------|----------------|
 | **Sandbox** | 隔离计算单元（创建/停/exec） | `internal/sandbox` |
-| **Surface** | Agent 如何「看见并操作」环境 | Terminal；日后 Browser/Computer/Mobile |
+| **Surface** | Agent 如何「看见并操作」环境 | Terminal |
 | **Resource** | 环境附着的资源 | Workspace、Ports、Network、Secrets |
-| **Profile** | 启动时装配的服务包 | 例如 `shell` / `dev` / `browser`（后续） |
+| **Profile** | 启动时装配的服务包 | 例如 `shell` / `dev` |
 
-P0 只落地三个 Resource/Surface：**Workspace**、**Ports**、**Terminal**。它们是 coding agent 的地基，也是后续 Browser Use 的前置（尤其 `Dial`）。
+P0 只落地 **Workspace**、**Ports** 和 **Terminal**。控制面独立连接[浏览器服务](browser.md)，无需通过沙箱端口转发。
 
 ## 设计原则
 
 1. **控制面薄、引擎可插拔**：协议与鉴权在 API；PTY / Dial / 挂载在 `Backend`；宿主文件在 `workspace.FS`。
 2. **Host-side 文件优先**：读写以 `workspace.FS` 为准，不要求沙箱进程存活；容器内视角为可选增强。
-3. **先接口、后 sidecar**：Terminal 以 `AttachPTY`（docker exec / qemu ssh pty）起步；不默认引入 in-sandbox daemon。
+3. **先接口、后 sidecar**。Terminal 以 `AttachPTY`（docker exec）起步，默认不引入容器内的常驻服务。
 4. **安全默认**：预览流量默认需短时令牌或会话；不采用「知道短 ID 即可访问」。
 5. **可参考 ai-sandbox 的协议形状，不平移其控制面拓扑**（见文末清单）。
 
@@ -115,7 +114,6 @@ type DirEntry struct {
 ```go
 // Dial 建立到沙箱内 destPort 的 TCP 连接。
 // Docker：经容器 IP（本机 bridge 直连；远端 SSH/已有 docker 上下文另议）。
-// QEMU：经 guest SSH hostfwd。
 Dial(ctx context.Context, engineID string, destPort int) (net.Conn, error)
 ```
 
@@ -192,7 +190,6 @@ ResizePTY(ctx context.Context, engineID, sessionKey string, rows, cols uint16) e
 | Backend | P0 实现 |
 |---------|---------|
 | Docker | `docker exec -it` + resize API（Agent 槽位） |
-| QEMU | guest SSH `AttachPTY`（Browser/Desktop 槽位） |
 
 **不**在 P0 引入 in-sandbox ConnectRPC daemon。
 
@@ -257,7 +254,6 @@ RemovePath(ctx context.Context, id, relPath string) error
 |---------|------|
 | `shell` | Workspace + Terminal |
 | `dev` | shell + Ports |
-| `browser` | dev + Browser Use（CDP sidecar，依赖 Dial） |
 | `desktop` | Computer Use |
 | `android` | Mobile Use |
 
@@ -269,7 +265,7 @@ RemovePath(ctx context.Context, id, relPath string) error
 2. **Ports**：`Backend.Dial` + path 反代 + `preview-link`（带 token）  
 3. **Terminal**：`AttachPTY` + 认证 WS  
 
-每步可独立合并；Ports 的 `Dial` 是后续 Browser CDP 的底座，优先于 Computer/Mobile。
+每步可独立合并。
 
 ## 相对 ai-sandbox：参考 vs 禁止搬运
 
@@ -317,5 +313,5 @@ RemovePath(ctx context.Context, id, relPath string) error
 - [x] 认证后可对沙箱 workspace 做 list/read/write/delete（沙箱 stopped 时 host-side 仍可读）— `GET/POST/DELETE /v1/sandboxes/{id}/files*`
 - [x] `Backend.Dial` + path 预览 `/p/{id}/{port}/` + `GET /v1/sandboxes/{id}/preview-link`（短时 token）
 - [x] 认证 Terminal WS：`GET /v1/sandboxes/{id}/terminal`（JSON resize + 二进制 PTY）
-- [x] Docker（`exec -it` / bridge Dial）与 QEMU（SSH Dial）均实现接口
+- [x] Docker（`exec -it` / bridge Dial）实现接口
 - [x] 默认路径不依赖 hikari-daemon / 无鉴权 vhost

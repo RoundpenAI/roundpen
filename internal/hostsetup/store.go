@@ -6,11 +6,9 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
-	"github.com/RoundpenAI/roundpen/internal/backend/qemu"
 	"github.com/RoundpenAI/roundpen/internal/config"
 	"github.com/RoundpenAI/roundpen/internal/runtime"
 )
@@ -68,25 +66,23 @@ func (s *Service) facts() HostFacts {
 	if s.Facts != nil {
 		return s.Facts()
 	}
-	return defaultFacts(s.Probe)
-}
-
-func defaultFacts(p *runtime.Probe) HostFacts {
+	p := s.Probe
+	cfg := s.Cfg
 	f := HostFacts{}
 	if p != nil {
 		f.DockerReady = p.DockerReady
 		if p.DockerCheck != nil {
 			f.DockerReady = p.DockerCheck()
 		}
-	}
-	f.BinariesOK = qemu.BinariesAvailable() == nil
-	browserImg := "images/browser-qemu/out/browser.qcow2"
-	if p != nil && p.Cfg != nil {
-		if v := strings.TrimSpace(p.Cfg.BrowserImage); v != "" {
-			browserImg = v
+		if cfg == nil {
+			cfg = p.Cfg
 		}
 	}
-	f.BrowserImageOK = qemu.ValidateImage(browserImg) == nil
+	if p != nil && p.BrowserConfigured != nil {
+		f.BrowserConfigured = p.BrowserConfigured()
+	} else {
+		f.BrowserConfigured = config.BrowserConfigured(cfg)
+	}
 	return f
 }
 
@@ -215,16 +211,14 @@ func (s *Service) Recheck(user, id, actionID string) (*PlanRecord, error) {
 		switch a.ActionID {
 		case ActionInstallDocker:
 			ok = f.DockerReady
-		case ActionInstallQEMU:
-			ok = f.BinariesOK
-		case ActionBuildBrowserImage:
-			ok = f.BrowserImageOK
+		case ActionConfigureBrowser:
+			ok = f.BrowserConfigured
 		}
 		if ok {
 			a.Status = StatusSucceeded
 			a.Error = ""
 		} else {
-			a.Error = "仍未检测到所需组件，请确认命令已成功执行"
+			a.Error = a.Reason
 			if a.Status != StatusPendingManual && a.Status != StatusFailed {
 				a.Status = StatusPendingManual
 			}

@@ -40,7 +40,6 @@ type AppSettings struct {
 	CDPProvider             string `json:"cdpProvider"`
 	CDPEndpoint             string `json:"cdpEndpoint"`
 	CDPToken                string `json:"cdpToken"`
-	CDPPort                 int    `json:"cdpPort"`
 }
 
 // SystemInfo is read-only infrastructure metadata for the settings UI.
@@ -86,19 +85,18 @@ func FromConfig(cfg *config.Config) AppSettings {
 		CDPProvider:             cfg.CDP.Provider,
 		CDPEndpoint:             cfg.CDP.Endpoint,
 		CDPToken:                cfg.CDP.Token,
-		CDPPort:                 cfg.CDP.Port,
 	}
 	out.normalizeCDP()
 	return out
 }
 
-func (s *AppSettings) normalizeCDP() {
-	if strings.TrimSpace(s.CDPProvider) == "" {
-		s.CDPProvider = config.CDPProviderAuto
+func (s *AppSettings) normalizeCDP() error {
+	c := config.CDPConfig{Provider: s.CDPProvider, Endpoint: s.CDPEndpoint, Token: s.CDPToken}
+	if err := config.NormalizeCDP(&c); err != nil {
+		return err
 	}
-	if s.CDPPort <= 0 {
-		s.CDPPort = config.DefaultCDPPort
-	}
+	s.CDPProvider, s.CDPEndpoint, s.CDPToken = c.Provider, c.Endpoint, c.Token
+	return nil
 }
 
 // SanitizeForResponse masks secrets before returning settings to clients.
@@ -107,7 +105,11 @@ func (s AppSettings) SanitizeForResponse() AppSettings {
 	out.LlmgwOpenaiAPIKey = MaskSecret(s.LlmgwOpenaiAPIKey)
 	out.LlmgwAnthropicAPIKey = MaskSecret(s.LlmgwAnthropicAPIKey)
 	out.LlmgwVirtualKeys = MaskVirtualKeysSetting(s.LlmgwVirtualKeys)
-	out.CDPToken = MaskSecret(s.CDPToken)
+	if err := out.normalizeCDP(); err != nil || strings.Contains(out.CDPEndpoint, "?") {
+		// Some remote providers use signed query parameters.
+		out.CDPEndpoint = MaskSecret(out.CDPEndpoint)
+	}
+	out.CDPToken = MaskSecret(out.CDPToken)
 	return out
 }
 
@@ -116,7 +118,15 @@ func (s *AppSettings) MergeSecrets(previous AppSettings) {
 	s.LlmgwOpenaiAPIKey = ResolveSecret(s.LlmgwOpenaiAPIKey, previous.LlmgwOpenaiAPIKey)
 	s.LlmgwAnthropicAPIKey = ResolveSecret(s.LlmgwAnthropicAPIKey, previous.LlmgwAnthropicAPIKey)
 	s.LlmgwVirtualKeys = ResolveVirtualKeysSetting(s.LlmgwVirtualKeys, previous.LlmgwVirtualKeys)
-	s.CDPToken = ResolveSecret(s.CDPToken, previous.CDPToken)
+	if IsSecretMask(s.CDPEndpoint) {
+		s.CDPEndpoint = previous.CDPEndpoint
+	}
+	if strings.TrimSpace(s.CDPEndpoint) == previous.CDPEndpoint {
+		s.CDPToken = ResolveSecret(s.CDPToken, previous.CDPToken)
+	} else if IsSecretMask(s.CDPToken) {
+		// Never forward an existing token to a newly entered endpoint.
+		s.CDPToken = ""
+	}
 }
 
 // ApplyToConfig writes settings into the in-memory process config.
@@ -160,13 +170,15 @@ func ApplyToConfig(s *AppSettings, cfg *config.Config) error {
 		Provider: s.CDPProvider,
 		Endpoint: s.CDPEndpoint,
 		Token:    s.CDPToken,
-		Port:     s.CDPPort,
 	}
 	return config.NormalizeCDP(&cfg.CDP)
 }
 
 // Validate checks user-editable settings.
 func (s AppSettings) Validate() error {
+	if config.IsLegacyDiskImage(s.DefaultImage) {
+		return fmt.Errorf("defaultImage must be an OCI image reference")
+	}
 	if strings.TrimSpace(s.DefaultImage) == "" {
 		return fmt.Errorf("defaultImage is required")
 	}
@@ -201,14 +213,7 @@ func (s AppSettings) Validate() error {
 	if _, err := config.ParseVirtualKeys(s.LlmgwVirtualKeys); err != nil {
 		return err
 	}
-	s.normalizeCDP()
-	probe := config.CDPConfig{
-		Provider: s.CDPProvider,
-		Endpoint: s.CDPEndpoint,
-		Token:    s.CDPToken,
-		Port:     s.CDPPort,
-	}
-	return config.NormalizeCDP(&probe)
+	return s.normalizeCDP()
 }
 
 // SystemFromConfig returns read-only system metadata.

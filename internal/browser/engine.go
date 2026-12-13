@@ -57,7 +57,7 @@ type SnapNode struct {
 func AgentBrowserID(sessionID string) string {
 	id := strings.TrimSpace(sessionID)
 	if id == "" {
-		return "sysagent-default"
+		return "" // Refuse to share a default browser between unrelated chats.
 	}
 	if strings.HasPrefix(id, "sysagent-") {
 		return id

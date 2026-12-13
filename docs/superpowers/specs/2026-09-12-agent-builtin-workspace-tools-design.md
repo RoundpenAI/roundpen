@@ -6,12 +6,12 @@ Scope: System Agent (`internal/acp/sysagent/tools`) agent-facing surface
 
 ## Problem
 
-System Agent currently exposes workspace work through `sandbox_exec` / `roundpen_ensure_*`, and tool descriptions plus the system prompt talk about sandboxes, sandbox ids, and QEMU. Models should not reason about isolation plumbing. There are also no first-class file tools, so agents shell their way through reads and edits.
+System Agent currently exposes workspace work through `sandbox_exec` / `roundpen_ensure_*`, and tool descriptions plus the system prompt talk about sandboxes and sandbox ids. Models should not reason about isolation plumbing. There are also no first-class file tools, so agents shell their way through reads and edits.
 
 ## Goals
 
 - Agent-visible workspace tools use Claude Code–style names: `Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`.
-- Sandbox / guest / QEMU / sandbox id are implementation details only (logs OK; tool results, descriptions, and system prompt must not surface them).
+- Sandbox / sandbox id are implementation details only (logs OK; tool results, descriptions, and system prompt must not surface them).
 - Environment ensure is implicit on first relevant tool use.
 - Platform tools are renamed and scrubbed in the same iteration.
 - Paths use guest convention: working root `/workspace`.
@@ -47,16 +47,16 @@ Structured builtins (not shell-only wrappers). Core parameter names align with C
 |-----|-----|-------|
 | `sandbox_exec` | `Bash` | Old name removed from registry |
 | `roundpen_ensure_agent` | *(removed)* | Implicit ensure before workspace tools |
-| `roundpen_ensure_browser` | *(removed)* | Implicit ensure on first `browser_*` |
+| `roundpen_ensure_browser` | *(removed)* | Connect to the configured CDP service on first `browser_*` |
 | `roundpen_list_environments` | `ListEnvironments` | Slot status only. Tool handler must strip/transform control-plane fields such as `sandboxId` before returning JSON to the model; note text must not mention sandbox or ensure tools |
 | `roundpen_list_templates` | `ListTemplates` | |
 | `roundpen_list_agent_sessions` | `ListSessions` | |
 | `roundpen_get_settings` | `GetSettings` | admin only |
-| `browser_*` | keep `browser_*` | Scrub descriptions; ensure stays inside binder |
+| `browser_*` | keep `browser_*` | Do not expose browser connection details to the model |
 
 ### Language rules for anything the model sees
 
-Forbidden: `sandbox`, `sandboxId`, `QEMU`, `guest`, host bind-mount paths, credential file paths used for injection.
+Forbidden: `sandbox`, `sandboxId`, host bind-mount paths, credential file paths used for injection.
 
 Allowed: workspace, working directory, `/workspace`, Browser, Agent workspace / Environment (slot status).
 
@@ -70,7 +70,7 @@ Allowed: workspace, working directory, `/workspace`, Browser, Agent workspace / 
 ## Implicit ensure
 
 - Before `Read` / `Write` / `Edit` / `Glob` / `Grep` / `Bash`: call existing agent-slot ensure. On failure return a model-safe error such as `Agent workspace is not available`.
-- Before `browser_*`: existing browser binder ensure; errors scrubbed of implementation detail.
+- For `browser_*`, check the configured browser service and remove connection details from error messages.
 - No ensure tools remain in the OpenAI tools list.
 - System prompt: tell the model to use file/`Bash` tools directly; environment becomes ready as needed. `ListEnvironments` with `absent` means not started yet — calling a workspace tool is enough.
 

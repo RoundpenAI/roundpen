@@ -1,4 +1,4 @@
-// Package backend defines pluggable sandbox engines (Docker, QEMU, K8s, …).
+// Package backend defines the sandbox engine interface.
 package backend
 
 import (
@@ -18,8 +18,8 @@ type CreateOpts struct {
 	MemoryLimit int64 // bytes; 0 = default
 	CPULimit    float64
 	UseImageCmd bool   // keep image ENTRYPOINT/CMD (template snapshots)
-	Slot        string // agent | browser | mobile — selects engine when using a multi backend
-	Engine      string // qemu | docker — slot preference (Agent is Docker-only)
+	Slot        string // optional, must be agent
+	Engine      string // optional, must be docker
 }
 
 // ExecOpts configures a command run inside the engine sandbox.

@@ -64,10 +64,9 @@ export const en = {
   'settings.builder.auto': 'Auto (detect from backend / Kaniko config)',
 
   'settings.cdp.auto':
-    'Auto (Docker engine → Docker Chrome; else host Chrome if present)',
-  'settings.cdp.docker': 'Docker Chrome (sandbox Dial to guest CDP)',
+    'Auto (use the configured CDP endpoint)',
   'settings.cdp.host': 'Host Chrome / debugging port on this machine',
-  'settings.cdp.remote': 'Remote CDP (Browserless or self-hosted)',
+  'settings.cdp.remote': 'Docker Browserless or remote CDP',
   'settings.cdp.cloud': 'Cloud browser (paste session CDP URL)',
 
   'settings.ttl.10m': '10 minutes',
@@ -96,10 +95,9 @@ export const en = {
     'Host CDP URL (optional; empty starts local Chrome)',
   'settings.browser.cdpEndpoint': 'CDP endpoint URL',
   'settings.browser.cdpToken': 'CDP token (optional)',
-  'settings.browser.guestPort': 'Guest CDP port',
   'settings.browser.keepMasked': 'Leave masked to keep current',
   'settings.browser.hint':
-    'Browser tools attach to a DevTools websocket. NAS and compose should use Docker Chrome or a remote/cloud CDP — do not install Chrome on the NAS OS. Host Chrome is for laptop debugging only.',
+    'Use Docker Browserless on a private network or a remote browser service over wss://. Enter the token separately. Changing the endpoint requires a new token and closes active browser sessions. Leave the endpoint blank in Auto mode to disable browser tools.',
 
   'settings.llmgw.intro':
     'Roundpen relays model calls so Agents never hold your real OpenAI / Anthropic keys. Configure upstream credentials below; Agents and Chats only receive a virtual key that calls /llmgw on this control plane.',
@@ -155,7 +153,7 @@ export const en = {
   'settings.system.hostChromeMissing': 'not on PATH',
   'settings.system.unavailable': 'System info unavailable.',
   'settings.system.footer':
-    'Database and listen address require environment variables and a process restart. Agent always runs on Docker; Browser/Desktop/Mobile run on QEMU. The Agent image is pulled from the registry (or loaded offline) on first start. Template builds and LLM gateway settings apply at runtime.',
+    'Database and listen address changes require a restart. The Agent uses Docker and pulls its image on first start. Browser, template build and LLM gateway settings apply immediately.',
   'settings.system.disabled': 'disabled',
 
   'git.title': 'Git personal tokens',

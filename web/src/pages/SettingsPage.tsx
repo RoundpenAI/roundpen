@@ -52,7 +52,6 @@ const emptySettings: AppSettings = {
   cdpProvider: 'auto',
   cdpEndpoint: '',
   cdpToken: '',
-  cdpPort: 9222,
 }
 
 const BUILDER_OPTIONS: { value: string; labelKey: MessageKey }[] = [
@@ -65,7 +64,6 @@ const BUILDER_OPTIONS: { value: string; labelKey: MessageKey }[] = [
 
 const CDP_OPTIONS: { value: string; labelKey: MessageKey }[] = [
   { value: 'auto', labelKey: 'settings.cdp.auto' },
-  { value: 'docker', labelKey: 'settings.cdp.docker' },
   { value: 'host', labelKey: 'settings.cdp.host' },
   { value: 'remote', labelKey: 'settings.cdp.remote' },
   { value: 'cloud', labelKey: 'settings.cdp.cloud' },
@@ -589,55 +587,35 @@ export function SettingsPage() {
                   style={{ width: '100%' }}
                 />
               </Field>
-              {(form.cdpProvider === 'remote' ||
-                form.cdpProvider === 'cloud' ||
-                form.cdpProvider === 'host') && (
-                <Field
-                  label={
+              <Field
+                label={
+                  form.cdpProvider === 'host'
+                    ? t('settings.browser.hostCdpUrl')
+                    : t('settings.browser.cdpEndpoint')
+                }
+              >
+                <Input
+                  inputMode="url"
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder={
                     form.cdpProvider === 'host'
-                      ? t('settings.browser.hostCdpUrl')
-                          : t('settings.browser.cdpEndpoint')
+                      ? 'http://127.0.0.1:9222'
+                      : 'ws://browserless:3000'
                   }
-                >
-                  <Input
-                    inputMode="url"
-                    autoComplete="off"
-                    spellCheck={false}
-                    placeholder={
-                      form.cdpProvider === 'host'
-                        ? 'http://127.0.0.1:9222'
-                        : 'wss://browser.example/devtools/browser/…'
-                    }
-                    value={form.cdpEndpoint}
-                    onChange={(v) => patch({ cdpEndpoint: v })}
-                  />
-                </Field>
-              )}
-              {(form.cdpProvider === 'remote' ||
-                form.cdpProvider === 'cloud') && (
-                <Field label={t('settings.browser.cdpToken')}>
-                  <Input
-                    mode="password"
-                    autoComplete="new-password"
-                    placeholder={t('settings.browser.keepMasked')}
-                    value={form.cdpToken}
-                    onChange={(v) => patch({ cdpToken: v })}
-                  />
-                </Field>
-              )}
-              {(form.cdpProvider === 'auto' ||
-                form.cdpProvider === 'docker') && (
-                <Field label={t('settings.browser.guestPort')}>
-                  <Input
-                    inputMode="numeric"
-                    spellCheck={false}
-                    value={String(form.cdpPort || 9222)}
-                    onChange={(v) =>
-                      patch({ cdpPort: Number(v) || 9222 })
-                    }
-                  />
-                </Field>
-              )}
+                  value={form.cdpEndpoint}
+                  onChange={(v) => patch({ cdpEndpoint: v })}
+                />
+              </Field>
+              <Field label={t('settings.browser.cdpToken')}>
+                <Input
+                  mode="password"
+                  autoComplete="new-password"
+                  placeholder={t('settings.browser.keepMasked')}
+                  value={form.cdpToken}
+                  onChange={(v) => patch({ cdpToken: v })}
+                />
+              </Field>
               <Typography.Text type="tertiary" size="small">
                 {t('settings.browser.hint')}
               </Typography.Text>

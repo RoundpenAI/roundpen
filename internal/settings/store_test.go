@@ -120,3 +120,30 @@ func TestAppSettingsValidate(t *testing.T) {
 		t.Fatal("expected validation error")
 	}
 }
+
+func TestBootstrapMigratesOnlyBrowserSettings(t *testing.T) {
+	ctx := t.Context()
+	db := testDB(t)
+	store := settings.NewStore(db.SQL)
+	for _, url := range []string{"ws://browserless:3000?token=old", "malformed"} {
+		saved := settings.AppSettings{CDPProvider: "docker", CDPEndpoint: url, DefaultImage: "existing", DefaultTtlSeconds: 720, PreviewTokenTtlSeconds: 180}
+		if err := store.Upsert(ctx, saved); err != nil {
+			t.Fatal(err)
+		}
+		cfg := &config.Config{DefaultImage: "from-environment"}
+		got, err := settings.Bootstrap(ctx, store, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.DefaultImage != "existing" || cfg.DefaultImage != "existing" || got.CDPProvider != "auto" {
+			t.Fatal("legacy provider invalidated unrelated settings")
+		}
+		if url == "malformed" {
+			if config.BrowserConfigured(cfg) {
+				t.Fatal("invalid provider enabled")
+			}
+		} else if cfg.CDP.Endpoint != "ws://browserless:3000" || cfg.CDP.Token != "old" {
+			t.Fatal("did not migrate inline browser token")
+		}
+	}
+}

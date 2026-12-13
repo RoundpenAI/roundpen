@@ -530,7 +530,6 @@ export const NAV: { id: AppSection; to: string; label: string; admin?: boolean; 
   { id: 'assistants', to: '/a', label: '助手' },
   { id: 'settings', to: '/settings', label: '设置' },
   // Keep browser/registry reachable but mark advanced — render only if user opens 设置→高级 or admin:
-  { id: 'browser', to: '/browser', label: '浏览器', advanced: true },
   { id: 'templates', to: '/registry', label: '镜像', admin: true },
 ]
 ```

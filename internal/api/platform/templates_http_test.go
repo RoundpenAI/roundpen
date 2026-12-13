@@ -66,7 +66,7 @@ func TestHandler_listTemplates(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
 		t.Fatal(err)
 	}
-	if len(list) < 5 {
+	if len(list) < 4 {
 		t.Fatalf("expected seeded templates, got %d", len(list))
 	}
 }
@@ -148,7 +148,7 @@ func TestHandler_templateCRUD(t *testing.T) {
 
 	ctx := context.Background()
 	created, err := tplSvc.CreateTemplate(ctx, template.CreateTemplateRequest{
-		Name: fmt.Sprintf("crud-http-%s", uuid.NewString()[:8]),
+		Name:     fmt.Sprintf("crud-http-%s", uuid.NewString()[:8]),
 		CPUCount: 1, MemoryMB: 512, Public: true,
 	})
 	if err != nil {
@@ -205,5 +205,26 @@ func TestHandler_deleteBuiltinForbidden(t *testing.T) {
 	mux.ServeHTTP(rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestRetiredTemplateRequestsRejected(t *testing.T) {
+	mux := http.NewServeMux()
+	(&Handler{Templates: template.NewService(template.NewStore(nil), "alpine:3.20")}).Mount(mux)
+	for _, tc := range []struct{ method, path, body string }{
+		{"POST", "/v1/templates", `{"name":"custom","slot":"browser"}`},
+		{"POST", "/v1/templates", `{"name":"custom","profile":"mobile"}`},
+		{"PATCH", "/v1/templates/test", `{"slot":"mobile"}`},
+		{"POST", "/v1/templates/build", `{"name":"custom","slot":"browser"}`},
+		{"POST", "/v1/templates/build", `{"name":"custom","spec":{"fromImage":"old/disk.qcow2"}}`},
+		{"POST", "/v1/sandboxes", `{"slot":"browser"}`},
+		{"POST", "/v1/sandboxes", `{"engine":"obsolete"}`},
+	} {
+		req := withAdmin(httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body)))
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s %s: status=%d body=%s", tc.method, tc.path, rec.Code, rec.Body.String())
+		}
 	}
 }

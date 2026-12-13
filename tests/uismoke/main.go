@@ -1,5 +1,4 @@
-// Command uismoke serves a real envapi + RFB desktop for Playwright UI smoke.
-// It uses the production desktop WebSocket proxy (token → Unix RFB), not a fake URL.
+// Command uismoke serves the environment API and fixtures for UI smoke tests.
 package main
 
 import (
@@ -9,14 +8,11 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"os"
-	"path/filepath"
-	"sync"
 
 	"github.com/RoundpenAI/roundpen/internal/api/auth"
 	"github.com/RoundpenAI/roundpen/internal/api/envapi"
-	"github.com/RoundpenAI/roundpen/internal/preview"
-	"github.com/RoundpenAI/roundpen/internal/rfbtest"
+	"github.com/RoundpenAI/roundpen/internal/config"
+	"github.com/RoundpenAI/roundpen/internal/hostsetup"
 	"github.com/RoundpenAI/roundpen/internal/sandbox"
 	"github.com/RoundpenAI/roundpen/internal/storage"
 	"github.com/RoundpenAI/roundpen/internal/userenv"
@@ -24,16 +20,7 @@ import (
 
 func main() {
 	listen := flag.String("listen", "127.0.0.1:19021", "HTTP listen address")
-	public := flag.String("public", "http://127.0.0.1:4173", "UI origin used in desktop wsUrl")
 	flag.Parse()
-
-	sock := filepath.Join(os.TempDir(), "roundpen-uismoke-vnc.sock")
-	ln, err := rfbtest.ListenUnix(sock)
-	if err != nil {
-		log.Fatal(err)
-	}
-	defer ln.Close()
-	defer os.Remove(sock)
 
 	hash, err := auth.HashPassword("adminadmin")
 	if err != nil {
@@ -56,12 +43,38 @@ func main() {
 	envs := &slotEnvs{}
 	mux := http.NewServeMux()
 	auth.Mount(mux, users, sessions, func() bool { return false })
-	(&envapi.Handler{
-		Envs:      envs,
-		Tokens:    preview.NewStore(0),
-		PublicURL: *public,
-		VNC:       vncSock(sock),
+	(&envapi.Handler{Envs: envs}).Mount(mux)
+	// Exercise the real setup planner without calling a model or installing software.
+	(&hostsetup.Handler{
+		Cfg: &config.Config{LLMGW: config.LLMGWConfig{
+			Enabled: true, DefaultModel: "smoke",
+			OpenAI: &config.LLMGWUpstream{BaseURL: "https://example.invalid", APIKey: "smoke"},
+		}},
+		Svc: &hostsetup.Service{
+			Facts: func() hostsetup.HostFacts { return hostsetup.HostFacts{DockerReady: true} },
+		},
 	}).Mount(mux)
+	mux.HandleFunc("GET /v1/me/git-credentials", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, map[string]any{"credentials": []any{}})
+	})
+	mux.HandleFunc("GET /v1/me/assist-tickets/pending", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, map[string]any{"count": 0, "tickets": []any{}})
+	})
+	mux.HandleFunc("GET /v1/assistants", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, map[string]any{"assistants": []any{}})
+	})
+	mux.HandleFunc("POST /v1/assistants", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, map[string]any{"id": "assistant-1"})
+	})
+	mux.HandleFunc("POST /v1/assistants/assistant-1/ensure-session", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, map[string]any{"sessionId": "session-1"})
+	})
+	mux.HandleFunc("GET /v1/agent-sessions/session-1", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, map[string]any{"id": "session-1", "assistantId": "assistant-1", "status": "idle"})
+	})
+	mux.HandleFunc("GET /v1/agent-sessions/session-1/messages", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, map[string]any{"messages": []any{}})
+	})
 	mux.HandleFunc("GET /v1/ready", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"status":"ready"}`))
@@ -81,10 +94,10 @@ func main() {
 	})
 	mux.HandleFunc("GET /v1/templates", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, []map[string]any{{
-			"templateID": "tpl-browser", "buildID": "b1",
+			"templateID": "tpl-agent", "buildID": "b1",
 			"cpuCount": 2, "memoryMB": 2048, "diskSizeMB": 8192,
-			"public": true, "profile": "browser", "slot": "browser",
-			"names": []string{"browser-desktop"}, "aliases": []string{"browser-desktop"},
+			"public": true, "profile": "dev", "slot": "agent",
+			"names": []string{"code-agent"}, "aliases": []string{"code-agent"},
 			"buildStatus": "ready", "envdVersion": "",
 			"createdAt": "2026-01-01T00:00:00Z",
 		}})
@@ -93,7 +106,7 @@ func main() {
 		writeJSON(w, map[string]any{
 			"settings": map[string]any{
 				"allowPublicRegistration": false,
-				"defaultImage":            "host",
+				"defaultImage":            "code-agent",
 				"defaultTtlSeconds":       1800,
 				"previewPublicUrl":        "",
 				"previewTokenTtlSeconds":  900,
@@ -117,99 +130,33 @@ func main() {
 				"cdpProvider":             "auto",
 				"cdpEndpoint":             "",
 				"cdpToken":                "",
-				"cdpPort":                 9222,
 			},
 			"system": map[string]any{
-				"backend":               "qemu",
+				"backend":               "docker",
 				"dockerHost":            "",
 				"dataRoot":              "/tmp/roundpen",
 				"httpAddr":              *listen,
 				"templateBuilderActive": "none",
 				"llmgwActive":           false,
 				"llmgwMounted":          false,
-				"cdpProviderActive":     "auto",
+				"cdpProviderActive":     "unconfigured",
 				"cdpHostChromeFound":    false,
 			},
 		})
 	})
-	mux.HandleFunc("PUT /v1/test/ensure-error", func(w http.ResponseWriter, r *http.Request) {
-		var body struct {
-			Error string `json:"error"`
-		}
-		_ = json.NewDecoder(r.Body).Decode(&body)
-		envs.setEnsureError(body.Error)
-		writeJSON(w, map[string]any{"ok": true})
-	})
-	mux.HandleFunc("POST /v1/test/reset", func(w http.ResponseWriter, _ *http.Request) {
-		envs.reset()
-		writeJSON(w, map[string]any{"ok": true})
-	})
-
-	log.Printf("uismoke-api %s public=%s vnc=%s", *listen, *public, sock)
+	log.Printf("uismoke-api %s", *listen)
 	if err := http.ListenAndServe(*listen, auth.Middleware(users, sessions)(mux)); err != nil {
 		log.Fatal(err)
 	}
 }
 
-type vncSock string
-
-func (s vncSock) VNCSock(string) (string, error) { return string(s), nil }
-
-type slotEnvs struct {
-	mu        sync.Mutex
-	browser   *sandbox.Sandbox
-	ensureErr error
-}
-
-func (s *slotEnvs) setEnsureError(msg string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if msg == "" {
-		s.ensureErr = nil
-		return
-	}
-	s.ensureErr = fmt.Errorf("%s", msg)
-}
-
-func (s *slotEnvs) reset() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.browser = nil
-	s.ensureErr = nil
-}
+type slotEnvs struct{}
 
 func (s *slotEnvs) List(_ context.Context, _ string) ([]userenv.EnvView, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	browser := userenv.EnvView{Slot: userenv.SlotBrowser, Status: "absent", TemplateID: "browser-desktop"}
-	if s.browser != nil {
-		browser.SandboxID = s.browser.ID
-		browser.Status = string(s.browser.Status)
-		browser.Name = s.browser.Name
-	}
 	return []userenv.EnvView{
 		{Slot: userenv.SlotAgent, Status: "absent"},
-		browser,
 		{Slot: userenv.SlotMobile, Status: "reserved"},
 	}, nil
-}
-
-func (s *slotEnvs) EnsureBrowser(_ context.Context, _ string) (*sandbox.Sandbox, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.ensureErr != nil {
-		err := s.ensureErr
-		s.ensureErr = nil
-		return nil, err
-	}
-	if s.browser == nil {
-		s.browser = &sandbox.Sandbox{
-			ID:     "sb-browser",
-			Name:   "browser-admin",
-			Status: sandbox.StatusRunning,
-		}
-	}
-	return s.browser, nil
 }
 
 func (s *slotEnvs) EnsureAgent(_ context.Context, _ string) (*sandbox.Sandbox, error) {

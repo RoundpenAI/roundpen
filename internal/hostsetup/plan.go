@@ -27,9 +27,8 @@ type Plan struct {
 
 // HostFacts is the probe outcome used by planners.
 type HostFacts struct {
-	DockerReady    bool
-	BinariesOK     bool // QEMU binaries for the Browser slot
-	BrowserImageOK bool
+	DockerReady       bool
+	BrowserConfigured bool
 }
 
 // DeterministicPlan builds a plan from host facts (no LLM).
@@ -39,34 +38,21 @@ func DeterministicPlan(ctx WizardContext, f HostFacts, priv Privilege) Plan {
 
 // PlanFromFacts maps host gaps + wizard preset to whitelist actions.
 func PlanFromFacts(ctx WizardContext, f HostFacts, priv Privilege) Plan {
-	needBrowser := ctx.Preset == "code_browser"
-	var actions []PlannedAction
-
+	actions := []PlannedAction{}
 	if !f.DockerReady {
-		actions = append(actions, planned(ActionInstallDocker, "当前环境缺少 Docker（Agent 槽位需要）", priv))
+		actions = append(actions, planned(ActionInstallDocker, "Agent 需要 Docker 引擎", priv))
 	}
-	if needBrowser && !f.BinariesOK {
-		actions = append(actions, planned(ActionInstallQEMU, "当前环境缺少 qemu-system-x86_64 / qemu-img", priv))
-	}
-	if needBrowser && !f.BrowserImageOK {
-		actions = append(actions, planned(ActionBuildBrowserImage, "浏览器画面环境尚未准备", priv))
+	if ctx.Preset == "code_browser" && !f.BrowserConfigured {
+		actions = append(actions, planned(ActionConfigureBrowser, "请管理员在浏览器设置中填写 CDP 地址并保存，然后重新检测。", PrivilegeManual))
 	}
 
 	summary := "工位已就绪"
-	switch {
-	case len(actions) == 0:
-		// keep
-	case len(actions) == 1:
-		summary = "需要：" + actions[0].Title
-	default:
-		summary = "需要准备 Docker 与浏览器环境"
-		if !needBrowser {
-			summary = "需要准备本机 Docker 环境"
-		} else if f.DockerReady && !f.BinariesOK && !f.BrowserImageOK {
-			summary = "需要本机虚拟机组件和浏览器画面环境"
-		}
+	switch len(actions) {
+	case 1:
+		summary = actions[0].Title
+	case 2:
+		summary = "需要安装 Docker 并连接浏览器服务"
 	}
-
 	return Plan{Summary: summary, Actions: actions}
 }
 

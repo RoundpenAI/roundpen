@@ -2,39 +2,26 @@ package browser
 
 import (
 	"context"
-	"fmt"
-	"net"
 	"testing"
-	"time"
 
 	"github.com/RoundpenAI/roundpen/internal/config"
 )
 
-type recDial struct {
-	n  int
-	id string
-}
-
-func (r *recDial) Dial(_ context.Context, sandboxID string, destPort int) (net.Conn, error) {
-	r.n++
-	r.id = sandboxID
-	_ = destPort
-	return nil, fmt.Errorf("dialed")
-}
-
-func TestHubAttachDockerWithoutDialer(t *testing.T) {
+func TestHubNoImplicitBrowser(t *testing.T) {
 	h := NewHub(t.TempDir(), nil)
-	h.SetConfig(&config.Config{
-		Backend: "docker",
-		CDP:     config.CDPConfig{Provider: config.CDPProviderDocker, Port: 9222},
-	})
-	_, err := h.Ensure(t.Context(), "sb-1")
-	if err == nil {
-		t.Fatal("expected docker cdp to fail without a dialer")
+	h.SetConfig(&config.Config{CDP: config.CDPConfig{Provider: "docker"}})
+	if h.Configured() || h.Provider() != config.CDPProviderUnconfigured {
+		t.Fatal("missing endpoint treated as configured")
+	}
+	if _, err := h.Ensure(t.Context(), "id"); err == nil {
+		t.Fatal("unexpected implicit browser")
 	}
 }
 
 func TestAgentBrowserID(t *testing.T) {
+	if got := AgentBrowserID(" "); got != "" {
+		t.Fatalf("unexpected shared browser key %q", got)
+	}
 	if got := AgentBrowserID("abc"); got != "sysagent-abc" {
 		t.Fatalf("got %q", got)
 	}
@@ -69,30 +56,57 @@ func TestHubTakeover(t *testing.T) {
 	}
 }
 
-func TestHubDockerDialsGivenSandbox(t *testing.T) {
+func TestHubReload(t *testing.T) {
 	h := NewHub(t.TempDir(), nil)
-	h.SetConfig(&config.Config{
-		Backend: "docker",
-		CDP:     config.CDPConfig{Provider: config.CDPProviderDocker, Port: 9222},
-	})
-	d := &recDial{}
-	h.SetDialer(d)
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-	defer cancel()
-	_, err := h.Ensure(ctx, "sb-browser")
-	if err == nil {
-		t.Fatal("expected CDP attach to fail without a guest")
+	defer h.Close()
+	h.newEngine = func(string, int, int) (Engine, error) { return &fakeEngine{}, nil }
+	cfg := &config.Config{CDP: config.CDPConfig{Endpoint: "ws://browserless:3000", Token: "first"}}
+	h.SetConfig(cfg)
+	if !h.Configured() || h.Provider() != "remote" {
+		t.Fatal("auto did not select remote endpoint")
 	}
-	if d.id != "sb-browser" {
-		t.Fatalf("dialed sandbox %q (n=%d) err=%v", d.id, d.n, err)
+	sess, err := h.Ensure(t.Context(), "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.SetConfig(cfg)
+	if sess.closed {
+		t.Fatal("unchanged config closed the session")
+	}
+	cfg.CDP.Token = "second"
+	h.SetConfig(cfg)
+	if !sess.closed || h.StatusEx("a").Attached {
+		t.Fatal("token rotation did not disconnect old session")
+	}
+	cfg.CDP.Endpoint = ""
+	if !h.Configured() {
+		t.Fatal("hub retained caller's mutable configuration")
+	}
+	h.SetConfig(cfg)
+	if h.Configured() {
+		t.Fatal("browser not disabled")
 	}
 }
 
-func TestCDPRetryable(t *testing.T) {
-	if !cdpRetryable(fmt.Errorf("env cdp (nothing listening on guest :9222): cdp attach: connection reset by peer")) {
-		t.Fatal("guest reset should retry")
+func TestHubReloadDuringAttach(t *testing.T) {
+	h := NewHub(t.TempDir(), nil)
+	defer h.Close()
+	started := make(chan struct{})
+	release := make(chan struct{})
+	h.newEngine = func(string, int, int) (Engine, error) {
+		close(started)
+		<-release
+		return &fakeEngine{}, nil
 	}
-	if cdpRetryable(fmt.Errorf("docker cdp requires a sandbox dialer")) {
-		t.Fatal("missing dialer should not retry")
+	done := make(chan error)
+	go func() {
+		_, err := h.Ensure(t.Context(), "a")
+		done <- err
+	}()
+	<-started
+	h.SetConfig(&config.Config{CDP: config.CDPConfig{Endpoint: "ws://new"}})
+	close(release)
+	if err := <-done; err != context.Canceled || h.StatusEx("a").Attached {
+		t.Fatalf("previous session was installed: %v", err)
 	}
 }

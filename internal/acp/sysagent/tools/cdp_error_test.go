@@ -8,7 +8,7 @@ import (
 
 func TestWrapBrowserEnsure_stableAndNonRetryable(t *testing.T) {
 	err := WrapBrowserEnsure(errors.New(
-		`env cdp (nothing listening on guest :9222): cdp attach: failed to modify wsURL: Get "http://127.0.0.1:40495/json/version": read tcp 127.0.0.1:50616->127.0.0.1:40495: read: connection reset by peer`,
+		`remote cdp: cdp attach: failed to modify wsURL: Get "http://127.0.0.1:40495/json/version": read tcp 127.0.0.1:50616->127.0.0.1:40495: read: connection reset by peer`,
 	))
 	var infra *InfraError
 	if !errors.As(err, &infra) || infra.Kind != "cdp_unavailable" {

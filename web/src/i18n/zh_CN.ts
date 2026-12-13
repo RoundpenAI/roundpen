@@ -65,10 +65,9 @@ export const zh_CN: Record<MessageKey, string> = {
   'settings.builder.auto': '自动（根据后端 / Kaniko 配置检测）',
 
   'settings.cdp.auto':
-    '自动（Docker 引擎 → Docker Chrome；否则使用本机 Chrome）',
-  'settings.cdp.docker': 'Docker Chrome（沙箱 Dial 到访客 CDP）',
+    '自动（使用已配置的 CDP 地址）',
   'settings.cdp.host': '本机 Chrome / 本机调试端口',
-  'settings.cdp.remote': '远程 CDP（Browserless 或自建）',
+  'settings.cdp.remote': 'Docker Browserless 或远程 CDP',
   'settings.cdp.cloud': '云浏览器（粘贴会话 CDP URL）',
 
   'settings.ttl.10m': '10 分钟',
@@ -96,10 +95,9 @@ export const zh_CN: Record<MessageKey, string> = {
   'settings.browser.hostCdpUrl': '本机 CDP URL（可选；留空则启动本地 Chrome）',
   'settings.browser.cdpEndpoint': 'CDP 端点 URL',
   'settings.browser.cdpToken': 'CDP 令牌（可选）',
-  'settings.browser.guestPort': '访客 CDP 端口',
   'settings.browser.keepMasked': '保持掩码以保留当前值',
   'settings.browser.hint':
-    '浏览器工具通过 DevTools WebSocket 连接。NAS 与 compose 应使用 Docker Chrome 或远程/云 CDP — 不要在 NAS 系统上安装 Chrome。本机 Chrome 仅用于笔记本调试。',
+    '建议在私有网络中运行 Docker Browserless，或通过 wss:// 连接远程浏览器服务。请单独填写令牌。更换地址会关闭当前浏览器会话，需要重新填写令牌。自动模式下留空地址即可停用浏览器工具。',
 
   'settings.llmgw.intro':
     'Roundpen 转发模型调用，使 Agent 不持有真实的 OpenAI / Anthropic 密钥。在下方配置上游凭据；Agent 与对话只拿到调用本控制面 /llmgw 的虚拟密钥。',
@@ -154,7 +152,7 @@ export const zh_CN: Record<MessageKey, string> = {
   'settings.system.hostChromeMissing': '不在 PATH',
   'settings.system.unavailable': '无法获取系统信息。',
   'settings.system.footer':
-    '数据库与监听地址需通过环境变量配置并重启进程。Agent 固定使用 Docker；Browser / Desktop / Mobile 使用 QEMU。Agent 镜像在首次启动时从注册表拉取（或离线加载）。模板构建与 LLM 网关设置在运行时生效。',
+    '数据库与监听地址需通过环境变量配置并重启进程。Agent 使用 Docker，首次启动时拉取镜像。浏览器、模板构建与 LLM 网关设置即时生效。',
   'settings.system.disabled': '已禁用',
 
   'git.title': 'Git 个人令牌',

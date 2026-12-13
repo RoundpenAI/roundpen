@@ -1,29 +1,28 @@
 # Agent=Docker、账号工作区与镜像分发
 
 日期：2026-09-12  
-状态：已对齐，待实现计划  
-范围：槽位后端钉死、一级导航「工作区」、Agent OCI 分发与容器命名；不含 Browser qcow2 发版细节与视觉稿
+历史设计。当前安装和升级请参考[部署说明](../../../deploy/compose/README.md)。
+本文讨论 Docker Agent、工作区导航、OCI 分发与容器命名。
 
-相关：`2026-09-12-assistant-first-ui-design.md`（助手优先 IA）、`docs/architecture/environment-services.md`、`docs/architecture/qemu-browser.md`
+相关文档包括[助手优先设计](2026-09-12-assistant-first-ui-design.md)、[环境服务](../../architecture/environment-services.md)和[浏览器接入](../../architecture/browser.md)。
 
 ## 1. 目标与背景
 
-助手优先之后，旧 Workbench（`/s/:id` + FileTree）不再进主导航，「给 Agent 投放资料 / 管工作区文件」没有入口。同时 Agent 曾尝试统一 QEMU（`workspace.qcow2`），导致：
+助手优先之后，旧 Workbench（`/s/:id` + FileTree）退出主导航，用户需要新的入口投放资料和管理工作区文件。旧设计还存在以下问题。
 
-- 宿主机 `workspace.FS` 与 guest 真实工作区不是同一份盘
+- 宿主机上的 `workspace.FS` 与实际执行环境看到的工作区可能不一致
 - 「host 直管文件」与 UID 权限、停机挂载纠缠在一起
-- 设置里还要选 Agent 运行时（QEMU / Docker / Kern），与「用户不选引擎」冲突
+- 在设置中选择 Agent 运行时增加了配置负担
 
-本设计收束为：**Agent 固定 Docker + 官方 OCI pull；Surface 固定 QEMU；账号级工作区页经容器读写文件。**
+本设计采用 Docker Agent、官方 OCI 镜像和账号级工作区。浏览器通过 CDP 单独接入。
 
 ## 2. 决策摘要
 
 | 主题 | 决策 |
 |------|------|
 | Agent 后端 | **仅 Docker**；部署硬依赖 Docker |
-| Browser / Desktop / Mobile | **仅 QEMU** |
+| 浏览器 | 可选接入 Docker Browserless 或远程 CDP 服务 |
 | Kern | **删除**（不再作为运行后端） |
-| Agent-on-QEMU | **不做默认**；默认路径与内置模板收敛掉 |
 | 设置「Agent 运行时」选择 | **去掉** |
 | 工作区入口 | 一级导航 **工作区** → `/workspace`（账号级，多助手共享） |
 | MVP 文件操作 | 浏览 / 上传 / 下载 / 删除（不做在线编辑） |
@@ -36,17 +35,16 @@
 
 ```
 助手（策略 / 对话）
-  └── 能力开关 → 使用账号级 Surface / 工作区
+  └── 能力开关
         ├── Agent 槽位：Docker 容器 roundpen-{user}
         │     └── /workspace ← 资料根（账号共享）
-        ├── Browser / Desktop：QEMU（画面 + CDP）
-        └── Mobile：预留 QEMU
+        └── 浏览器工具 → CDP 服务（按对话隔离）
 ```
 
-| 槽位 | 后端 | 与 `/workspace` |
+| 能力 | 后端 | 与 `/workspace` |
 |------|------|-----------------|
 | Agent | Docker | **主场**；资料与工具高频交互 |
-| Browser / Desktop / Mobile | QEMU | **默认不挂整棵工作区**；日后若需要仅窄共享子目录（inbox/downloads） |
+| 浏览器 | CDP 服务 | 不挂载账号工作区 |
 
 说明：助手详情「可见范围」继续管**本机目录授权**；默认资料根的浏览/投放在「工作区」页，不在助手详情重做一套文件树。
 
@@ -88,7 +86,7 @@ Docker bind 下 host UID 与 guest UID 不一致会导致上传与 Agent 工具�
 ### 4.4 非目标（工作区本期）
 
 - 在线编辑、重命名/移动（mkdir 可作为顺手小项或下一期）
-- Browser VM 挂载整棵工作区
+- 将整棵工作区挂载到浏览器服务
 - 每助手独立工作区根（仍为账号级共享）
 
 ## 5. Agent 容器与镜像
@@ -97,7 +95,6 @@ Docker bind 下 host UID 与 guest UID 不一致会导致上传与 Agent 工具�
 
 - 每登录用户至多一台 Agent 容器，Docker 名：**`roundpen-{normalizedUser}`**
 - 控制面内部可保留 sandbox 记录 id；用户 API 与主导航不暴露
-- Browser 等 QEMU 实例命名本期不强制；建议日后 `roundpen-{user}-browser` 与 Agent 区分
 
 ### 5.2 镜像长什么样（平台默认）
 
@@ -108,7 +105,7 @@ Docker bind 下 host UID 与 guest UID 不一致会导致上传与 Agent 工具�
 - `WORKDIR /workspace`；长驻进程由控制面约定（如 `sleep infinity` + exec）
 - 对话 ACP / 模型运行时以平台为准；默认镜像是 **shell + 文件 + git 场地**，不要求镜像内烘焙上游 API key
 
-内置 `base` / `python` / `node` 等仍可作为 admin 模板选项；**`host`（Kern）与默认 `agent-claude`（Agent QEMU）从默认路径移除**。
+内置 `base` / `python` / `node` 等仍可作为 admin 模板选项，默认使用 `code-agent`。
 
 ### 5.3 如何确认用哪张镜像
 
@@ -120,7 +117,7 @@ EnsureAgent / 工作区 API
   → 创建或复用 roundpen-{user}
 ```
 
-Probe / 设置文案收敛为：Docker daemon 是否就绪、默认 `artifact_ref` 是否本地可用或可 pull——**不再展示 QEMU/Kern/Docker 三选一引擎卡片**。
+Probe 和设置只需显示 Docker daemon 是否就绪，默认 `artifact_ref` 是否本地可用或可拉取。
 
 ### 5.4 如何定制
 
@@ -154,7 +151,7 @@ Probe / 设置文案收敛为：Docker daemon 是否就绪、默认 `artifact_re
 2. **容器命名 `roundpen-{user}`**（与 Ensure 创建路径对齐）
 3. **去掉运行时选择 UI/API；Agent Ensure 固定 Docker + 默认模板**
 4. **删除或停用 Kern 后端与相关模板/探测**
-5. **Agent-QEMU 默认模板与文档降级/移除；Browser QEMU 保留**
+5. **浏览器配置独立于 Agent 镜像**
 6. **CI 推送官方 code-agent 镜像；默认 artifact_ref 改注册表 tag；Probe pull/load 文案**
 7. **README / 架构文档槽位表与安装面（Compose / 单二进制+pull / 离线 load）**
 
@@ -174,4 +171,4 @@ Probe / 设置文案收敛为：Docker daemon 是否就绪、默认 `artifact_re
 1. 普通用户在一级导航打开「工作区」，无需知道 sandbox id，即可上传资料并在对话中被 Agent 使用。
 2. 文件写身份与 Agent 工具一致（经同一容器），不出现「网页上传后 Agent 无法读」的默认失败模式。
 3. 新部署：安装 Docker + 拉取/加载官方 Agent 镜像即可 Ensure；**不必**本机持有 Dockerfile。
-4. 设置中不再出现 Agent 引擎三选一；文档与代码默认一致：Agent=Docker，Surface=QEMU。
+4. 设置不要求用户选择执行引擎，Docker Agent 与可选 CDP 服务分开配置。

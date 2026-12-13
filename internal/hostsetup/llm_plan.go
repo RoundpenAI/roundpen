@@ -11,55 +11,20 @@ import (
 	"time"
 )
 
-// Reconcile drops unknown actions, skips already-satisfied facts, and fills
-// title/command/sensitive/privilege from the whitelist catalog.
+// Reconcile uses the detected gaps to enforce action IDs, commands, and
+// privilege. The planner may explain the Docker step but cannot skip a check,
+// schedule browser installation, or override the manual setup instructions.
 func Reconcile(raw Plan, f HostFacts, priv Privilege, w WizardContext) Plan {
-	needBrowser := w.Preset == "code_browser"
-	var out []PlannedAction
-	seen := map[string]bool{}
-	for _, a := range raw.Actions {
-		def, ok := LookupAction(a.ID)
-		if !ok || seen[a.ID] {
-			continue
-		}
-		switch a.ID {
-		case ActionInstallDocker:
-			if f.DockerReady {
-				continue
-			}
-		case ActionInstallQEMU:
-			if f.BinariesOK {
-				continue
-			}
-		case ActionBuildBrowserImage:
-			if !needBrowser || f.BrowserImageOK {
-				continue
+	plan := PlanFromFacts(w, f, priv)
+	if !f.DockerReady {
+		for _, a := range raw.Actions {
+			if a.ID == ActionInstallDocker && strings.TrimSpace(a.Reason) != "" {
+				plan.Actions[0].Reason = strings.TrimSpace(a.Reason)
+				break
 			}
 		}
-		seen[a.ID] = true
-		pa := PlannedAction{
-			ID:        a.ID,
-			Title:     def.Title,
-			Reason:    strings.TrimSpace(a.Reason),
-			Sensitive: def.Sensitive,
-			Command:   commandFor(a.ID),
-		}
-		if pa.Reason == "" {
-			pa.Reason = "根据环境检测需要此步骤"
-		}
-		if def.Sensitive {
-			pa.Privilege = priv
-		}
-		out = append(out, pa)
 	}
-	summary := strings.TrimSpace(raw.Summary)
-	if summary == "" {
-		summary = PlanFromFacts(w, f, priv).Summary
-	}
-	if len(out) == 0 {
-		summary = "工位已就绪"
-	}
-	return Plan{Summary: summary, Actions: out}
+	return plan
 }
 
 // LLMPlanner calls the local LLMGW OpenAI-compatible chat API.
@@ -80,11 +45,11 @@ func (p *LLMPlanner) Plan(ctx context.Context, w WizardContext, f HostFacts) (Pl
 	}
 	sys := `你是 Roundpen 工位准备规划器。只输出 JSON，不要 markdown。
 格式: {"summary":"中文短句","actions":[{"id":"...","title":"...","reason":"..."}]}
-id 只能是: install_docker, install_qemu, build_browser_image。
+id 只能是 install_docker 和 configure_browser。仅 code_browser 需要浏览器服务，管理员可在设置中连接 Docker Browserless 或远程 CDP 服务。
 不要输出 shell 命令。已就绪的项不要列入。`
 	user := fmt.Sprintf(
-		"wizard=%s preset=%s bio=%q\nfacts dockerReady=%v binariesOK=%v browserImageOK=%v",
-		w.Name, w.Preset, w.Bio, f.DockerReady, f.BinariesOK, f.BrowserImageOK,
+		"wizard=%s preset=%s bio=%q\nfacts dockerReady=%v browserConfigured=%v",
+		w.Name, w.Preset, w.Bio, f.DockerReady, f.BrowserConfigured,
 	)
 	body := map[string]any{
 		"model": p.Model,

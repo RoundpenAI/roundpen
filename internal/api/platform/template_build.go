@@ -189,7 +189,7 @@ func (h *Handler) getTemplateBuildStatus(w http.ResponseWriter, r *http.Request)
 	offset, _ := strconv.Atoi(r.URL.Query().Get("logsOffset"))
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	info, logs, err := h.Templates.GetBuildStatus(r.Context(), templateID, buildID, offset, limit)
-	if errors.Is(err, template.ErrNotFound) {
+	if errors.Is(err, template.ErrNotFound) || errors.Is(err, template.ErrUnsupportedTemplate) {
 		writeErr(w, http.StatusNotFound, "build not found")
 		return
 	}
@@ -232,6 +232,8 @@ func (h *Handler) buildTemplate(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		Name     string             `json:"name"`
+		Slot     string             `json:"slot"`
+		Profile  string             `json:"profile"`
 		CPUCount int                `json:"cpuCount"`
 		MemoryMB int                `json:"memoryMB"`
 		Spec     template.BuildSpec `json:"spec"`
@@ -250,8 +252,16 @@ func (h *Handler) buildTemplate(w http.ResponseWriter, r *http.Request) {
 	if body.Spec.MemoryMB == 0 {
 		body.Spec.MemoryMB = body.MemoryMB
 	}
+	for _, ref := range []string{body.Spec.FromTemplate, body.Spec.FromImage} {
+		if err := template.ValidateAgentRef(ref); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
 	created, err := h.Templates.CreateTemplate(r.Context(), template.CreateTemplateRequest{
 		Name:     body.Name,
+		Slot:     body.Slot,
+		Profile:  body.Profile,
 		CPUCount: body.Spec.CPUCount,
 		MemoryMB: body.Spec.MemoryMB,
 		Public:   true,

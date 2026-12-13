@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"strings"
 
 	"github.com/RoundpenAI/roundpen/internal/template/builder"
 )
@@ -64,6 +63,12 @@ func (s *Service) CreateBuild(ctx context.Context, templateID string, req Create
 // When the target build is ready and the core spec (cache key) changed, a new
 // build ID is allocated automatically so prior versions stay intact.
 func (s *Service) StartBuild(ctx context.Context, templateID, buildID string, spec BuildSpec, opts CreateBuildRequest) (StartBuildResult, error) {
+	if err := ValidateAgentRef(spec.FromImage); err != nil {
+		return StartBuildResult{}, err
+	}
+	if err := ValidateAgentRef(spec.FromTemplate); err != nil {
+		return StartBuildResult{}, err
+	}
 	if s.builder == nil {
 		return StartBuildResult{}, fmt.Errorf("template builds are not configured (set ROUNDPEN_TEMPLATE_BUILDER=docker|kaniko)")
 	}
@@ -185,14 +190,9 @@ func (s *Service) runBuild(templateID, buildID string, spec BuildSpec, cacheKey 
 	}
 
 	tplName := "template"
-	keepImageCmd := spec.KeepImageCmd
 	if rec, err := s.store.GetByID(ctx, templateID); err == nil && rec.Name != "" {
 		tplName = rec.Name
-		if strings.EqualFold(rec.Profile, "browser") && spec.StartCmd == "" {
-			keepImageCmd = true
-		}
 	}
-	spec.KeepImageCmd = keepImageCmd
 	var versionTags []string
 	if tagged, err := s.store.ListTagsForBuild(ctx, templateID, buildID); err == nil {
 		for _, t := range tagged {

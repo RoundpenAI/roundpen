@@ -63,7 +63,7 @@ test-e2e:
 	ROUNDPEN_TEST_COMPOSE=1 go test ./tests/integration/ -run '^TestE2E_CodingAgentWorkflow$$' -count=1 -timeout 25m -v | tee "$$log"; \
 	grep -q '^--- PASS: TestE2E_CodingAgentWorkflow ' "$$log" || { echo "Compose workflow test missing or skipped"; exit 1; }
 
-# Console UI smoke (Playwright + uismoke-api RFB). First run: cd web && npx playwright install chromium
+# Console UI smoke (Playwright). First run: cd web && npx playwright install chromium
 test-ui:
 	cd web && npm run test:e2e
 
@@ -82,14 +82,6 @@ tidy:
 
 run-daemon: build
 	./bin/roundpend
-
-# Bootable Browser qcow2 + kernel sidecars (needs Docker).
-browser-image:
-	./images/browser-qemu/build.sh
-
-# Deprecated: Agent runs on Docker now. Kept only for the experimental QEMU agent recipe.
-agent-image:
-	./images/agent-qemu/build.sh
 
 # Docker Agent image (git/ssh/curl). Used by local dev / private overrides.
 code-agent-image:

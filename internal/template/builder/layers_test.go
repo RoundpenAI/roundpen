@@ -32,7 +32,7 @@ func TestDockerfile(t *testing.T) {
 }
 
 func TestDockerfile_keepImageCmd(t *testing.T) {
-	df, err := builder.Dockerfile("git.eaxi.com/sandbox/browser:latest", builder.Spec{KeepImageCmd: true})
+	df, err := builder.Dockerfile("example.org/sandbox/agent:latest", builder.Spec{KeepImageCmd: true})
 	if err != nil {
 		t.Fatal(err)
 	}

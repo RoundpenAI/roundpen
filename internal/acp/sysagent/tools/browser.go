@@ -8,43 +8,26 @@ import (
 	"strings"
 
 	"github.com/RoundpenAI/roundpen/internal/browser"
-	"github.com/RoundpenAI/roundpen/internal/sandbox"
 )
-
-// BrowserSlot starts the user's Browser environment (Chrome / CDP).
-type BrowserSlot interface {
-	EnsureBrowser(ctx context.Context, userID string) (*sandbox.Sandbox, error)
-}
 
 // BrowserBinder attaches a browser Engine for System Agent sessions.
 type BrowserBinder struct {
 	Hub       *browser.Hub
-	Slots     BrowserSlot
 	SessionID string
 }
 
-func (b *BrowserBinder) resolveID(ctx context.Context, userID string) (string, error) {
-	if b != nil && b.Slots != nil && strings.TrimSpace(userID) != "" {
-		sb, err := b.Slots.EnsureBrowser(ctx, userID)
-		if err != nil {
-			return "", fmt.Errorf("ensure browser environment: %w", err)
-		}
-		if sb == nil || sb.ID == "" {
-			return "", fmt.Errorf("browser is not available")
-		}
-		return sb.ID, nil
+func (b *BrowserBinder) resolveID() (string, error) {
+	if b == nil || b.Hub == nil {
+		return "", fmt.Errorf("browser hub not configured")
 	}
-	if b == nil {
-		return browser.AgentBrowserID(""), nil
+	if strings.TrimSpace(b.SessionID) == "" {
+		return "", fmt.Errorf("browser requires a chat session")
 	}
 	return browser.AgentBrowserID(b.SessionID), nil
 }
 
-func (b *BrowserBinder) ensure(ctx context.Context, actor Actor) (*browser.Session, error) {
-	if b == nil || b.Hub == nil {
-		return nil, WrapBrowserEnsure(fmt.Errorf("browser hub not configured"))
-	}
-	id, err := b.resolveID(ctx, actor.Username)
+func (b *BrowserBinder) ensure(ctx context.Context) (*browser.Session, error) {
+	id, err := b.resolveID()
 	if err != nil {
 		return nil, WrapBrowserEnsure(err)
 	}
@@ -55,11 +38,8 @@ func (b *BrowserBinder) ensure(ctx context.Context, actor Actor) (*browser.Sessi
 	return sess, nil
 }
 
-func (b *BrowserBinder) guardAgentControl(ctx context.Context, actor Actor) error {
-	if b == nil || b.Hub == nil {
-		return fmt.Errorf("browser hub not configured")
-	}
-	id, err := b.resolveID(ctx, actor.Username)
+func (b *BrowserBinder) guardAgentControl() error {
+	id, err := b.resolveID()
 	if err != nil {
 		return err
 	}
@@ -82,8 +62,8 @@ func RegisterBrowser(r *Registry, binder *BrowserBinder) {
 		Parameters: objectSchema(map[string]any{
 			"url": map[string]any{"type": "string"},
 		}, "url"),
-		Call: func(ctx context.Context, actor Actor, args json.RawMessage) (string, error) {
-			if err := binder.guardAgentControl(ctx, actor); err != nil {
+		Call: func(ctx context.Context, _ Actor, args json.RawMessage) (string, error) {
+			if err := binder.guardAgentControl(); err != nil {
 				return "", err
 			}
 			var in struct {
@@ -92,7 +72,7 @@ func RegisterBrowser(r *Registry, binder *BrowserBinder) {
 			if err := json.Unmarshal(args, &in); err != nil || strings.TrimSpace(in.URL) == "" {
 				return "", fmt.Errorf("url is required")
 			}
-			sess, err := binder.ensure(ctx, actor)
+			sess, err := binder.ensure(ctx)
 			if err != nil {
 				return "", err
 			}
@@ -106,8 +86,8 @@ func RegisterBrowser(r *Registry, binder *BrowserBinder) {
 		Name:        "browser_snapshot",
 		Description: "Accessibility-ish snapshot of the current page (refs for click/type).",
 		Parameters:  objectSchema(map[string]any{}),
-		Call: func(ctx context.Context, actor Actor, _ json.RawMessage) (string, error) {
-			sess, err := binder.ensure(ctx, actor)
+		Call: func(ctx context.Context, _ Actor, _ json.RawMessage) (string, error) {
+			sess, err := binder.ensure(ctx)
 			if err != nil {
 				return "", err
 			}
@@ -126,8 +106,8 @@ func RegisterBrowser(r *Registry, binder *BrowserBinder) {
 		Parameters: objectSchema(map[string]any{
 			"ref": map[string]any{"type": "string"},
 		}, "ref"),
-		Call: func(ctx context.Context, actor Actor, args json.RawMessage) (string, error) {
-			if err := binder.guardAgentControl(ctx, actor); err != nil {
+		Call: func(ctx context.Context, _ Actor, args json.RawMessage) (string, error) {
+			if err := binder.guardAgentControl(); err != nil {
 				return "", err
 			}
 			var in struct {
@@ -136,7 +116,7 @@ func RegisterBrowser(r *Registry, binder *BrowserBinder) {
 			if err := json.Unmarshal(args, &in); err != nil || in.Ref == "" {
 				return "", fmt.Errorf("ref is required")
 			}
-			sess, err := binder.ensure(ctx, actor)
+			sess, err := binder.ensure(ctx)
 			if err != nil {
 				return "", err
 			}
@@ -156,8 +136,8 @@ func RegisterBrowser(r *Registry, binder *BrowserBinder) {
 			"maxHovers": map[string]any{"type": "integer"},
 			"maxPages":  map[string]any{"type": "integer"},
 		}, "url"),
-		Call: func(ctx context.Context, actor Actor, args json.RawMessage) (string, error) {
-			if err := binder.guardAgentControl(ctx, actor); err != nil {
+		Call: func(ctx context.Context, _ Actor, args json.RawMessage) (string, error) {
+			if err := binder.guardAgentControl(); err != nil {
 				return "", err
 			}
 			var in struct {
@@ -169,7 +149,7 @@ func RegisterBrowser(r *Registry, binder *BrowserBinder) {
 			if err := json.Unmarshal(args, &in); err != nil || strings.TrimSpace(in.URL) == "" {
 				return "", fmt.Errorf("url is required")
 			}
-			sess, err := binder.ensure(ctx, actor)
+			sess, err := binder.ensure(ctx)
 			if err != nil {
 				return "", err
 			}
@@ -193,8 +173,8 @@ func RegisterBrowser(r *Registry, binder *BrowserBinder) {
 		Parameters: objectSchema(map[string]any{
 			"ref": map[string]any{"type": "string"},
 		}, "ref"),
-		Call: func(ctx context.Context, actor Actor, args json.RawMessage) (string, error) {
-			if err := binder.guardAgentControl(ctx, actor); err != nil {
+		Call: func(ctx context.Context, _ Actor, args json.RawMessage) (string, error) {
+			if err := binder.guardAgentControl(); err != nil {
 				return "", err
 			}
 			var in struct {
@@ -203,7 +183,7 @@ func RegisterBrowser(r *Registry, binder *BrowserBinder) {
 			if err := json.Unmarshal(args, &in); err != nil || in.Ref == "" {
 				return "", fmt.Errorf("ref is required")
 			}
-			sess, err := binder.ensure(ctx, actor)
+			sess, err := binder.ensure(ctx)
 			if err != nil {
 				return "", err
 			}
@@ -222,8 +202,8 @@ func RegisterBrowser(r *Registry, binder *BrowserBinder) {
 			"text":   map[string]any{"type": "string"},
 			"submit": map[string]any{"type": "boolean"},
 		}, "ref", "text"),
-		Call: func(ctx context.Context, actor Actor, args json.RawMessage) (string, error) {
-			if err := binder.guardAgentControl(ctx, actor); err != nil {
+		Call: func(ctx context.Context, _ Actor, args json.RawMessage) (string, error) {
+			if err := binder.guardAgentControl(); err != nil {
 				return "", err
 			}
 			var in struct {
@@ -234,7 +214,7 @@ func RegisterBrowser(r *Registry, binder *BrowserBinder) {
 			if err := json.Unmarshal(args, &in); err != nil || in.Ref == "" {
 				return "", fmt.Errorf("ref and text are required")
 			}
-			sess, err := binder.ensure(ctx, actor)
+			sess, err := binder.ensure(ctx)
 			if err != nil {
 				return "", err
 			}
@@ -251,8 +231,8 @@ func RegisterBrowser(r *Registry, binder *BrowserBinder) {
 		Parameters: objectSchema(map[string]any{
 			"key": map[string]any{"type": "string"},
 		}, "key"),
-		Call: func(ctx context.Context, actor Actor, args json.RawMessage) (string, error) {
-			if err := binder.guardAgentControl(ctx, actor); err != nil {
+		Call: func(ctx context.Context, _ Actor, args json.RawMessage) (string, error) {
+			if err := binder.guardAgentControl(); err != nil {
 				return "", err
 			}
 			var in struct {
@@ -261,7 +241,7 @@ func RegisterBrowser(r *Registry, binder *BrowserBinder) {
 			if err := json.Unmarshal(args, &in); err != nil || in.Key == "" {
 				return "", fmt.Errorf("key is required")
 			}
-			sess, err := binder.ensure(ctx, actor)
+			sess, err := binder.ensure(ctx)
 			if err != nil {
 				return "", err
 			}
@@ -275,8 +255,8 @@ func RegisterBrowser(r *Registry, binder *BrowserBinder) {
 		Name:        "browser_screenshot",
 		Description: "Take a PNG screenshot; returns base64 data.",
 		Parameters:  objectSchema(map[string]any{}),
-		Call: func(ctx context.Context, actor Actor, _ json.RawMessage) (string, error) {
-			sess, err := binder.ensure(ctx, actor)
+		Call: func(ctx context.Context, _ Actor, _ json.RawMessage) (string, error) {
+			sess, err := binder.ensure(ctx)
 			if err != nil {
 				return "", err
 			}
@@ -295,8 +275,8 @@ func RegisterBrowser(r *Registry, binder *BrowserBinder) {
 			"width":  map[string]any{"type": "integer"},
 			"height": map[string]any{"type": "integer"},
 		}, "width", "height"),
-		Call: func(ctx context.Context, actor Actor, args json.RawMessage) (string, error) {
-			if err := binder.guardAgentControl(ctx, actor); err != nil {
+		Call: func(ctx context.Context, _ Actor, args json.RawMessage) (string, error) {
+			if err := binder.guardAgentControl(); err != nil {
 				return "", err
 			}
 			var in struct {
@@ -306,7 +286,7 @@ func RegisterBrowser(r *Registry, binder *BrowserBinder) {
 			if err := json.Unmarshal(args, &in); err != nil || in.Width <= 0 || in.Height <= 0 {
 				return "", fmt.Errorf("width and height are required")
 			}
-			sess, err := binder.ensure(ctx, actor)
+			sess, err := binder.ensure(ctx)
 			if err != nil {
 				return "", err
 			}
@@ -323,8 +303,8 @@ func RegisterBrowser(r *Registry, binder *BrowserBinder) {
 		Parameters: objectSchema(map[string]any{
 			"expression": map[string]any{"type": "string"},
 		}, "expression"),
-		Call: func(ctx context.Context, actor Actor, args json.RawMessage) (string, error) {
-			if err := binder.guardAgentControl(ctx, actor); err != nil {
+		Call: func(ctx context.Context, _ Actor, args json.RawMessage) (string, error) {
+			if err := binder.guardAgentControl(); err != nil {
 				return "", err
 			}
 			var in struct {
@@ -333,7 +313,7 @@ func RegisterBrowser(r *Registry, binder *BrowserBinder) {
 			if err := json.Unmarshal(args, &in); err != nil || strings.TrimSpace(in.Expression) == "" {
 				return "", fmt.Errorf("expression is required")
 			}
-			sess, err := binder.ensure(ctx, actor)
+			sess, err := binder.ensure(ctx)
 			if err != nil {
 				return "", err
 			}

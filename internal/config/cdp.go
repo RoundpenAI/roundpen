@@ -2,118 +2,130 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
 )
 
 const (
-	CDPProviderAuto   = "auto"
-	CDPProviderDocker = "docker"
-	CDPProviderHost   = "host"
-	CDPProviderRemote = "remote"
-	CDPProviderCloud  = "cloud"
-	DefaultCDPPort    = 9222
+	CDPProviderAuto         = "auto"
+	CDPProviderHost         = "host"
+	CDPProviderRemote       = "remote"
+	CDPProviderCloud        = "cloud"
+	CDPProviderUnconfigured = "unconfigured"
 )
 
-// CDPConfig is the instance-wide DevTools endpoint policy.
+// CDPConfig is the instance-wide browser connection policy. Keep credentials
+// separate from the endpoint, which is visible in admin settings.
 type CDPConfig struct {
-	// Provider is auto | docker | host | remote | cloud.
 	Provider string
-	// Endpoint is a CDP http/ws URL (host/remote/cloud).
-	Endpoint string
-	// Token is an optional bearer/query secret for remote/cloud.
-	Token string
-	// Port is the guest CDP port for the docker provider (default 9222).
-	Port int
+	Endpoint string // ws(s) browser endpoint or http(s) DevTools discovery URL
+	Token    string // optional Browserless query token
 }
 
 func loadCDP() (CDPConfig, error) {
 	cfg := CDPConfig{
-		Provider: strings.ToLower(strings.TrimSpace(os.Getenv("ROUNDPEN_CDP_PROVIDER"))),
-		Endpoint: strings.TrimSpace(os.Getenv("ROUNDPEN_CDP_ENDPOINT")),
-		Token:    strings.TrimSpace(os.Getenv("ROUNDPEN_CDP_TOKEN")),
-		Port:     DefaultCDPPort,
+		Provider: os.Getenv("ROUNDPEN_CDP_PROVIDER"),
+		Endpoint: os.Getenv("ROUNDPEN_CDP_ENDPOINT"),
+		Token:    os.Getenv("ROUNDPEN_CDP_TOKEN"),
 	}
-	if cfg.Provider == "" {
-		cfg.Provider = CDPProviderAuto
-	}
-	if v := strings.TrimSpace(os.Getenv("ROUNDPEN_CDP_PORT")); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n <= 0 || n > 65535 {
-			return cfg, fmt.Errorf("ROUNDPEN_CDP_PORT: must be 1–65535")
-		}
-		cfg.Port = n
-	}
-	if err := NormalizeCDP(&cfg); err != nil {
-		return cfg, err
-	}
-	return cfg, nil
+	err := NormalizeCDP(&cfg)
+	return cfg, err
 }
 
-// NormalizeCDP validates and fills defaults.
+// NormalizeCDP validates and fills defaults without echoing credentials.
 func NormalizeCDP(c *CDPConfig) error {
 	if c == nil {
 		return fmt.Errorf("cdp config is nil")
 	}
 	c.Provider = strings.ToLower(strings.TrimSpace(c.Provider))
-	if c.Provider == "" {
-		c.Provider = CDPProviderAuto
-	}
-	switch c.Provider {
-	case CDPProviderAuto, CDPProviderDocker, CDPProviderHost, CDPProviderRemote, CDPProviderCloud:
-	default:
-		return fmt.Errorf("cdp provider must be auto, docker, host, remote, or cloud")
-	}
 	c.Endpoint = strings.TrimSpace(c.Endpoint)
 	c.Token = strings.TrimSpace(c.Token)
-	if c.Port <= 0 {
-		c.Port = DefaultCDPPort
+	switch c.Provider {
+	case "", "docker": // Legacy settings use auto discovery from the configured URL.
+		c.Provider = CDPProviderAuto
+	case CDPProviderAuto, CDPProviderHost, CDPProviderRemote, CDPProviderCloud:
+	default:
+		return fmt.Errorf("cdp provider must be auto, host, remote, or cloud")
 	}
-	if c.Port > 65535 {
-		return fmt.Errorf("cdp port must be 1–65535")
+	if c.Endpoint == "" {
+		if c.Provider == CDPProviderRemote || c.Provider == CDPProviderCloud {
+			return fmt.Errorf("cdp endpoint is required for provider %s", c.Provider)
+		}
+		return nil
 	}
-	if (c.Provider == CDPProviderRemote || c.Provider == CDPProviderCloud) && c.Endpoint == "" {
-		return fmt.Errorf("cdp endpoint is required for provider %s", c.Provider)
+	u, err := url.Parse(c.Endpoint)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" ||
+		(u.Scheme != "ws" && u.Scheme != "wss" && u.Scheme != "http" && u.Scheme != "https") {
+		return fmt.Errorf("cdp endpoint must be a ws(s) or http(s) URL without credentials or fragment")
+	}
+	if port := u.Port(); port != "" || strings.HasSuffix(u.Host, ":") {
+		if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
+			return fmt.Errorf("invalid cdp endpoint port")
+		}
+	}
+	// Migrate old Browserless links without reordering or re-encoding other
+	// query parameters. An independently configured token takes precedence.
+	parts := strings.Split(u.RawQuery, "&")
+	keep := parts[:0]
+	for _, part := range parts {
+		k, v, _ := strings.Cut(part, "=")
+		key, keyErr := url.QueryUnescape(k)
+		value, valErr := url.QueryUnescape(v)
+		if keyErr != nil || valErr != nil {
+			return fmt.Errorf("invalid cdp endpoint query")
+		}
+		if !strings.EqualFold(key, "token") {
+			keep = append(keep, part)
+		} else if c.Token == "" {
+			c.Token = strings.TrimSpace(value)
+		}
+	}
+	if len(keep) != len(parts) {
+		u.RawQuery = strings.Join(keep, "&")
+		c.Endpoint = u.String()
 	}
 	return nil
 }
 
-// ResolveCDPProvider picks the effective provider. hostChromeFound is true when
-// a Chrome/Chromium binary exists on the API process (laptop only).
-// Auto prefers dialing the Browser environment (docker/qemu Dial) over host Chrome.
-func ResolveCDPProvider(cfg *Config, hostChromeFound bool) string {
-	_ = hostChromeFound
+// ResolveCDPProvider never opts into running a local browser based on PATH.
+func ResolveCDPProvider(cfg *Config, _ bool) string {
 	if cfg == nil {
-		return CDPProviderDocker
+		return CDPProviderUnconfigured
 	}
-	p := strings.ToLower(strings.TrimSpace(cfg.CDP.Provider))
-	if p == "" {
-		p = CDPProviderAuto
+	cdp := cfg.CDP
+	if NormalizeCDP(&cdp) != nil {
+		return CDPProviderUnconfigured
 	}
-	if p != CDPProviderAuto {
-		return p
+	if cdp.Provider == CDPProviderAuto {
+		if cdp.Endpoint == "" {
+			return CDPProviderUnconfigured
+		}
+		return CDPProviderRemote
 	}
-	// Auto always dials guest CDP (Docker sandbox or QEMU Browser). Host Chrome is opt-in only.
-	return CDPProviderDocker
+	return cdp.Provider
+}
+
+// BrowserConfigured reports configuration, without starting or probing Chrome.
+func BrowserConfigured(cfg *Config) bool {
+	return ResolveCDPProvider(cfg, false) != CDPProviderUnconfigured
 }
 
 // CDPHint explains the resolved provider for the settings UI.
 func CDPHint(cfg *Config, hostChromeFound bool) string {
-	resolved := ResolveCDPProvider(cfg, hostChromeFound)
-	switch resolved {
-	case CDPProviderDocker:
-		return "Connects to Chrome inside the Browser environment via Dial on the CDP port (Docker or QEMU hostfwd)."
+	switch ResolveCDPProvider(cfg, hostChromeFound) {
 	case CDPProviderHost:
-		if !hostChromeFound {
-			return "Host Chrome was selected but no chrome/chromium binary is on this process PATH (typical on NAS compose)."
+		if strings.TrimSpace(cfg.CDP.Endpoint) != "" {
+			return "Connects to the configured Chrome endpoint for local debugging."
 		}
-		return "Uses Chrome on the machine running roundpend. Laptop/debug only — prefer Browser environment CDP."
-	case CDPProviderRemote:
-		return "Attaches to the configured CDP URL (Browserless or self-hosted Chrome)."
-	case CDPProviderCloud:
-		return "Attaches to a cloud browser CDP websocket (paste the session URL)."
+		if !hostChromeFound {
+			return "Local debugging requires Chrome or Chromium on PATH or CHROME_PATH."
+		}
+		return "Starts Chrome on the API host for local debugging."
+	case CDPProviderRemote, CDPProviderCloud:
+		return "Connects to Browserless or another remote Chrome service over CDP."
 	default:
-		return ""
+		return "Configure a Docker Browserless or remote Chrome CDP endpoint to enable browser tools."
 	}
 }

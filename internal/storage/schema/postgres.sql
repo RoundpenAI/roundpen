@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS sandboxes (
 
 -- Human-readable label (added after initial MVP schema).
 ALTER TABLE sandboxes ADD COLUMN IF NOT EXISTS name TEXT NOT NULL DEFAULT '';
--- Free-form category for agent resolution (e.g. Browser, Code).
+-- Free-form category for agent resolution (e.g. Code, Shell).
 ALTER TABLE sandboxes ADD COLUMN IF NOT EXISTS category TEXT NOT NULL DEFAULT '';
 -- At most one default sandbox per non-empty category.
 ALTER TABLE sandboxes ADD COLUMN IF NOT EXISTS is_default BOOLEAN NOT NULL DEFAULT false;
@@ -189,9 +189,8 @@ CREATE TABLE IF NOT EXISTS templates (
 CREATE UNIQUE INDEX IF NOT EXISTS templates_namespace_name_uniq
     ON templates (namespace, name);
 
--- Slot model: agent (OCI) | browser (qcow2) | mobile (reserved)
+-- New templates are OCI agent images. Legacy slots remain stored for compatibility.
 ALTER TABLE templates ADD COLUMN IF NOT EXISTS slot TEXT NOT NULL DEFAULT 'agent';
-UPDATE templates SET slot = 'browser' WHERE lower(profile) = 'browser' AND (slot = '' OR slot = 'agent');
 UPDATE templates SET slot = 'agent' WHERE slot IS NULL OR slot = '';
 CREATE INDEX IF NOT EXISTS templates_slot_idx ON templates (slot);
 
@@ -302,7 +301,7 @@ ALTER TABLE agent_sessions
 CREATE INDEX IF NOT EXISTS agent_sessions_assistant_idx
     ON agent_sessions (assistant_id, updated_at DESC);
 
--- Fixed per-user environment slots (one machine per slot)
+-- Per-user agent environment mappings. Retain historical mappings on upgrade.
 CREATE TABLE IF NOT EXISTS user_environments (
     user_id      TEXT NOT NULL REFERENCES users (username) ON DELETE CASCADE,
     slot         TEXT NOT NULL,
@@ -345,7 +344,7 @@ CREATE TABLE IF NOT EXISTS user_git_credentials (
 );
 CREATE INDEX IF NOT EXISTS user_git_credentials_user_idx ON user_git_credentials (user_id, host);
 
--- Per-user agent engine preference (qemu | docker | kern)
+-- Legacy per-user engine preferences, retained for existing installations.
 CREATE TABLE IF NOT EXISTS user_runtime (
     user_id       TEXT PRIMARY KEY REFERENCES users (username) ON DELETE CASCADE,
     agent_engine  TEXT NOT NULL DEFAULT '',

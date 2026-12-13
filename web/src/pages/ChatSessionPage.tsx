@@ -988,6 +988,7 @@ export function ChatSessionPage() {
         {showBrowser && id && (
           <div className="chat-browser-side">
             <AgentBrowserPanel
+              key={id}
               sessionId={id}
               active={showBrowser}
               busy={busy || browserSeen}

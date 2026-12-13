@@ -27,4 +27,4 @@
 
 默认仅可连接公网地址。内网 Git 服务需由管理员在控制面设置 `ROUNDPEN_GIT_PRIVATE_HOSTS`，例如 `git.example.org,code.example.org:8443`。列表按主机名和 HTTPS 端口精确匹配，未填端口时使用 443。上游证书必须受控制面信任。网络受限的助手还需要相应主机的网络权限。
 
-升级前请先停止旧版本实例。控制面首次升级启动时按数据库中的旧账号工作区记录，一次性清除保留路径 `.roundpen/git/credentials`、`.roundpen/git/config`、`.roundpen/git/env` 和 `.roundpen/env`。清理失败时启动会中止，请检查报错目录的权限和符号链接。历史备份、脱离数据库管理的目录、旧虚拟机磁盘和此前导出的副本需另行检查。请撤销或轮换旧版本曾写入工作区的令牌及 API 密钥。
+升级前请先停止旧版本实例。控制面首次升级启动时按数据库中的旧账号工作区记录，一次性清除保留路径 `.roundpen/git/credentials`、`.roundpen/git/config`、`.roundpen/git/env` 和 `.roundpen/env`。清理失败时启动会中止，请检查报错目录的权限和符号链接。历史备份、脱离数据库管理的目录、旧实例磁盘和此前导出的副本需另行检查。请撤销或轮换旧版本曾写入工作区的令牌及 API 密钥。

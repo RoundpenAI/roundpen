@@ -6,7 +6,6 @@ import {
   Input,
   InputNumber,
   Modal,
-  Select,
   Typography,
 } from '@douyinfe/semi-ui-19'
 
@@ -15,7 +14,7 @@ export type TemplateCreateValues = {
   cpuCount: number
   memoryMB: number
   public: boolean
-  slot: 'agent' | 'browser'
+  slot: 'agent'
 }
 
 type Props = {
@@ -45,7 +44,6 @@ export function TemplateCreateDialog({
   const [cpuCount, setCpuCount] = useState(defaults.cpuCount)
   const [memoryMB, setMemoryMB] = useState(defaults.memoryMB)
   const [isPublic, setIsPublic] = useState(defaults.public)
-  const [slot, setSlot] = useState<TemplateCreateValues['slot']>(defaults.slot)
 
   useEffect(() => {
     if (!open) return
@@ -53,7 +51,6 @@ export function TemplateCreateDialog({
     setCpuCount(defaults.cpuCount)
     setMemoryMB(defaults.memoryMB)
     setIsPublic(defaults.public)
-    setSlot(defaults.slot)
   }, [open])
 
   async function submit(e: FormEvent) {
@@ -65,7 +62,7 @@ export function TemplateCreateDialog({
       cpuCount: cpuCount > 0 ? cpuCount : 1,
       memoryMB: memoryMB > 0 ? memoryMB : 512,
       public: isPublic,
-      slot,
+      slot: defaults.slot,
     })
   }
 
@@ -82,29 +79,13 @@ export function TemplateCreateDialog({
       width={448}
     >
       <Typography.Text type="tertiary" style={{ display: 'block', marginBottom: 16 }}>
-        Creates an environment image template and pending build. Agent slots
-        build OCI images; Browser slots target qcow2 disks.
+        Create a Docker image template and a pending build for the Agent.
       </Typography.Text>
 
       <form
         onSubmit={(e) => void submit(e)}
         style={{ display: 'flex', flexDirection: 'column', gap: 16 }}
       >
-        <div>
-          <Typography.Text size="small" type="tertiary">
-            Slot
-          </Typography.Text>
-          <Select
-            value={slot}
-            onChange={(v) => setSlot(v as TemplateCreateValues['slot'])}
-            optionList={[
-              { value: 'agent', label: 'Agent (OCI)' },
-              { value: 'browser', label: 'Browser (qcow2)' },
-            ]}
-            style={{ width: '100%' }}
-          />
-        </div>
-
         <div>
           <Typography.Text size="small" type="tertiary">
             Name

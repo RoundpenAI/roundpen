@@ -123,7 +123,7 @@ export function SandboxEditDialog({
                 value={category || undefined}
                 onChange={(v) => setCategory(typeof v === 'string' ? v : '')}
                 optionList={categorySelectOptions}
-                placeholder="e.g. Browser"
+                placeholder="e.g. Code"
               />
             </div>
 
@@ -131,7 +131,7 @@ export function SandboxEditDialog({
               checked={isDefault}
               disabled={!category.trim()}
               onChange={(e) => setIsDefault(Boolean(e.target.checked))}
-              extra="Agents resolve by category (e.g. Browser → this sandbox)."
+              extra="Agents can select this sandbox by category."
             >
               Default for this category
             </Checkbox>

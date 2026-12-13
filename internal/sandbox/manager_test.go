@@ -822,3 +822,69 @@ var (
 	_ sandbox.Store   = (*memStore)(nil)
 	_ backend.Backend = (*stubBackend)(nil)
 )
+
+func TestCreateRejectsRetiredRuntimeBeforeProvisioning(t *testing.T) {
+	be := newStubBackend("docker")
+	svc, store, _ := newTestService(t, be)
+	for _, req := range []sandbox.CreateRequest{
+		{TemplateID: "browser-desktop"},
+		{Image: "old/browser.qcow2"},
+		{Metadata: map[string]string{"slot": "browser"}},
+		{Metadata: map[string]string{"slot": "mobile"}},
+		{Metadata: map[string]string{"profile": "BROWSER"}},
+		{Metadata: map[string]string{"engine": "retired"}},
+		{Metadata: map[string]string{"slot": "agent"}, Env: map[string]string{"ROUNDPEN_SLOT": "browser"}},
+	} {
+		if _, err := svc.Create(adminCtx(), req); err == nil {
+			t.Fatalf("accepted unsupported sandbox %+v", req)
+		}
+	}
+	if len(be.created) != 0 || len(store.byID) != 0 {
+		t.Fatalf("unsupported requests were provisioned: %v %v", be.created, store.byID)
+	}
+}
+
+func TestLegacyInstancesArePreservedAndNeverRouted(t *testing.T) {
+	ctx := userCtx("alice")
+	for _, persisted := range []sandbox.Sandbox{
+		{Metadata: map[string]string{"slot": "browser"}},
+		{Metadata: map[string]string{"slot": "mobile"}},
+		{Metadata: map[string]string{"engine": "retired"}},
+		{Metadata: map[string]string{"profile": "browser"}},
+		{Metadata: map[string]string{"templateID": "browser-desktop"}},
+		{Image: "old/agent.QCOW2"},
+		{ContainerID: "legacy", Image: "custom.disk"},
+	} {
+		// A nil backend makes any attempt to contact Docker fail this test.
+		svc, store, _ := newTestService(t, nil)
+		persisted.ID, persisted.Name, persisted.WorkspaceID = "legacy", "old", "legacy"
+		persisted.Owner, persisted.Status = "alice", sandbox.StatusRunning
+		if err := store.Insert(ctx, &persisted); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.Get(userCtx("bob"), persisted.ID); !errors.Is(err, sandbox.ErrNotFound) {
+			t.Fatalf("legacy state disclosed across users: %v", err)
+		}
+		if got, err := svc.List(ctx, sandbox.ListFilter{}); err != nil || len(got) != 0 {
+			t.Fatalf("unexpected list: %v %v", got, err)
+		}
+		_, resolveErr := svc.Resolve(ctx, sandbox.ResolveRequest{Name: persisted.Name})
+		_, _, connectErr := svc.Connect(ctx, persisted.ID)
+		_, execErr := svc.Exec(ctx, persisted.ID, sandbox.ExecRequest{})
+		_, dialErr := svc.Dial(ctx, persisted.ID, 9222)
+		for _, err := range []error{
+			resolveErr, connectErr, execErr, dialErr,
+			svc.Stop(ctx, persisted.ID),
+			svc.Delete(ctx, persisted.ID),
+			svc.ResizeTerminal(ctx, persisted.ID, "session", 24, 80),
+			svc.AttachExec(ctx, persisted.ID, sandbox.AttachExecOpts{}, nil, nil, nil),
+		} {
+			if !errors.Is(err, sandbox.ErrUnsupportedRuntime) {
+				t.Fatalf("expected unsupported runtime error for %+v, got %v", persisted, err)
+			}
+		}
+		if sb, err := store.Get(ctx, persisted.ID); err != nil || sb.Status != persisted.Status || sb.WorkspaceID != persisted.WorkspaceID {
+			t.Fatalf("legacy instance changed: %v %v", sb, err)
+		}
+	}
+}

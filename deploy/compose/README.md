@@ -1,6 +1,6 @@
 # 在本机或 NAS 上部署 Roundpen
 
-使用单台主机、Docker Engine（Linux 容器）和 Docker Compose v2。控制面从 Docker socket 管理同一守护进程上的 Agent，建议使用专用主机，并限制控制面端口的访问范围。Compose 会构建前端、Go 程序和配套的 Agent 镜像，宿主机无需安装 Node 或 Go。此配置关闭了 QEMU 浏览器和桌面环境。
+使用单台主机、Docker Engine（Linux 容器）和 Docker Compose v2。控制面从 Docker socket 管理同一守护进程上的 Agent，建议使用专用主机，并限制控制面端口的访问范围。Compose 会构建前端、Go 程序和配套的 Agent 镜像，宿主机无需安装 Node 或 Go。浏览器功能可选，默认不启动浏览器服务。
 
 ## 首次启动
 
@@ -26,13 +26,17 @@ docker compose logs roundpend
 | `ROUNDPEN_LLMGW_PUBLIC_URL` | Agent 能访问的控制面地址。默认使用 `http://host.docker.internal:<发布端口>`，Linux Docker 通过 host-gateway 解析。 |
 | `ROUNDPEN_LLMGW_OPENAI_BASE_URL`、`ROUNDPEN_LLMGW_OPENAI_API_KEY`、`ROUNDPEN_LLMGW_DEFAULT_MODEL` | 可在首次启动时一起配置。已有部署请核对管理员设置中的持久化配置。 |
 | `ROUNDPEN_GIT_PRIVATE_HOSTS` | 允许控制面凭证代理访问的可信内网 HTTPS Git 主机，逗号分隔，可附端口。用户还需要配置 Git 凭证并在助手的网络策略中允许目标主机。 |
+| `ROUNDPEN_CDP_PROVIDER`、`ROUNDPEN_CDP_ENDPOINT`、`ROUNDPEN_CDP_TOKEN` | 默认 `auto`，仅设置端点后连接远程服务。见[接入 Docker Browserless 或远程 CDP](../../docs/architecture/browser.md)。 |
 | `ROUNDPEN_AGENT_IMAGE` | 默认使用本项目构建的 `<项目名>-code-agent:local`。私有仓库镜像须提供相同工具，尤其是受限外联使用的 socat。配套镜像的启动检查只覆盖本地构建产物。 |
 
 ## 升级与卷
 
 1. 暂停写入，同时备份 `<项目名>_roundpen-pgdata` 和 `<项目名>_roundpen-data`，保存原有 Compose 项目名。旧版曾将 Agent 的绑定路径解析到宿主机 `/data`，升级前应检查原 Agent 的 `/workspace` 挂载来源并单独备份实际项目文件。
 2. 保持原有项目名和数据库密码。控制面继续在 `/data` 使用同名数据卷，并通过 Docker 查询卷的宿主机挂载点，仅把相应工作区子目录绑定给 Agent。旧版宿主机 `/data` 的文件不会自动合并。目录归属不明时按[账户工作区迁移说明](../../docs/architecture/account-workspaces.md)核实后恢复。
-3. 若旧 `.env` 固定了 `0.1.0` 镜像，移除旧的镜像覆盖项或改用包含 socat 的版本。检查持久化的预览与回连地址，执行 `docker compose up -d --build`，再重建已有 Agent 并检查项目文件。常规停机使用 `docker compose down`，保留数据卷。
+3. 升级前核对 `.env`，使用 `ROUNDPEN_BACKEND=docker`。若 `ROUNDPEN_AGENT_IMAGE` 或 `ROUNDPEN_DEFAULT_IMAGE` 指向本地磁盘文件或旧版 `0.1.0` 镜像，移除覆盖项或换成含 socat 的 OCI 镜像。检查持久化的预览与回连地址，执行 `docker compose up -d --build`，再重建已有 Agent 并检查项目文件。
+4. 如需浏览器能力，请[重新配置 CDP 连接](../../docs/architecture/browser.md)，核对管理员设置中保存的端点和令牌。原有浏览器的页面和登录状态不会迁移。
+
+常规停机使用 `docker compose down`，保留数据卷。
 
 ## 开发与验收
 

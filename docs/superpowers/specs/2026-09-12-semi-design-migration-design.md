@@ -12,7 +12,7 @@
 
 - **官方优先**：按钮、表单、表格、导航、弹窗、聊天、树等优先使用 `@douyinfe/semi-ui` / `@douyinfe/semi-icons` 现成能力，不自建平行组件库。
 - **一次换干净**：不做长期 Daisy + Semi 双栈；同一迁移交付内移除 DaisyUI、Tailwind 依赖及相关样式补丁。
-- **领域内核可保留**：xterm、noVNC 等无 Semi 对等物的渲染内核保留，仅用 Semi 容器与工具条包装。
+- **领域内核可保留**：xterm 和聊天中的浏览器截图 等无 Semi 对等物的渲染内核保留，仅用 Semi 容器与工具条包装。
 - **实现期以 Semi MCP / 官方文档选型**：项目已配置 `.cursor/mcp.json` 的 `semi-mcp`。
 
 ## 2. 产品决策摘要
@@ -25,7 +25,7 @@
 | 语言 | 默认 `zh_CN`；preference 预留 `locale`，本轮可不放语言开关 UI |
 | 聊天 | `AIChatDialogue` + `AIChatInput` |
 | 文件树 | Semi `Tree` |
-| 终端 / VNC | 内核保留，Semi 壳包装 |
+| 终端与浏览器面板 | 内核保留，Semi 壳包装 |
 | 封装层 | 不建 `rp-ui` 业务组件库 |
 
 ## 3. 基础设施
@@ -105,9 +105,9 @@ type UiPreference = {
 - `FileTree` → Semi `Tree`（目录懒加载、刷新按钮用官方 `Button` + icon）
 - `files.list` API 不变，只转换节点数据形状
 
-### 4.5 终端 / VNC
+### 4.5 终端与浏览器面板
 
-- xterm、noVNC 内核保留
+- xterm 和聊天中的浏览器截图 内核保留
 - 外层：`Layout` / `Card` / `Tabs` / `Button` / `Spin`
 - 去掉 Daisy 工具条与 pane 样式类
 
@@ -121,10 +121,10 @@ type UiPreference = {
 
 ### 5.2 验收标准
 
-1. 无 DaisyUI / Tailwind 运行时依赖；控件来自 Semi（终端/VNC 内核除外）
+1. 无 DaisyUI / Tailwind 运行时依赖；控件来自 Semi（终端与浏览器面板 内核除外）
 2. 明/暗可切换，刷新后保持
 3. 默认中文（Semi `zh_CN` Locale）
-4. 聊天为 `AIChatDialogue` + `AIChatInput`；文件树为 `Tree`；终端/VNC 有 Semi 壳
+4. 聊天为 `AIChatDialogue` + `AIChatInput`；文件树为 `Tree`；终端与浏览器面板 有 Semi 壳
 5. `web` 的 `build` 与核心 e2e（登录、助手、发消息）通过
 
 ## 6. 风险

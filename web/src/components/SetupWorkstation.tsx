@@ -8,6 +8,7 @@ import {
   Tag,
   Typography,
 } from '@douyinfe/semi-ui-19'
+import { useAuth } from '../auth'
 import { setupApi, type SetupActionRun, type SetupPlan } from '../api'
 
 type Props = {
@@ -99,6 +100,9 @@ function ActionRow({
   onUpdated: (p: SetupPlan) => void
 }) {
   const [busy, setBusy] = useState(false)
+  const auth = useAuth()
+  const browserSetup = action.actionId === 'configure_browser'
+  const isAdmin = auth.status === 'ok' && auth.user.role === 'admin'
 
   const run = async (fn: () => Promise<SetupPlan>) => {
     setBusy(true)
@@ -140,7 +144,7 @@ function ActionRow({
               </Typography.Text>
               <div style={{ marginTop: 6 }}>
                 <Tag size="small" color={statusColor(action.status)}>
-                  {statusLabel(action.status)}
+                  {browserSetup && action.status === 'pending_manual' ? '待配置' : statusLabel(action.status)}
                 </Tag>
               </div>
               {action.error ? (
@@ -170,14 +174,22 @@ function ActionRow({
                 )}
               {action.status === 'pending_manual' && (
                 <>
-                  <Button
-                    type="tertiary"
-                    size="small"
-                    disabled={busy || !action.command}
-                    onClick={() => void copyText(action.command)}
-                  >
-                    复制命令
-                  </Button>
+                  {browserSetup ? (
+                    isAdmin && (
+                      <a href="/settings/browser" target="_blank" rel="noopener noreferrer">
+                        浏览器设置
+                      </a>
+                    )
+                  ) : action.command ? (
+                    <Button
+                      type="tertiary"
+                      size="small"
+                      disabled={busy}
+                      onClick={() => void copyText(action.command)}
+                    >
+                      复制命令
+                    </Button>
+                  ) : null}
                   <Button
                     theme="solid"
                     type="primary"
@@ -187,7 +199,7 @@ function ActionRow({
                       void run(() => setupApi.recheck(planId, action.actionId))
                     }
                   >
-                    我已装好，重新检测
+                    {browserSetup ? '重新检测' : '我已装好，重新检测'}
                   </Button>
                 </>
               )}

@@ -241,8 +241,7 @@ export function TemplatesPage() {
       </div>
 
       <Typography.Text type="tertiary" size="small" style={{ display: 'block', marginBottom: 16 }}>
-        Customize Agent (OCI) and Browser (qcow2) slot images. Built-ins are seeded
-        on startup.
+        Customize Docker images for the Agent. Built-in templates are added at startup.
       </Typography.Text>
 
       {error && (

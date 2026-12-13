@@ -1,0 +1,18 @@
+# Optional self-hosted browser. See docs/architecture/browser.md.
+services:
+  roundpend:
+    networks: [default, browser]
+    environment:
+      ROUNDPEN_CDP_PROVIDER: remote
+      ROUNDPEN_CDP_ENDPOINT: "ws://browserless:3000/"
+      ROUNDPEN_CDP_TOKEN: "${ROUNDPEN_CDP_TOKEN:?set ROUNDPEN_CDP_TOKEN}"
+  browserless:
+    image: ghcr.io/browserless/chromium
+    restart: unless-stopped
+    networks: [browser]
+    shm_size: "2g"
+    environment:
+      TOKEN: "${ROUNDPEN_CDP_TOKEN:?set ROUNDPEN_CDP_TOKEN}"
+      TIMEOUT: "600000"
+networks:
+  browser: {}

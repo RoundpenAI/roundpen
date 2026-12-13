@@ -37,7 +37,6 @@ type SysDeps struct {
 	LLMKey       string
 	DefaultModel func() string
 	BrowserHub   *browser.Hub
-	BrowserSlots tools.BrowserSlot
 	AgentSlots   tools.AgentSlot
 	History      sysagent.MessageSource
 }
@@ -139,7 +138,6 @@ func (m *Manager) Start(ctx context.Context, sessionID, sandboxID string, provid
 		tools.RegisterRoundpen(reg, &tools.RoundpenHTTP{BaseURL: m.sys.LoopbackBase})
 		tools.RegisterBrowser(reg, &tools.BrowserBinder{
 			Hub:       m.sys.BrowserHub,
-			Slots:     m.sys.BrowserSlots,
 			SessionID: sessionID,
 		})
 		binder := &tools.AgentBinder{
@@ -210,7 +208,7 @@ func (m *Manager) Start(ctx context.Context, sessionID, sandboxID string, provid
 
 	initWait := 30 * time.Second
 	if p.Mode == "stdio" {
-		initWait = 2 * time.Minute // QEMU boot + ACP adapter
+		initWait = 2 * time.Minute // Container startup and ACP adapter initialization
 	}
 	initCtx, initCancel := context.WithTimeout(ctx, initWait)
 	defer initCancel()
@@ -275,6 +273,9 @@ func (m *Manager) Stop(sessionID string) {
 	m.mu.Unlock()
 	if rt != nil && rt.cancel != nil {
 		rt.cancel()
+	}
+	if m.sys.BrowserHub != nil && sessionID != "" {
+		m.sys.BrowserHub.CloseSandbox(browser.AgentBrowserID(sessionID))
 	}
 }
 

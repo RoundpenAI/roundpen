@@ -58,3 +58,25 @@ func TestAppSettingsLLMGWValidate(t *testing.T) {
 		t.Fatal("expected openai key validation error")
 	}
 }
+
+func TestCDPEndpointSecrets(t *testing.T) {
+	prev := settings.AppSettings{CDPProvider: "remote", CDPEndpoint: "wss://service.example/?signature=private", CDPToken: "secret"}
+	next := prev.SanitizeForResponse()
+	if next.CDPEndpoint != settings.SecretMask || next.CDPToken != settings.SecretMask {
+		t.Fatal("signed endpoint or token exposed")
+	}
+	next.MergeSecrets(prev)
+	if next.CDPEndpoint != prev.CDPEndpoint || next.CDPToken != prev.CDPToken {
+		t.Fatal("masked CDP settings not preserved")
+	}
+	for _, body := range []string{`{"cdpEndpoint":"wss://new.example"}`, `{"cdpEndpoint":"wss://new.example","cdpToken":"●●●●●●●●"}`} {
+		changed, err := settings.DecodeAppSettings([]byte(body), prev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		changed.MergeSecrets(prev)
+		if changed.CDPToken != "" || changed.CDPEndpoint != "wss://new.example" {
+			t.Fatal("unexpected credential reuse for new endpoint")
+		}
+	}
+}

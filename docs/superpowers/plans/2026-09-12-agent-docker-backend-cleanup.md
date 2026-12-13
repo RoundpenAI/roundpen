@@ -1,10 +1,10 @@
 # Agent Docker backend cleanup Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> Archived plan. See [the deployment guide](../../../deploy/compose/README.md) for current image distribution and [the browser guide](../../architecture/browser.md) for CDP.
 
-**Goal:** Finish the architecture lock from the Agent=Docker workspace spec: remove Kern and Agent-QEMU as default paths, drop Agent runtime picker UI/API, publish/pull official `code-agent` OCI, and update docs.
+The goal was to remove Kern, drop the Agent runtime picker UI and API, distribute the official `code-agent` OCI image, and update the docs.
 
-**Architecture:** Control plane assumes Docker for Agent and QEMU only for Browser/Desktop/Mobile. `multi` backend routes agent→docker, browser→qemu. Defaults and Probe speak “Docker ready + image pull”, not three engines. CI pushes `ghcr.io/<org>/code-agent:<tag>`; config default `artifact_ref` points there (overridable).
+The control plane uses Docker for Agent commands and a separate CDP connection for optional browser access. This plan covered Docker readiness and proposed using an overridable GHCR image reference.
 
 **Tech Stack:** Go, Docker/GHCR CI, React settings UI, existing `template` / `runtime` packages.
 
@@ -23,8 +23,8 @@
 | `internal/runtime/` | Remove engine picker snapshot fields; Probe Docker+pull only for Agent |
 | `internal/runtime/http.go` + web `RuntimePanel` | Delete or replace with Docker status panel |
 | `web/src/lib/appNav.ts` / Settings | Drop `runtime` section or repurpose |
-| `internal/backend/kern/` | Delete package; remove from `multi` / `main` / tests |
-| `internal/template/store.go` | Drop `host` / default `agent-claude` seed for agent; keep browser-desktop |
+| `internal/backend/kern/` | Delete package and remove references from `main` and tests |
+| `internal/template/store.go` | Seed the default `code-agent` template |
 | `internal/config` + `.env.example` | Default backend docker; `ROUNDPEN_AGENT_IMAGE` → registry tag |
 | `.github/workflows/` or existing CI | Build/push code-agent |
 | `README.md`, `docs/architecture/*`, compose notes | Slot table + install surfaces |
@@ -80,7 +80,7 @@ type Snapshot struct {
 }
 ```
 
-Setup steps: `docker pull $AGENT_IMAGE` and offline `docker load` doc link/command. Browser readiness stays under browser settings / existing QEMU probe if needed — not as “pick Agent engine”.
+Include `docker pull $AGENT_IMAGE` and offline `docker load` instructions. Check browser readiness separately in CDP settings.
 
 - [ ] **Step 2: Stop persisting user Agent engine preference**
 
@@ -101,13 +101,13 @@ git commit -m "feat(runtime): replace Agent engine picker with Docker status"
 
 **Files:**
 - Delete: `internal/backend/kern/`
-- Modify: `internal/backend/multi/multi.go`, `cmd/roundpend/main.go`, `internal/config`
+- Modify: `cmd/roundpend/main.go`, `internal/config`
 - Modify: integration harness / tests importing kern
 - Modify: template seed `host` entry — remove or mark unavailable
 
-- [ ] **Step 1: Make `go test ./...` fail by removing kern from multi wiring first, then delete package**
+- [ ] **Step 1. Remove Kern backend wiring and delete its package.**
 
-Default `ROUNDPEN_BACKEND=docker` (or `multi` with docker+qemu only). Reject `backend=kern` at config load with clear error.
+Default to `ROUNDPEN_BACKEND=docker`. Reject `backend=kern` at config load with a clear error.
 
 - [ ] **Step 2: Fix all compile errors; update security.md / README that mention Kern as default**
 
@@ -119,24 +119,8 @@ git commit -m "refactor: remove Kern backend; Agent requires Docker"
 
 ---
 
-### Task 4: Demote Agent-QEMU defaults
-
-**Files:**
-- Modify: `internal/template/store.go` — remove or un-seed `agent-claude` as agent default
-- Modify: `internal/runtime/engine.go` — delete qemu→agent-claude mapping if unused
-- Modify: `docs/architecture/qemu-agent.md` — mark historical / unsupported default
-- Keep: `images/agent-qemu/` tree optional for now (delete in a later PR if desired) **or** delete in this task if no references remain
-
-- [ ] **Step 1: Grep for `agent-claude` / `EngineQEMU` agent paths; remove Agent QEMU Ensure branches**
-
-Browser must still use QEMU.
-
-- [ ] **Step 2: Commit**
-
-```bash
-git commit -m "chore: demote Agent-QEMU; Browser remains on QEMU"
-```
-
+### Task 4. Separate browser configuration
+Use [CDP settings](../../architecture/browser.md) for browser access. The Docker Agent uses the `code-agent` template.
 ---
 
 ### Task 5: CI push code-agent + docs install surfaces
@@ -152,10 +136,10 @@ On tag/release: `docker build -t $OFFICIAL_AGENT_IMAGE images/code-agent && dock
 
 - [ ] **Step 2: README slots table**
 
-| Slot | Backend |
+| Capability | Backend |
 |------|---------|
 | Agent | Docker (official OCI pull) |
-| Browser / Desktop / Mobile | QEMU |
+| Browser (optional) | Docker Browserless or remote CDP |
 
 Install: Compose / single binary + Docker pull / offline load.
 
@@ -173,7 +157,7 @@ git commit -m "ci(docs): publish code-agent image and document pull/load install
 |--------------|------|
 | 3 Remove runtime selection; Docker Ensure | 2 (+ Plan 1) |
 | 4 Delete Kern | 3 |
-| 5 Agent-QEMU demote | 4 |
+| 5 Browser configuration | 4 |
 | 6 CI + artifact_ref + Probe pull/load | 1, 5 |
 | 7 README / architecture | 5 |
 

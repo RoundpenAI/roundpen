@@ -25,7 +25,6 @@ import (
 	"github.com/RoundpenAI/roundpen/internal/llmgw"
 	"github.com/RoundpenAI/roundpen/internal/sandbox"
 	"github.com/RoundpenAI/roundpen/internal/storage"
-	"github.com/RoundpenAI/roundpen/internal/userenv"
 )
 
 var upgrader = websocket.Upgrader{
@@ -45,7 +44,6 @@ type Handler struct {
 	Sandboxes          sandbox.Manager
 	LLMGW              *llmgw.Gateway
 	Hub                *browser.Hub
-	Envs               *userenv.Service
 	Tasks              *browsetask.Store
 	Tickets            *assistticket.Store
 	DestroySbx         bool // delete sandbox on session delete
@@ -131,7 +129,7 @@ func writeSessionStartErr(w http.ResponseWriter, err error) {
 }
 
 // DefaultAssistantProvider is the ACP provider used for new assistant chats.
-// sysadmin runs in-process (no sandbox). Swap back to "claude" when QEMU coding agents are the default again.
+// The system assistant runs in-process and connects to browser tools on demand.
 const DefaultAssistantProvider = "sysadmin"
 
 // StartForAssistant creates or is used by assistants ensure-session.

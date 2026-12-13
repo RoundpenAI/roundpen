@@ -34,9 +34,6 @@ func (s *Service) Get(ctx context.Context, templateID string) (TemplateDetail, e
 
 // Update patches a user template.
 func (s *Service) Update(ctx context.Context, templateID string, req UpdateTemplateRequest) (Record, error) {
-	if err := req.Validate(); err != nil {
-		return Record{}, err
-	}
 	if err := s.store.UpdateTemplate(ctx, templateID, req); err != nil {
 		return Record{}, err
 	}

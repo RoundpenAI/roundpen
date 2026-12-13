@@ -66,9 +66,8 @@ func RegisterRoundpen(r *Registry, api *RoundpenHTTP) {
 	}
 	r.Register(Tool{
 		Name: "ListEnvironments",
-		Description: "List the current user's fixed environments (agent/browser slots). " +
-			"status=absent on the agent slot means it is not started yet — call Bash or a file tool. " +
-			"Do not treat a running Browser as the only available environment.",
+		Description: "List the user's Agent environment and browser service configuration. " +
+			"An absent Agent starts when a shell or file tool runs. Browser tools require a configured CDP service.",
 		Parameters: objectSchema(map[string]any{}),
 		Call: func(ctx context.Context, actor Actor, _ json.RawMessage) (string, error) {
 			raw, err := api.do(ctx, actor, http.MethodGet, "/v1/me/environments", nil)
@@ -80,7 +79,7 @@ func RegisterRoundpen(r *Registry, api *RoundpenHTTP) {
 	})
 	r.Register(Tool{
 		Name:        "ListTemplates",
-		Description: "List available environment image templates (agent/browser slots).",
+		Description: "List available Docker image templates for the Agent.",
 		Parameters:  objectSchema(map[string]any{}),
 		Call: func(ctx context.Context, actor Actor, _ json.RawMessage) (string, error) {
 			return api.do(ctx, actor, http.MethodGet, "/v1/templates", nil)

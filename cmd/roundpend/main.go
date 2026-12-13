@@ -171,19 +171,12 @@ func main() {
 	defer browserHub.Close()
 
 	eng := multi.New(multi.Options{
-		DataRoot:      dataRoot,
 		DockerHost:    cfg.DockerHost,
 		DockerRuntime: cfg.DockerRuntime,
-		DisableQEMU:   !cfg.QEMUEnabled,
 	})
 	eng.Warm()
 	defer func() { _ = eng.Close() }()
-	if err := eng.QEMUErr(); err != nil {
-		logger.Warn("qemu not ready", slog.Any("err", err))
-	} else {
-		logger.Info("qemu backend enabled")
-	}
-	probe := &runtime.Probe{Cfg: cfg}
+	probe := &runtime.Probe{Cfg: cfg, BrowserConfigured: browserHub.Configured}
 	if eng.HasDocker() {
 		probe.DockerReady = true
 		logger.Info("docker backend enabled")
@@ -209,8 +202,7 @@ func main() {
 	gitProxy := gitcred.NewProxy(gitStore, publicURL, os.Getenv("ROUNDPEN_GIT_PRIVATE_HOSTS"))
 	sbSvc = sandbox.NewService(store, eng, wsFS, cfg.DefaultImage, cfg.DefaultTTL, logger, sandbox.WithTemplates(tplSvc), sandbox.WithBrowser(browserHub), sandbox.WithGitEnvironment(gitProxy.ExecEnv))
 	mgr = sbSvc
-	logger.Info("using multi backend", slog.String("default_agent_engine", cfg.Backend))
-	browserHub.SetDialer(sbSvc)
+	logger.Info("using Docker backend", slog.String("default_agent_engine", cfg.Backend))
 
 	mux := http.NewServeMux()
 	mux.Handle(gitcred.ProxyPath, gitProxy)
@@ -233,20 +225,10 @@ func main() {
 		Sandboxes: mgr,
 		Probe:     probe,
 		Config: userenv.Config{
-			BrowserTemplate: cfg.DefaultBrowserTemplate,
-			AgentTemplate:   cfg.DefaultAgentTemplate,
+			AgentTemplate: cfg.DefaultAgentTemplate,
 		},
 	}
-	publicBase := cfg.PreviewPublicURL
-	if publicBase == "" {
-		publicBase = cfg.LLMGW.PublicURL
-	}
-	(&envapi.Handler{
-		Envs:      envSvc,
-		Tokens:    previewHandler.Tokens,
-		PublicURL: publicBase,
-		VNC:       eng,
-	}).Mount(mux)
+	(&envapi.Handler{Envs: envSvc, Hub: browserHub}).Mount(mux)
 	(&workspaceapi.Handler{
 		Envs:  envSvc,
 		Files: sbSvc,
@@ -256,7 +238,7 @@ func main() {
 
 	setupSvc := &hostsetup.Service{
 		Probe:  probe,
-		Runner: hostsetup.NewRunner(hostsetup.RunnerConfig{RepoRoot: hostsetup.FindRepoRoot()}),
+		Runner: hostsetup.NewRunner(),
 		Cfg:    cfg,
 	}
 	(&hostsetup.Handler{Svc: setupSvc, Cfg: cfg}).Mount(mux)
@@ -297,14 +279,15 @@ func main() {
 	}
 
 	settingsSvc := settings.NewService(settingsStore, cfg, settings.RuntimeDeps{
-		AllowPublicReg:   setAllowRegistration,
-		PreviewTokens:    previewHandler.Tokens,
-		PreviewHandler:   previewHandler,
-		Sandbox:          sbSvc,
-		Templates:        tplSvc,
-		ReattachBuilder:  reattachBuilder,
-		ReconfigureLLMGW: reconfigureLLMGW,
-		LlmgwMounted:     true,
+		AllowPublicReg:     setAllowRegistration,
+		PreviewTokens:      previewHandler.Tokens,
+		PreviewHandler:     previewHandler,
+		Sandbox:            sbSvc,
+		Templates:          tplSvc,
+		ReattachBuilder:    reattachBuilder,
+		ReconfigureLLMGW:   reconfigureLLMGW,
+		ReconfigureBrowser: browserHub.SetConfig,
+		LlmgwMounted:       true,
 	}, appSettings)
 	(&settings.Handler{Svc: settingsSvc}).Mount(mux)
 
@@ -333,7 +316,6 @@ func main() {
 		LLMKey:       llmgw.InternalVirtualKey,
 		DefaultModel: gw.DefaultModel,
 		BrowserHub:   browserHub,
-		BrowserSlots: envSvc,
 		AgentSlots:   envSvc,
 		History:      agentStore,
 		Policy:       assistantStore.ExecutionPolicy(agentStore, gitProxy.ServeProxy),
@@ -357,7 +339,6 @@ func main() {
 		Sandboxes:          mgr,
 		LLMGW:              gw,
 		Hub:                browserHub,
-		Envs:               envSvc,
 		Tasks:              &browsetask.Store{DB: db.SQL},
 		Tickets:            nil, // set below after ticketStore
 		DestroySbx:         true,

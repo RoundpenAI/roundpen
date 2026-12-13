@@ -86,8 +86,7 @@ if [[ "$fail" -ne 0 ]]; then
 fi
 
 if ! need_cmd docker; then
-	echo "note: Docker is not installed. Agent slots require Docker (ROUNDPEN_BACKEND=docker)."
-	echo "      Install Docker Engine, or Browser slots only will be available."
+	echo "note: Docker is not installed. Install Docker Engine to use the Agent workspace."
 fi
 
 if ! need_cmd bwrap; then
@@ -164,19 +163,19 @@ ensure_env_key ROUNDPEN_KANIKO_REGISTRY_MIRROR "https://docker.1ms.run"
 ensure_env_key ROUNDPEN_GITEA_REGISTRY_HOST "$GITEA_REGISTRY_HOST"
 ensure_env_key ROUNDPEN_GITEA_REGISTRY_USER "sandbox"
 
-# Agent is Docker-only now. Migrate legacy kern/qemu settings left in .env.
-if grep -qE '^ROUNDPEN_BACKEND=(kern|qemu)$' .env; then
+# Agent is Docker-only now. Migrate legacy kern settings left in .env.
+if grep -q '^ROUNDPEN_BACKEND=kern$' .env; then
 	echo "note: Agent backend is Docker-only; setting ROUNDPEN_BACKEND=docker"
 	grep -v '^ROUNDPEN_BACKEND=' .env > .env.devtmp
 	echo "ROUNDPEN_BACKEND=docker" >> .env.devtmp
 	mv .env.devtmp .env
 fi
-if grep -qE '^ROUNDPEN_DEFAULT_IMAGE=(host|.*\.qcow2)$' .env; then
+if grep -q '^ROUNDPEN_DEFAULT_IMAGE=host$' .env; then
 	grep -v '^ROUNDPEN_DEFAULT_IMAGE=' .env > .env.devtmp
 	echo "ROUNDPEN_DEFAULT_IMAGE=roundpen-code-agent:local" >> .env.devtmp
 	mv .env.devtmp .env
 fi
-if grep -qE '^ROUNDPEN_AGENT_IMAGE=(.*\.qcow2|host)$' .env; then
+if grep -q '^ROUNDPEN_AGENT_IMAGE=host$' .env; then
 	grep -v '^ROUNDPEN_AGENT_IMAGE=' .env > .env.devtmp
 	echo "ROUNDPEN_AGENT_IMAGE=roundpen-code-agent:local" >> .env.devtmp
 	mv .env.devtmp .env

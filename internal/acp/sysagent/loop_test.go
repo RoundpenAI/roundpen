@@ -84,12 +84,12 @@ func TestLoopWatch_cdpInfraStopsOnSecondBrowserTool(t *testing.T) {
 	fail := []toolCallRec{{
 		name:   "browser_snapshot",
 		args:   `{}`,
-		result: `error: env cdp (nothing listening on guest :9222): cdp attach: Get "http://127.0.0.1:40495/json/version": read tcp 127.0.0.1:50616->127.0.0.1:40495: read: connection reset by peer`,
+		result: `error: remote cdp: cdp attach: Get "http://127.0.0.1:40495/json/version": read tcp 127.0.0.1:50616->127.0.0.1:40495: read: connection reset by peer`,
 	}}
 	fail2 := []toolCallRec{{
 		name:   "browser_explore",
 		args:   `{"url":"http://127.0.0.1:19000"}`,
-		result: `error: env cdp (nothing listening on guest :9222): cdp attach: Get "http://127.0.0.1:41111/json/version": connection reset by peer`,
+		result: `error: remote cdp: cdp attach: Get "http://127.0.0.1:41111/json/version": connection reset by peer`,
 	}}
 	nudge, stop := w.observe(fail)
 	if !nudge || stop {

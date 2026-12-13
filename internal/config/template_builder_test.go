@@ -34,7 +34,7 @@ func TestResolveTemplateBuilder(t *testing.T) {
 		},
 		{
 			name: "empty ignores destination",
-			cfg:  config.Config{Backend: "qemu", KanikoDestination: "reg/t"},
+			cfg:  config.Config{KanikoDestination: "reg/t"},
 			want: "",
 		},
 		{
@@ -43,8 +43,8 @@ func TestResolveTemplateBuilder(t *testing.T) {
 			want: "docker",
 		},
 		{
-			name: "auto qemu with kaniko destination",
-			cfg:  config.Config{TemplateBuilder: "auto", Backend: "qemu", KanikoDestination: "reg/t"},
+			name: "auto with kaniko destination and no backend",
+			cfg:  config.Config{TemplateBuilder: "auto", KanikoDestination: "reg/t"},
 			want: "kaniko",
 		},
 		{
