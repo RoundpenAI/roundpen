@@ -70,7 +70,7 @@ export function RequireAuth({ children }: { children: ReactNode }) {
     )
   }
   if (authState.status === 'anon') {
-    return <Navigate to="/login" replace state={{ from: location.pathname }} />
+    return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />
   }
   return children
 }

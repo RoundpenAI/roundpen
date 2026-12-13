@@ -1,12 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import {
-  Button,
-  Spin,
-  Table,
-  Typography,
-  Toast,
-} from '@douyinfe/semi-ui-19'
-import { IconFolder, IconFile, IconRefresh, IconUpload } from '@douyinfe/semi-icons'
+import { useEffect, useRef, useState } from 'react'
+import { Spin, Toast } from '@douyinfe/semi-ui-19'
+import { Link, useNavigate } from 'react-router-dom'
+import { useAssistantLayout } from '../components/AssistantLayout'
+import { useRunDrafts } from '../lib/runDrafts'
+import { IconArrowLeft, IconDownload, IconDelete, IconFolder, IconFile, IconRefresh, IconUpload, IconPlus } from '@douyinfe/semi-icons'
 import { meWorkspace, type DirEntry } from '../api'
 import { useT } from '../i18n'
 
@@ -24,207 +21,127 @@ function parentPath(path: string): string {
 
 export function WorkspacePage() {
   const t = useT()
+  const navigate = useNavigate()
+  const drafts = useRunDrafts()
+  const { assistants } = useAssistantLayout()
+  const target = drafts.target
+  const assistant = assistants.find(a => a.id === target?.assistantId)
   const [path, setPath] = useState('.')
-  const [entries, setEntries] = useState<DirEntry[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const [revision, setRevision] = useState(0)
+  const [listing, setListing] = useState<{
+    path: string; revision: number; entries: DirEntry[]; error?: string
+  }>()
   const fileRef = useRef<HTMLInputElement>(null)
+  const loading = listing?.path !== path || listing.revision !== revision
+  const entries = listing?.entries ?? []
+  const error = !loading && listing?.error
+  const reload = () => setRevision(n => n + 1)
 
-  const load = useCallback(async () => {
-    setLoading(true)
-    setError(null)
-    try {
-      const res = await meWorkspace.list(path)
+  useEffect(() => {
+    let active = true
+    void meWorkspace.list(path).then(res => {
+      if (!active) return
       const sorted = [...(res.entries ?? [])].sort((a, b) => {
         if (a.is_dir !== b.is_dir) return a.is_dir ? -1 : 1
         return a.name.localeCompare(b.name)
       })
-      setEntries(sorted)
-    } catch (e) {
-      setEntries([])
-      setError(e instanceof Error ? e.message : 'failed')
-    } finally {
-      setLoading(false)
-    }
-  }, [path])
-
-  useEffect(() => {
-    void load()
-  }, [load])
+      setListing({ path, revision, entries: sorted })
+    }).catch(e => {
+      if (active) setListing({ path, revision, entries: [], error: String(e) })
+    })
+    return () => { active = false }
+  }, [path, revision])
 
   const onUpload = async (file: File) => {
     const dest = joinPath(path, file.name)
     try {
       await meWorkspace.upload(dest, file)
       Toast.success(file.name)
-      await load()
+      reload()
     } catch (e) {
       Toast.error(e instanceof Error ? e.message : 'upload failed')
     }
   }
 
   const onDelete = async (name: string) => {
-    const target = joinPath(path, name)
+    const filePath = joinPath(path, name)
     if (!window.confirm(t('workspace.deleteConfirm', { name }))) return
     try {
-      await meWorkspace.remove(target)
-      await load()
+      await meWorkspace.remove(filePath)
+      reload()
     } catch (e) {
       Toast.error(e instanceof Error ? e.message : 'delete failed')
     }
   }
 
-  const crumb =
-    path === '.' ? '/workspace' : `/workspace/${path.split('/').join('/')}`
+  const crumb = path === '.' ? '/workspace' : '/workspace/' + path
+  const addToRun = (file: string) => {
+    if (!target) return
+    const draft = drafts.get(target.id).trimEnd()
+    drafts.save(target.id, [draft, JSON.stringify(crumb + '/' + file)].filter(Boolean).join('\n') + '\n')
+    navigate(target.url)
+  }
 
   return (
-      <div style={{ padding: '16px 20px', maxWidth: 960, margin: '0 auto' }}>
-        <Typography.Title heading={3} style={{ margin: '0 0 4px' }}>
-          {t('workspace.title')}
-        </Typography.Title>
-        <Typography.Text type="tertiary" size="small">
-          {t('workspace.subtitle')}
-        </Typography.Text>
-
-        <div
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            gap: 8,
-            alignItems: 'center',
-            marginTop: 16,
-            marginBottom: 12,
-          }}
-        >
-          <Typography.Text
-            code
-            ellipsis={{ showTooltip: true }}
-            style={{ flex: '1 1 160px', minWidth: 0 }}
-          >
-            {crumb}
-          </Typography.Text>
-          <Button
-            icon={<IconRefresh />}
-            type="tertiary"
-            onClick={() => void load()}
-          >
-            {t('workspace.refresh')}
-          </Button>
-          <Button
-            icon={<IconUpload />}
-            theme="solid"
-            onClick={() => fileRef.current?.click()}
-          >
-            {t('workspace.upload')}
-          </Button>
-          <input
-            ref={fileRef}
-            type="file"
-            style={{ display: 'none' }}
-            onChange={(e) => {
-              const f = e.target.files?.[0]
-              e.target.value = ''
-              if (f) void onUpload(f)
-            }}
-          />
+    <div className="run-scroll">
+      <div className="run-width workspace">
+        {target && assistant && <Link className="rp-link" to={target.url}><IconArrowLeft />{t('run.back')} · {assistant.name}</Link>}
+        <h1>{t('workspace.title')}</h1>
+        <p className="rp-muted">{t('workspace.subtitle')}</p>
+        <div className="workspace-toolbar">
+          <code>{crumb}</code>
+          <button className="rp-icon" title={t('workspace.refresh')} aria-label={t('workspace.refresh')}
+            onClick={reload}><IconRefresh /></button>
+          <button className="rp-primary" onClick={() => fileRef.current?.click()}>
+            <IconUpload />{t('workspace.upload')}
+          </button>
+          <input ref={fileRef} type="file" hidden onChange={e => {
+            const file = e.target.files?.[0]
+            e.target.value = ''
+            if (file) void onUpload(file)
+          }} />
         </div>
-
-        {error ? (
-          <Typography.Text type="danger">{error}</Typography.Text>
-        ) : null}
-
-        {loading ? (
-          <div style={{ padding: 48, textAlign: 'center' }}>
-            <Spin tip={t('workspace.preparing')} />
-          </div>
-        ) : (
-          <Table
-            dataSource={[
-              ...(path !== '.'
-                ? [
-                    {
-                      name: t('workspace.parent'),
-                      is_dir: true,
-                      size: 0,
-                      __parent: true,
-                    } as DirEntry & { __parent?: boolean },
-                  ]
-                : []),
-              ...entries,
-            ]}
-            rowKey={(record) => {
-              const row = record as (DirEntry & { __parent?: boolean }) | undefined
-              if (!row) return 'row'
-              return row.__parent ? '__parent__' : String(row.name)
-            }}
-            empty={t('workspace.empty')}
-            pagination={false}
-            columns={[
-              {
-                title: 'Name',
-                dataIndex: 'name',
-                render: (
-                  name: string,
-                  row: DirEntry & { __parent?: boolean },
-                ) => (
-                  <Button
-                    theme="borderless"
-                    type="tertiary"
-                    icon={row.is_dir ? <IconFolder /> : <IconFile />}
-                    onClick={() => {
-                      if (row.__parent) {
-                        setPath(parentPath(path))
-                        return
-                      }
-                      if (row.is_dir) setPath(joinPath(path, name))
-                    }}
-                  >
-                    {name}
-                  </Button>
-                ),
-              },
-              {
-                title: 'Size',
-                dataIndex: 'size',
-                width: 100,
-                render: (size: number, row: DirEntry & { __parent?: boolean }) =>
-                  row.is_dir || row.__parent ? '—' : String(size),
-              },
-              {
-                title: '',
-                width: 180,
-                render: (_: unknown, row: DirEntry & { __parent?: boolean }) => {
-                  if (row.__parent || row.is_dir) return null
+        {error && <p className="run-warning" role="alert">{error}</p>}
+        {path !== '.' && <button className="rp-link" onClick={() => setPath(parentPath(path))}>
+          <IconArrowLeft />{t('workspace.parent')}
+        </button>}
+        {loading ? <div className="rp-loading"><Spin tip={t('workspace.preparing')} /></div> :
+          entries.length ? (
+            <table>
+              <thead><tr>
+                <th>{t('workspace.name')}</th><th>{t('workspace.size')}</th><th>{t('workspace.actions')}</th>
+              </tr></thead>
+              <tbody>
+                {entries.map(row => {
                   const full = joinPath(path, row.name)
-                  return (
-                    <div style={{ display: 'flex', gap: 8 }}>
-                      <Button
-                        size="small"
-                        type="tertiary"
-                        onClick={() => {
-                          window.open(
-                            meWorkspace.downloadUrl(full),
-                            '_blank',
-                            'noopener',
-                          )
-                        }}
-                      >
-                        {t('workspace.download')}
-                      </Button>
-                      <Button
-                        size="small"
-                        type="danger"
-                        onClick={() => void onDelete(row.name)}
-                      >
-                        {t('workspace.delete')}
-                      </Button>
-                    </div>
-                  )
-                },
-              },
-            ]}
-          />
-        )}
+                  const download = meWorkspace.downloadUrl(full)
+                  return <tr key={full}>
+                    <td>{row.is_dir ? (
+                      <button className="rp-link" onClick={() => setPath(full)}><IconFolder />{row.name}</button>
+                    ) : (
+                      <a className="rp-link" href={download} download><IconFile />{row.name}</a>
+                    )}</td>
+                    <td>{row.is_dir ? '—' : row.size.toLocaleString() + ' B'}</td>
+                    <td>
+                      <div className="workspace-actions">
+                        {assistant && <button className="rp-link" title={t('workspace.attach', { name: assistant.name })}
+                          aria-label={t('workspace.use') + ' ' + row.name} onClick={() => addToRun(row.name)}>
+                          <IconPlus /><span>{t('workspace.use')}</span>
+                        </button>}
+                        {!row.is_dir && <>
+                          <a href={download} download className="rp-icon" title={t('workspace.download')}
+                            aria-label={t('workspace.download') + ' ' + row.name}><IconDownload /></a>
+                          <button className="rp-icon" title={t('workspace.delete')} aria-label={t('workspace.delete') + ' ' + row.name}
+                            onClick={() => void onDelete(row.name)}><IconDelete /></button>
+                        </>}
+                      </div>
+                    </td>
+                  </tr>
+                })}
+              </tbody>
+            </table>
+          ) : !error && <p className="run-empty">{t('workspace.empty')}</p>}
       </div>
+    </div>
   )
 }

@@ -76,115 +76,6 @@ button {
   overflow: visible;
 }
 
-.chat-composer-dock {
-  flex-shrink: 0;
-  z-index: 20;
-  box-sizing: border-box;
-  width: 100%;
-  max-width: 100%;
-  min-width: 0;
-  /* Transparent dock — only the floating input card stays visible */
-  padding: 0.5rem 0.75rem max(0.75rem, env(safe-area-inset-bottom, 0px));
-  border-top: none;
-  background: transparent;
-  pointer-events: none;
-  overflow-x: clip;
-}
-
-.chat-composer-dock-inner {
-  box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
-  max-width: min(48rem, 100%);
-  margin-inline: auto;
-  pointer-events: auto;
-}
-
-.chat-composer-dock .semi-aiChatInput {
-  box-sizing: border-box;
-  width: 100%;
-  max-width: 100%;
-  min-width: 0;
-  padding: 10px 12px;
-  border-radius: 16px;
-  border: 1px solid var(--semi-color-border);
-  background: color-mix(in srgb, var(--semi-color-bg-1) 92%, transparent);
-  box-shadow: var(--semi-shadow-elevated);
-  backdrop-filter: blur(12px);
-  transition:
-    padding 0.15s ease,
-    box-shadow 0.15s ease,
-    border-color 0.15s ease;
-}
-
-.chat-composer-dock.is-focused .semi-aiChatInput {
-  border-color: var(--semi-color-primary);
-}
-
-.chat-composer-dock.is-idle .semi-aiChatInput {
-  padding: 8px 14px;
-  box-shadow: 0 2px 12px var(--semi-color-shadow);
-}
-
-.chat-composer-dock.is-idle .semi-aiChatInput-footer {
-  display: none;
-}
-
-.chat-composer-dock .semi-aiChatInput-footer {
-  min-width: 0;
-  max-width: 100%;
-  flex-wrap: wrap;
-  row-gap: 8px;
-  margin-top: 8px;
-}
-
-.chat-composer-dock .semi-aiChatInput-footer-configure {
-  min-width: 0;
-  flex: 1 1 auto;
-  flex-wrap: wrap;
-}
-
-.chat-composer-dock .semi-aiChatInput-footer-action {
-  flex-shrink: 0;
-  margin-left: auto;
-}
-
-/* Grow with text; one line when empty */
-.chat-composer-dock .semi-aiChatInput-editor-content {
-  flex: 0 1 auto;
-  min-height: 1.5rem;
-  max-height: min(40vh, 10.5rem);
-  overflow-y: auto;
-  margin-top: 0;
-  padding-top: 0;
-}
-
-.chat-composer-dock .semi-aiChatInput-editor-content .tiptap {
-  font-size: 15px;
-  line-height: 1.5rem;
-}
-
-.chat-composer-dock.is-idle .semi-aiChatInput-editor-content {
-  max-height: 1.5rem;
-  overflow: hidden;
-}
-
-@media (max-width: 767.98px) {
-  .chat-composer-dock {
-    padding-left: 0.625rem;
-    padding-right: 0.625rem;
-  }
-
-  .chat-composer-dock .semi-aiChatInput {
-    padding: 8px 12px;
-    border-radius: 14px;
-  }
-
-  .chat-composer-dock.is-idle .semi-aiChatInput {
-    padding: 7px 12px;
-  }
-}
-
 .chat-thread {
   display: flex;
   min-height: 0;
@@ -279,7 +170,8 @@ button {
 }
 
 .chat-browser-side {
-  min-height: 200px;
+  min-height: min(200px, 30dvh);
+  overflow: auto;
   min-width: 0;
   border-top: 1px solid var(--semi-color-border);
 }

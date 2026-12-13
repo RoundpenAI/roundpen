@@ -38,6 +38,7 @@ import (
 	"github.com/RoundpenAI/roundpen/internal/memory"
 	"github.com/RoundpenAI/roundpen/internal/policy"
 	"github.com/RoundpenAI/roundpen/internal/preview"
+	"github.com/RoundpenAI/roundpen/internal/rungit"
 	"github.com/RoundpenAI/roundpen/internal/runtime"
 	"github.com/RoundpenAI/roundpen/internal/sandbox"
 	"github.com/RoundpenAI/roundpen/internal/settings"
@@ -329,7 +330,12 @@ func main() {
 			Category:   "Agent",
 		},
 	}
+	if err := agentStore.InterruptRuns(ctx); err != nil {
+		logger.Error("mark interrupted runs", slog.Any("err", err))
+		os.Exit(1)
+	}
 	agentHandler := &agentapi.Handler{
+		RunGit:             &rungit.Service{Slots: envSvc, Exec: mgr, Policy: assistantStore.ExecutionPolicy(agentStore, nil)},
 		ValidateConnection: auth.ConnectionValidator(userStore, sessionStore),
 		Log:                logger,
 		Store:              agentStore,

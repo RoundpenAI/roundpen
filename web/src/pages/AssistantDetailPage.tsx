@@ -235,7 +235,7 @@ export function AssistantDetailPage() {
           </div>
           <Link to={`/a/${a.id}/chat`} style={{ flexShrink: 0 }}>
             <Button theme="solid" type="primary" size="small">
-              打开对话
+              打开 Runs
             </Button>
           </Link>
         </div>
@@ -367,7 +367,7 @@ export function AssistantDetailPage() {
                         ) : null}
                         <Link to={t.sessionId ? `/a/${a.id}/s/${t.sessionId}` : `/a/${a.id}/chat`}>
                           <Button size="small" type="tertiary">
-                            在对话中处理
+                            在 Run 中处理
                           </Button>
                         </Link>
                       </div>

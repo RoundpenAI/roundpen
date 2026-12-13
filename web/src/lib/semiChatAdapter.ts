@@ -1,4 +1,5 @@
 import type { AgentMessage } from '../api'
+import { toolFailed } from './toolStats.ts'
 
 /** Marker on Semi messages that only carry thought + tool activity (no bubble chrome). */
 export const ACTIVITY_MODEL = 'roundpen-activity'
@@ -83,7 +84,8 @@ function toolItem(m: AgentMessage): SemiContentItem {
     call_id: m.meta?.toolId || m.id,
     name,
     arguments: args || undefined,
-    status: m.meta?.status,
+    status: toolFailed({ ...m.meta, title: name, status: m.meta?.status ?? '' })
+      ? 'failed' : m.meta?.status,
     output: output || undefined,
   }
 }

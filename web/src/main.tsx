@@ -4,9 +4,10 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { SemiAppProvider } from './components/SemiAppProvider'
 import App from './App'
-// Package exports block dist/css; import via relative path for Vite.
-import '../node_modules/@douyinfe/semi-ui-19/dist/css/semi.css'
+// Semi components import their own styles. Keep the theme variables explicit.
+import '@douyinfe/semi-ui-19/lib/es/_base/base.css'
 import './index.css'
+import './console.css'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

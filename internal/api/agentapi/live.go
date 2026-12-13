@@ -12,6 +12,7 @@ import (
 	"github.com/RoundpenAI/roundpen/internal/acp/manager"
 	"github.com/RoundpenAI/roundpen/internal/agentsession"
 	"github.com/RoundpenAI/roundpen/internal/assistticket"
+	"github.com/RoundpenAI/roundpen/internal/rungit"
 	acp "github.com/coder/acp-go-sdk"
 )
 
@@ -19,6 +20,7 @@ import (
 // All tabs observe the same pending decision. Reconnecting never replays a tool.
 type liveSession struct {
 	once      sync.Once
+	handoff   sync.Mutex // send the previous final frame before admitting a new turn
 	mu        sync.Mutex
 	watchers  map[uint64]func(any)
 	next      uint64
@@ -26,8 +28,15 @@ type liveSession struct {
 	turn      context.Context
 	cancel    context.CancelFunc
 	approvals sync.WaitGroup
-	start     func(context.Context, string, bool) error
+	runID     string
+	start     func(context.Context, wsIn, bool) error
 	tickets   *assistticket.Store
+}
+
+func (l *liveSession) currentID() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.runID
 }
 
 func (l *liveSession) subscribe(write func(any)) func() {
@@ -38,7 +47,7 @@ func (l *liveSession) subscribe(write func(any)) func() {
 	if l.pending != nil {
 		write(*l.pending)
 	} else if l.turn != nil {
-		write(wsOut{Type: "running"})
+		write(wsOut{Type: "running", RunID: l.runID})
 	}
 	l.mu.Unlock()
 	return func() { l.mu.Lock(); delete(l.watchers, id); l.mu.Unlock() }
@@ -46,6 +55,9 @@ func (l *liveSession) subscribe(write func(any)) func() {
 
 func (l *liveSession) publish(v wsOut) {
 	l.mu.Lock()
+	if v.RunID == "" {
+		v.RunID = l.runID
+	}
 	if v.Type == "permission_request" {
 		l.pending = &v
 	}
@@ -116,7 +128,7 @@ func (h *Handler) bind(live *liveSession, rt *manager.Runtime, sess *agentsessio
 	persist := func(role, content string, meta any) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_, err := h.Store.AddMessage(ctx, sess.ID, role, content, meta)
+		_, err := h.Store.AddRunMessage(ctx, sess.ID, live.currentID(), role, content, meta)
 		logFailure("persist session message", err)
 	}
 	flushThought := func() {
@@ -162,7 +174,7 @@ func (h *Handler) bind(live *liveSession, rt *manager.Runtime, sess *agentsessio
 			flushThought()
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			_, err := h.Store.UpsertToolMessage(ctx, sess.ID, agentsession.ToolMeta{
+			_, err := h.Store.UpsertRunTool(ctx, sess.ID, live.currentID(), agentsession.ToolMeta{
 				Type:   "tool_call",
 				ToolID: ev.ToolID,
 				Title:  ev.Title,
@@ -226,6 +238,7 @@ func (h *Handler) bind(live *liveSession, rt *manager.Runtime, sess *agentsessio
 		}
 		meta := agentsession.PermissionMeta{Type: "permission", RequestID: t.ID, Title: title, Outcome: "requested", Options: req.Options, ToolID: toolID}
 		persist(agentsession.RolePermission, title, meta)
+		logFailure("mark approval", h.Store.Approval(ctx, live.currentID(), true))
 		write(wsOut{Type: "permission_request", RequestID: t.ID, TicketID: t.ID, Title: title, Options: req.Options, Event: req.ToolCall.RawInput})
 		opt, err := waitDecision(ctx, h.Tickets, t.ID)
 		if err != nil {
@@ -237,6 +250,9 @@ func (h *Handler) bind(live *liveSession, rt *manager.Runtime, sess *agentsessio
 			meta.Outcome, meta.OptionID = "selected", opt
 		}
 		persist(agentsession.RolePermission, title+" · "+meta.Outcome+" "+opt, meta)
+		if ctx.Err() == nil {
+			logFailure("clear approval", h.Store.Approval(ctx, live.currentID(), false))
+		}
 		write(wsOut{Type: "permission_resolved", RequestID: t.ID, TicketID: t.ID, Title: title, Message: opt})
 		if err != nil {
 			return acp.RequestPermissionResponse{Outcome: acp.RequestPermissionOutcome{Cancelled: &acp.RequestPermissionOutcomeCancelled{}}}, nil
@@ -244,7 +260,19 @@ func (h *Handler) bind(live *liveSession, rt *manager.Runtime, sess *agentsessio
 		return acp.RequestPermissionResponse{Outcome: acp.RequestPermissionOutcome{Selected: &acp.RequestPermissionOutcomeSelected{OptionId: acp.PermissionOptionId(opt)}}}, nil
 	})
 
-	live.start = func(source context.Context, t string, auto bool) error {
+	live.start = func(source context.Context, in wsIn, auto bool) error {
+		live.handoff.Lock()
+		defer live.handoff.Unlock()
+		if in.RetryOf != "" {
+			previous, err := h.Store.GetRun(source, sess.UserID, in.RetryOf)
+			if err != nil || previous.SessionID != sess.ID || previous.FinishedAt == nil {
+				return errors.New("run unavailable for retry")
+			}
+			in.Text, in.Repository = previous.Prompt, previous.Repository
+		}
+		if in.Repository != "" && (h.RunGit == nil || !rungit.ValidRepository(in.Repository)) {
+			return errors.New("invalid Git repository path")
+		}
 		live.mu.Lock()
 		if live.cancel != nil || rt.Context().Err() != nil {
 			live.mu.Unlock()
@@ -263,7 +291,7 @@ func (h *Handler) bind(live *liveSession, rt *manager.Runtime, sess *agentsessio
 				rt.SetAutoApprove(false)
 			}
 		})
-		finish := func() {
+		finish := func(run *agentsession.Run, status string, patch []byte) (string, error) {
 			stop()
 			cancel()
 			live.mu.Lock()
@@ -273,44 +301,86 @@ func (h *Handler) bind(live *liveSession, rt *manager.Runtime, sess *agentsessio
 			// A cancelled RPC can return while its approval still needs to
 			// close its database ticket. Finish that before admitting a new turn.
 			live.approvals.Wait()
+			var err error
+			if run != nil {
+				save, end := context.WithTimeout(context.Background(), 10*time.Second)
+				defer end()
+				status, err = h.Store.FinishRun(save, run.ID, status, run.Git, patch)
+				logFailure("finish run", err)
+			}
 			live.mu.Lock()
 			live.cancel = nil
+			live.runID = ""
 			live.mu.Unlock()
+			return status, err
 		}
 		if _, err := h.Assistants.ExecutionAssistant(ctx, sess.UserID, sess.AssistantID); err != nil {
-			finish()
+			finish(nil, "", nil)
 			return err
 		}
-		if _, err := h.Store.AddMessage(ctx, sess.ID, agentsession.RoleUser, t, map[string]string{"type": "user"}); err != nil {
-			finish()
+		run, err := h.Store.BeginRun(ctx, sess, in.Text, in.Repository, in.RetryOf)
+		if err != nil {
+			finish(nil, "", nil)
 			return err
 		}
+		live.mu.Lock()
+		live.runID = run.ID
+		live.mu.Unlock()
 		turnMu.Lock()
 		replyBuf.Reset()
 		thoughtBuf.Reset()
 		turnMu.Unlock()
+		write(wsOut{Type: "event", Event: map[string]any{"type": "run_started", "number": run.Number, "text": run.Prompt, "repository": run.Repository, "startedAt": run.StartedAt}})
 		go func() {
-			stop, err := h.ACP.Prompt(ctx, sess.ID, t)
-			if err != nil {
-				flushThought()
-				persist(agentsession.RoleEvent, err.Error(), map[string]string{"type": "error"})
-				finish()
-				write(wsOut{Type: "error", Message: err.Error()})
-				return
+			var reason acp.StopReason
+			var promptErr error
+			if run.Repository != "" {
+				if err := h.RunGit.Before(ctx, sess.UserID, run); err != nil {
+					run.Git.Issue = "baseline"
+					promptErr = errors.New("Git snapshot failed. Check the repository path, HEAD and shell access.")
+				}
+			}
+			if promptErr == nil {
+				reason, promptErr = h.ACP.Prompt(ctx, sess.ID, agentsession.ModelPrompt(run.Prompt, run.Repository))
 			}
 			flushThought()
 			turnMu.Lock()
 			reply := strings.TrimSpace(replyBuf.String())
 			turnMu.Unlock()
-			if reply == "" {
-				reply = "(no response)"
+			status := "finished"
+			switch {
+			case errors.Is(ctx.Err(), context.Canceled) || reason == "cancelled":
+				status, reason, promptErr = "cancelled", "cancelled", nil
+			case promptErr != nil:
+				status = "failed"
+			case reason != "end_turn" || reply == "":
+				status = "review"
 			}
-			persist(agentsession.RoleAssistant, reply, map[string]string{
-				"type":       "assistant",
-				"stopReason": string(stop),
-			})
-			finish()
-			write(wsOut{Type: "done", StopReason: string(stop)})
+			if promptErr != nil {
+				persist(agentsession.RoleEvent, promptErr.Error(), map[string]string{"type": "error"})
+			} else {
+				if reply == "" {
+					reply = "(no response)"
+				}
+				persist(agentsession.RoleAssistant, reply, map[string]string{"type": "assistant", "stopReason": string(reason)})
+			}
+			var patch []byte
+			if run.Git.Before != "" {
+				patch = h.RunGit.After(context.Background(), sess.UserID, run)
+				if run.Git.Issue != "" && status == "finished" {
+					status = "review"
+				}
+			}
+			live.handoff.Lock()
+			defer live.handoff.Unlock()
+			actual, saveErr := finish(run, status, patch)
+			frame := wsOut{Type: "done", RunID: run.ID, RunStatus: actual, StopReason: string(reason)}
+			if saveErr != nil {
+				frame.Type, frame.Message = "error", "Could not save Run result"
+			} else if promptErr != nil {
+				frame.Type, frame.Message = "error", promptErr.Error()
+			}
+			write(frame)
 		}()
 		return nil
 	}

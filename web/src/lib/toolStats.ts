@@ -87,8 +87,12 @@ export function formatGroupStats(calls: ToolCallLike[]): {
   let minus = 0
 
   for (const call of calls) {
-    if (call.status === 'failed') failed += 1
     const bucket = classifyTool(call)
+    if (toolFailed(call) || call.status === 'cancelled') {
+      failed += 1
+      // Failed edits must never add to the write count or line delta.
+      if (bucket === 'edit' || call.status === 'cancelled') continue
+    }
     if (!byBucket.has(bucket)) {
       byBucket.set(bucket, { running: [], done: [] })
       order.push(bucket)
@@ -480,4 +484,17 @@ function unifiedDiff(text: string): Diff {
 
 function plural(n: number, one: string, many = `${one}s`): string {
   return n === 1 ? one : many
+}
+
+// The Bash tool can complete successfully at the protocol level even when
+// the subprocess exits unsuccessfully.
+export function toolExitCode(output: unknown): number | undefined {
+  const value = asRecord(output).exitCode
+  return typeof value === 'number' ? value : undefined
+}
+
+export function toolFailed(call: ToolCallLike): boolean {
+  return call.status === 'failed' || call.status === 'error' || Boolean(
+    classifyTool(call) === 'command' && toolExitCode(call.output),
+  )
 }

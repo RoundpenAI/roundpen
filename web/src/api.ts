@@ -790,7 +790,48 @@ export type AgentMessageMeta = {
   options?: { optionId: string; name: string; kind?: string }[]
 }
 
+export type StoredRunStatus = 'running' | 'approval' | 'finished' | 'review' | 'cancelled' | 'failed' | 'interrupted'
+
+export type StoredRun = {
+  id: string
+  sessionId: string
+  assistantId: string
+  assistantName: string
+  number: number
+  prompt: string
+  status: StoredRunStatus
+  startedAt: string
+  finishedAt?: string
+  retryOf?: string
+  repository?: string
+  git: {
+    base?: string
+    target?: string
+    origin?: string
+    commit?: string
+    branch?: string
+    issue?: 'baseline' | 'snapshot' | 'large'
+  }
+  patchBytes: number
+}
+
+export type RunResult = { run: StoredRun; messages: AgentMessage[] }
+
+export const runsApi = {
+  list: (q: string, status: string, before = '', signal?: AbortSignal) =>
+    api<{ runs: StoredRun[]; next: string }>('/v1/runs?' + new URLSearchParams({ q, status, before }), { signal }),
+  get: (id: string, signal?: AbortSignal) => api<RunResult>('/v1/runs/' + encodeURIComponent(id), { signal }),
+  patchUrl: (id: string) => '/v1/runs/' + encodeURIComponent(id) + '/patch',
+  commit: (id: string, message: string) => api<StoredRun>('/v1/runs/' + encodeURIComponent(id) + '/commit', {
+    method: 'POST', body: JSON.stringify({ message }),
+  }),
+}
+
 export type AgentMessage = {
+  runId?: string
+  runNumber?: number
+  runStatus?: StoredRunStatus
+  repository?: string
   id: string
   sessionId: string
   role: string

@@ -110,7 +110,7 @@ func projectHistory(rows []*agentsession.Message) []chatMessage {
 		case agentsession.RoleUser:
 			flushTools()
 			if text := strings.TrimSpace(m.Content); text != "" {
-				out = append(out, chatMessage{Role: "user", Content: text})
+				out = append(out, chatMessage{Role: "user", Content: agentsession.ModelPrompt(text, m.Repository)})
 			}
 		case agentsession.RoleAssistant:
 			flushTools()

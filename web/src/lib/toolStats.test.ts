@@ -111,6 +111,16 @@ describe('formatGroupStats', () => {
     assert.equal(stats.label, 'Searching for handleClick, running go test ./internal/acp/...')
   })
 
+  it('does not count a failed edit as an applied change', () => {
+    const stats = formatGroupStats([{
+      title: 'Edit', status: 'failed',
+      input: { file_path: 'src/a.ts', old_string: 'before', new_string: 'after' },
+    }])
+    assert.equal(stats.plus, 0)
+    assert.equal(stats.minus, 0)
+    assert.doesNotMatch(stats.label, /Edited/)
+  })
+
   it('dedupes reads and notes a failed command', () => {
     const stats = formatGroupStats([
       { title: 'Read', status: 'completed', input: { path: 'a.ts' } },

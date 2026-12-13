@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { Spin } from '@douyinfe/semi-ui-19'
+import { useT } from '../i18n'
+import { useUiPreference } from './SemiAppProvider'
 import { formatGroupStats } from '../lib/toolStats'
 
 export type ToolCallData = {
@@ -36,6 +38,10 @@ function formatDetail(value: unknown): string {
   } catch {
     return String(value)
   }
+}
+
+function isFailed(status: string) {
+  return status === 'failed' || status === 'cancelled'
 }
 
 function isRunning(status: string): boolean {
@@ -75,15 +81,16 @@ function tally(calls: ToolCallData[]) {
   let failed = 0
   for (const c of calls) {
     if (isRunning(c.status)) running += 1
-    else if (c.status === 'failed') failed += 1
+    else if (isFailed(c.status)) failed += 1
   }
   return { running, failed }
 }
 
 export function ToolCallCard({ call }: CardProps) {
+  const t = useT()
   const [open, setOpen] = useState(false)
   const running = isRunning(call.status)
-  const failed = call.status === 'failed'
+  const failed = isFailed(call.status)
   const inputText = formatDetail(call.input)
   const outputText = formatDetail(call.output)
   const hasDetail = Boolean(inputText || outputText)
@@ -109,17 +116,17 @@ export function ToolCallCard({ call }: CardProps) {
       {open && (
         <div className="chat-tool-detail">
           {!hasDetail && (
-            <p className="chat-tool-empty">No input/output details.</p>
+            <p className="chat-tool-empty">{t('run.noOutput')}</p>
           )}
           {inputText && (
             <div>
-              <div className="chat-tool-detail-label">Input</div>
+              <div className="chat-tool-detail-label">{t('run.input')}</div>
               <pre className="chat-tool-pre">{inputText}</pre>
             </div>
           )}
           {outputText && (
             <div>
-              <div className="chat-tool-detail-label">Output</div>
+              <div className="chat-tool-detail-label">{t('run.output')}</div>
               <pre className="chat-tool-pre">{outputText}</pre>
             </div>
           )}
@@ -136,12 +143,20 @@ type GroupProps = {
 
 export function ToolCallGroup({ calls, alwaysStats = false }: GroupProps) {
   const [open, setOpen] = useState(false)
+  const t = useT()
+  const { preference } = useUiPreference()
   if (calls.length === 1 && !alwaysStats) {
     return <ToolCallCard call={calls[0]} />
   }
 
   const { running, failed } = tally(calls)
   const stats = formatGroupStats(calls)
+  const label = preference.locale === 'en' ? stats.label : [
+    t('run.toolCalls', { n: calls.length }),
+    running && t('run.toolLive', { n: running }),
+    failed && t('run.toolFailures', { n: failed }),
+    calls.at(-1)?.title,
+  ].filter(Boolean).join(' · ')
 
   return (
     <div className="chat-tool-group">
@@ -163,7 +178,7 @@ export function ToolCallGroup({ calls, alwaysStats = false }: GroupProps) {
           />
         )}
         <span className="chat-tool-title">
-          {stats.label}
+          {label}
           {stats.plus > 0 ? (
             <span className="chat-tool-plus"> +{stats.plus}</span>
           ) : null}
@@ -183,12 +198,6 @@ export function ToolCallGroup({ calls, alwaysStats = false }: GroupProps) {
   )
 }
 
-function formatThoughtSecs(sec: number, streaming?: boolean): string {
-  if (streaming && sec < 0.5) return 'Thought'
-  const n = Math.max(1, Math.round(sec || 1))
-  return `Thought ${n}s`
-}
-
 type ThoughtProps = {
   text: string
   streaming?: boolean
@@ -196,6 +205,7 @@ type ThoughtProps = {
 }
 
 export function ThoughtBlock({ text, streaming, seconds }: ThoughtProps) {
+  const t = useT()
   const [open, setOpen] = useState(false)
   return (
     <div className="chat-thought">
@@ -209,7 +219,7 @@ export function ThoughtBlock({ text, streaming, seconds }: ThoughtProps) {
           ▸
         </span>
         {streaming ? <Spin size="small" /> : null}
-        <span>{formatThoughtSecs(seconds ?? 0, streaming)}</span>
+        <span>{t('run.thought')}{seconds ? ' · ' + Math.round(seconds) + 's' : ''}</span>
       </button>
       {open && <div className="chat-thought-body">{text}</div>}
     </div>

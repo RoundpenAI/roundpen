@@ -1,0 +1,116 @@
+package agentsession
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"os"
+	"testing"
+
+	"github.com/RoundpenAI/roundpen/internal/storage"
+	"github.com/google/uuid"
+)
+
+func TestRunLifecycle(t *testing.T) {
+	dsn := os.Getenv("ROUNDPEN_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set ROUNDPEN_TEST_DATABASE_URL")
+	}
+	ctx := t.Context()
+	db, err := storage.OpenPostgres(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(db.MigrateEmbedded(ctx))
+	name := "run-" + uuid.NewString()
+	_, err = db.SQL.ExecContext(ctx, `INSERT INTO users(username,api_key) VALUES ($1,$1)`, name)
+	check(err)
+	defer db.SQL.ExecContext(context.Background(), "DELETE FROM users WHERE username=$1", name)
+	store := &Store{DB: db.SQL}
+	session, err := store.Create(ctx, name, "s", "sysadmin", "", "")
+	check(err)
+	second, err := store.Create(ctx, name, "s2", "sysadmin", "", "")
+	check(err)
+	legacy, err := store.AddMessage(ctx, session.ID, RoleUser, "old", nil)
+	check(err)
+	_, err = store.AddMessage(ctx, session.ID, RoleAssistant, "done", nil)
+	check(err)
+	check(db.MigrateEmbedded(ctx))
+	check(db.MigrateEmbedded(ctx))
+	old, err := store.GetRun(ctx, name, legacy.ID)
+	check(err)
+	if old.Number != 1 || old.Status != "finished" || old.FinishedAt == nil {
+		t.Fatal(old)
+	}
+	run, err := store.BeginRun(ctx, session, "Fix Bug", "app", "")
+	check(err)
+	if run.Number != 2 {
+		t.Fatal(run)
+	}
+	if _, err = store.BeginRun(ctx, second, "concurrent", "", ""); !errors.Is(err, ErrRunBusy) {
+		t.Fatal(err)
+	}
+	check(store.Approval(ctx, run.ID, true))
+	list, err := store.Runs(ctx, name, "APP", "approval", "")
+	check(err)
+	if len(list) != 1 || list[0].ID != run.ID {
+		t.Fatal(list)
+	}
+	check(store.Approval(ctx, run.ID, false))
+	_, err = store.UpsertRunTool(ctx, session.ID, run.ID, ToolMeta{ToolID: "a", Title: "Bash", Status: "completed", Output: map[string]int{"exitCode": 1}})
+	check(err)
+	_, err = store.AddRunMessage(ctx, session.ID, run.ID, RoleAssistant, "result", nil)
+	check(err)
+	status, err := store.FinishRun(ctx, run.ID, "finished", GitResult{Base: "head"}, []byte("patch"))
+	check(err)
+	if status != "review" {
+		t.Fatal(status)
+	}
+	check(store.SaveCommit(ctx, run.ID, GitResult{Commit: "abc"}))
+	if err = store.SaveCommit(ctx, run.ID, GitResult{Commit: "again"}); !errors.Is(err, ErrRunBusy) {
+		t.Fatal(err)
+	}
+	retry, err := store.BeginRun(ctx, session, "Fix Bug", "app", run.ID)
+	check(err)
+	_, err = store.UpsertRunTool(ctx, session.ID, retry.ID, ToolMeta{ToolID: "a", Title: "Read", Status: "pending"})
+	check(err)
+	rows, err := store.RunMessages(ctx, run)
+	check(err)
+	if len(rows) != 3 || rows[0].RunNumber != 2 || rows[0].RunStatus != "review" || rows[1].Content != "Bash" {
+		t.Fatal(rows)
+	}
+	list, err = store.Runs(ctx, name, "bug", "", retry.ID)
+	check(err)
+	if len(list) != 1 || list[0].Git.Commit != "abc" || list[0].PatchBytes != 5 {
+		t.Fatal(list)
+	}
+	if _, err = store.GetRun(ctx, "another", run.ID); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal(err)
+	}
+	if _, err = store.Patch(ctx, "another", run.ID); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal(err)
+	}
+	patch, err := store.Patch(ctx, name, run.ID)
+	check(err)
+	if string(patch) != "patch" {
+		t.Fatal(patch)
+	}
+	_, err = store.FinishRun(ctx, retry.ID, "interrupted", GitResult{}, nil)
+	check(err)
+	rows, err = store.ListMessages(ctx, session.ID, 2)
+	check(err)
+	if len(rows) != 2 || rows[0].RunStatus != "interrupted" || rows[0].RunID != retry.ID {
+		t.Fatal(rows)
+	}
+	check(store.Delete(ctx, session.ID))
+	if _, err = store.GetRun(ctx, name, retry.ID); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal(err)
+	}
+}

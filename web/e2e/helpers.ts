@@ -13,9 +13,9 @@ export function skipIfNoLivePassword() {
 
 export async function loginViaUi(page: Page) {
   await page.goto('/login')
-  await page.getByLabel('Username or email').fill(ADMIN.user)
-  await page.getByLabel('Password', { exact: true }).fill(ADMIN.password)
-  await page.getByRole('button', { name: 'Sign in' }).click()
+  await page.getByLabel(/^(用户名或邮箱|Username or email)$/).fill(ADMIN.user)
+  await page.getByLabel(/^(密码|Password)$/).fill(ADMIN.password)
+  await page.getByRole('button', { name: /^(登录|Sign in)$/ }).click()
   await expect(page).toHaveURL(/\/a$/)
 }
 

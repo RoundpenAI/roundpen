@@ -69,7 +69,7 @@ export function AssistantChatRedirect() {
         justifyContent: 'center',
       }}
     >
-      <Spin tip="正在打开对话…" />
+      <Spin tip="正在打开 Runs…" />
     </div>
   )
 }

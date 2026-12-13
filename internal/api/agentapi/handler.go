@@ -23,6 +23,7 @@ import (
 	"github.com/RoundpenAI/roundpen/internal/browser"
 	"github.com/RoundpenAI/roundpen/internal/browsetask"
 	"github.com/RoundpenAI/roundpen/internal/llmgw"
+	"github.com/RoundpenAI/roundpen/internal/rungit"
 	"github.com/RoundpenAI/roundpen/internal/sandbox"
 	"github.com/RoundpenAI/roundpen/internal/storage"
 )
@@ -34,6 +35,7 @@ var upgrader = websocket.Upgrader{
 
 // Handler serves /v1/agents and /v1/agent-sessions.
 type Handler struct {
+	RunGit             *rungit.Service
 	ValidateConnection func(*http.Request) bool
 	streams            sync.Map // *manager.Runtime -> *liveSession
 	Assistants         *assistant.Store
@@ -58,6 +60,7 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /v1/agent-sessions/{id}", h.deleteSession)
 	mux.HandleFunc("GET /v1/agent-sessions/{id}/messages", h.listMessages)
 	mux.HandleFunc("GET /v1/agent-sessions/{id}/ws", h.sessionWS)
+	h.mountRuns(mux)
 	h.mountBrowser(mux)
 	h.mountTasks(mux)
 }
@@ -273,14 +276,19 @@ func (h *Handler) listMessages(w http.ResponseWriter, r *http.Request) {
 }
 
 type wsIn struct {
-	Type      string `json:"type"`
-	Text      string `json:"text,omitempty"`
-	OptionID  string `json:"optionId,omitempty"`
-	RequestID string `json:"requestId,omitempty"`
-	Enabled   bool   `json:"enabled"`
+	Repository string `json:"repository,omitempty"`
+	RetryOf    string `json:"retryOf,omitempty"`
+	Type       string `json:"type"`
+	Text       string `json:"text,omitempty"`
+	OptionID   string `json:"optionId,omitempty"`
+	RequestID  string `json:"requestId,omitempty"`
+	Enabled    bool   `json:"enabled"`
 }
 
 type wsOut struct {
+	Rejected   bool   `json:"rejected,omitempty"`
+	RunID      string `json:"runId,omitempty"`
+	RunStatus  string `json:"runStatus,omitempty"`
 	Type       string `json:"type"`
 	Event      any    `json:"event,omitempty"`
 	Message    string `json:"message,omitempty"`
@@ -424,12 +432,12 @@ func (h *Handler) sessionWS(w http.ResponseWriter, r *http.Request) {
 		}
 		switch strings.ToLower(in.Type) {
 		case "prompt":
-			text := strings.TrimSpace(in.Text)
-			if text == "" {
+			in.Text = strings.TrimSpace(in.Text)
+			if in.Text == "" && in.RetryOf == "" {
 				continue
 			}
-			if err := live.start(source, text, auto); err != nil {
-				write(wsOut{Type: "error", Message: err.Error()})
+			if err := live.start(source, in, auto); err != nil {
+				write(wsOut{Type: "error", Rejected: true, Message: err.Error()})
 			}
 		case "cancel":
 			live.cancelTurn()

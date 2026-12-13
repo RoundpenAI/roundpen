@@ -1,10 +1,12 @@
 import { useState, type FormEvent } from 'react'
 import { Navigate, useLocation, useNavigate } from 'react-router-dom'
-import { Banner, Button, Input, Typography } from '@douyinfe/semi-ui-19'
+import { useT } from '../i18n'
+import { Banner, Input } from '@douyinfe/semi-ui-19'
 import { doLogin, useAuth } from '../auth'
 
 export function LoginPage() {
   const auth = useAuth()
+  const t = useT()
   const navigate = useNavigate()
   const location = useLocation()
   const from =
@@ -37,84 +39,24 @@ export function LoginPage() {
   }
 
   return (
-    <div
-      style={{
-        minHeight: '100%',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: 24,
-        background: 'var(--semi-color-bg-0)',
-      }}
-    >
-      <div style={{ width: '100%', maxWidth: 360 }}>
-        <Typography.Title heading={2} style={{ textAlign: 'center', margin: 0 }}>
-          Roundpen
-        </Typography.Title>
-        <Typography.Text
-          type="tertiary"
-          style={{ display: 'block', textAlign: 'center', marginBottom: 24 }}
-        >
-          Sign in to your agent sandbox
-        </Typography.Text>
-        <form
-          onSubmit={(e) => void onSubmit(e)}
-          style={{ display: 'flex', flexDirection: 'column', gap: 16 }}
-        >
-          <div>
-            <Typography.Text
-              type="tertiary"
-              size="small"
-              style={{ display: 'block', marginBottom: 4 }}
-            >
-              Username or email
-            </Typography.Text>
-            <Input
-              value={user}
-              onChange={setUser}
-              autoComplete="username"
-              autoCapitalize="none"
-              autoCorrect="off"
-              aria-label="Username or email"
-              required
-            />
-          </div>
-          <div>
-            <Typography.Text
-              type="tertiary"
-              size="small"
-              style={{ display: 'block', marginBottom: 4 }}
-            >
-              Password
-            </Typography.Text>
-            <Input
-              mode="password"
-              value={password}
-              onChange={setPassword}
-              autoComplete="current-password"
-              aria-label="Password"
-              required
-            />
-          </div>
-          {error && (
-            <div role="alert">
-              <Banner
-                fullMode={false}
-                type="danger"
-                description={error}
-                closeIcon={null}
-              />
-            </div>
-          )}
-          <Button
-            htmlType="submit"
-            theme="solid"
-            type="primary"
-            block
-            loading={busy}
-          >
-            Sign in
-          </Button>
+    <div className="rp-login">
+      <div className="rp-login-form">
+        <img className="login-stack" src="/run-stack.svg" alt="" />
+        <h1><img src="/favicon.svg" width="32" height="32" alt="" />Roundpen</h1>
+        <p>{t('login.tagline')}</p>
+        <form onSubmit={e => void onSubmit(e)}>
+          <label htmlFor="login-user">{t('login.user')}</label>
+          <Input id="login-user" size="large" value={user} onChange={setUser} required
+            autoComplete="username" autoCapitalize="none" autoCorrect="off" />
+          <label htmlFor="login-password">{t('login.password')}</label>
+          <Input id="login-password" size="large" mode="password" value={password}
+            onChange={setPassword} autoComplete="current-password" required />
+          {error && <div role="alert">
+            <Banner fullMode={false} type="danger" description={error} closeIcon={null} />
+          </div>}
+          <button className="rp-primary" type="submit" disabled={busy}>
+            {t('login.submit')}{busy ? '…' : ''}
+          </button>
         </form>
       </div>
     </div>
