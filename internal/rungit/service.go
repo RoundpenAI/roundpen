@@ -103,8 +103,9 @@ func (s *Service) execute(ctx context.Context, owner string, r *agentsession.Run
 	return s.workspace(ctx, owner, r.SessionID, r.Repository, "", setup+script, args...)
 }
 
-// Local discovery, snapshots and commits run offline. Only an explicit clone
-// may use the session's network permissions and a connected host.
+// Local discovery, snapshots and commits run offline. For an explicit HTTPS
+// clone, the owner's exact Git connection (including port) counts as a dev
+// site for this operation only. Never extend the assistant's general allowlist.
 func (s *Service) workspace(ctx context.Context, owner, session, repo, remoteHost, script string, args ...string) ([]byte, error) {
 	if s == nil || !ValidRepository(repo) {
 		return nil, errors.New("invalid workspace repository")
@@ -124,8 +125,13 @@ func (s *Service) workspace(ctx context.Context, owner, session, repo, remoteHos
 	if remoteHost == "" {
 		profile.NetworkTier = policy.NetworkNone
 		profile.GitProxy = nil
-	} else if !policy.CheckNetwork(p, "https://"+remoteHost).Allowed || s.Connected == nil || !s.Connected(ctx, owner, remoteHost) {
-		return nil, ErrAccess
+	} else {
+		if profile.NetworkTier != policy.NetworkDevSites && profile.NetworkTier != policy.NetworkAll {
+			return nil, ErrAccess
+		}
+		if s.Connected == nil || !s.Connected(ctx, owner, remoteHost) {
+			return nil, ErrAccess
+		}
 	}
 	sb, err := s.Slots.EnsureAgent(ctx, owner)
 	if err != nil || sb == nil {
