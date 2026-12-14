@@ -199,7 +199,7 @@ function RepoList({ sessionId, locked, onChange, refresh, manual }: Pick<PickerP
       {cloning && <p role="status">{t('run.repoCloning', { name: cloning })}</p>}
       {error && <p role="alert">{t(error)}</p>}
       <div className="repo-footer">
-        <Link to="/settings/apps" target="_blank" rel="noopener" className="rp-link"
+        <Link to="/settings/apps?category=git" target="_blank" rel="noopener" className="rp-link"
           onClick={() => { configuring.current = true }}>
           {t(sources?.length === 0 ? 'run.repoConnect' : 'run.repoManage')}<IconArrowUpRight />
         </Link>

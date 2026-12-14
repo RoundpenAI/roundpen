@@ -1,18 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
-import {
-  Banner,
-  Button,
-  Checkbox,
-  Form,
-  Input,
-  TextArea,
-  Toast,
-  Typography,
-} from '@douyinfe/semi-ui-19'
+import { Banner, Button, Checkbox, Form, Input, TextArea, Toast } from '@douyinfe/semi-ui-19'
 import { auth } from '../api'
 import { refreshAuth, useAuth } from '../auth'
 import { useT } from '../i18n'
 import { Field } from '../pages/settings/parts'
+import { UnsavedChanges } from '../pages/settings/UnsavedChanges'
 import { Loading } from './Loading'
 
 const sectionGap = { display: 'flex', flexDirection: 'column' as const, gap: 16 }
@@ -49,10 +41,12 @@ export function ProfilePanel() {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [dirty, setDirty] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
+    setLoadError(null)
     setError(null)
     try {
       const user = await auth.me()
@@ -69,7 +63,7 @@ export function ProfilePanel() {
       setClearGpgKey(false)
       setDirty(false)
     } catch (e) {
-      setError(e instanceof Error ? e.message : t('profile.loadFailed'))
+      setLoadError(e instanceof Error ? e.message : t('profile.loadFailed'))
     } finally {
       setLoading(false)
     }
@@ -122,18 +116,24 @@ export function ProfilePanel() {
 
   if (loading) return <Loading tip={t('profile.loading')} />
 
+  if (loadError)
+    return (
+      <div role="alert">
+        <Banner type="danger" closeIcon={null} description={loadError} />
+        <Button onClick={() => void load()}>{t('settings.retry')}</Button>
+      </div>
+    )
+
   const username = authCtx.status === 'ok' ? authCtx.user.username : ''
   const accountEmail = authCtx.status === 'ok' ? authCtx.user.email : ''
 
   return (
-    <Form labelPosition="top" labelAlign="left" style={sectionGap}>
-      <div style={{ ...sectionGap, paddingTop: 8 }}>
+    <Form labelPosition="top" labelAlign="left" style={sectionGap} disabled={saving}>
+      <UnsavedChanges dirty={dirty} />
+      <div inert={saving} style={{ ...sectionGap, paddingTop: 8 }}>
         <p style={{ margin: 0, color: 'var(--semi-color-text-2)', fontSize: 13 }}>
           {t('profile.intro')}
         </p>
-        {error && (
-          <Banner fullMode={false} type="danger" closeIcon={null} description={error} />
-        )}
         <Field label={t('profile.username')}>
           <Input value={username} disabled />
         </Field>
@@ -188,84 +188,90 @@ export function ProfilePanel() {
           />
         </Field>
 
-        <Typography.Title heading={6} style={{ margin: '8px 0 0' }}>
-          {t('profile.gitTitle')}
-        </Typography.Title>
-        <p style={{ margin: 0, color: 'var(--semi-color-text-2)', fontSize: 13 }}>
-          {t('profile.gitIntro')}
-        </p>
-        <Field label={t('profile.gitName')} hint={t('profile.gitNameHint')}>
-          <Input
-            value={gitName}
-            maxLength={80}
-            onChange={(v) => {
-              setGitName(v)
-              setDirty(true)
-            }}
-            placeholder={fullname || username || t('profile.gitNamePlaceholder')}
-          />
-        </Field>
-        <Field label={t('profile.gitEmail')} hint={t('profile.gitEmailHint')}>
-          <Input
-            value={gitEmail}
-            maxLength={254}
-            onChange={(v) => {
-              setGitEmail(v)
-              setDirty(true)
-            }}
-            placeholder={accountEmail || t('profile.gitEmailPlaceholder')}
-          />
-        </Field>
-        <Field label={t('profile.gpgKey')} hint={t('profile.gpgKeyHint')}>
-          <TextArea
-            value={clearGpgKey ? '' : gpgPrivateKey}
-            disabled={clearGpgKey}
-            autosize={{ minRows: 3, maxRows: 8 }}
-            onChange={(v) => {
-              setGpgPrivateKey(v)
-              setClearGpgKey(false)
-              setDirty(true)
-            }}
-            placeholder={t('profile.gpgKeyPlaceholder')}
-          />
-        </Field>
-        <Field label={t('profile.gpgKeyId')} hint={t('profile.gpgKeyIdHint')}>
-          <Input
-            value={gpgKeyId}
-            maxLength={64}
-            disabled={clearGpgKey}
-            onChange={(v) => {
-              setGpgKeyId(v)
-              setDirty(true)
-            }}
-            placeholder={t('profile.gpgKeyIdPlaceholder')}
-          />
-        </Field>
-        <Checkbox
-          checked={gpgSign && !clearGpgKey}
-          disabled={clearGpgKey || (!hasGpgKey && (!gpgPrivateKey || gpgPrivateKey === GPG_MASK))}
-          onChange={(e) => {
-            setGpgSign(Boolean(e.target.checked))
-            setDirty(true)
-          }}
-        >
-          {t('profile.gpgSign')}
-        </Checkbox>
-        {(hasGpgKey || (gpgPrivateKey && gpgPrivateKey !== GPG_MASK)) && (
-          <Checkbox
-            checked={clearGpgKey}
-            onChange={(e) => {
-              const on = Boolean(e.target.checked)
-              setClearGpgKey(on)
-              if (on) setGpgSign(false)
-              setDirty(true)
-            }}
-          >
-            {t('profile.gpgClear')}
-          </Checkbox>
-        )}
+        <details>
+          <summary>{t('profile.gitTitle')}</summary>
+          <div className="settings-stack">
+            <p style={{ margin: 0, color: 'var(--semi-color-text-2)', fontSize: 13 }}>
+              {t('profile.gitIntro')}
+            </p>
+            <Field label={t('profile.gitName')} hint={t('profile.gitNameHint')}>
+              <Input
+                value={gitName}
+                maxLength={80}
+                onChange={(v) => {
+                  setGitName(v)
+                  setDirty(true)
+                }}
+                placeholder={fullname || username || t('profile.gitNamePlaceholder')}
+              />
+            </Field>
+            <Field label={t('profile.gitEmail')} hint={t('profile.gitEmailHint')}>
+              <Input
+                value={gitEmail}
+                maxLength={254}
+                onChange={(v) => {
+                  setGitEmail(v)
+                  setDirty(true)
+                }}
+                placeholder={accountEmail || t('profile.gitEmailPlaceholder')}
+              />
+            </Field>
+            <Field label={t('profile.gpgKey')} hint={t('profile.gpgKeyHint')}>
+              <TextArea
+                value={clearGpgKey ? '' : gpgPrivateKey}
+                disabled={clearGpgKey}
+                autosize={{ minRows: 3, maxRows: 8 }}
+                onChange={(v) => {
+                  setGpgPrivateKey(v)
+                  setClearGpgKey(false)
+                  setDirty(true)
+                }}
+                placeholder={t('profile.gpgKeyPlaceholder')}
+              />
+            </Field>
+            <Field label={t('profile.gpgKeyId')} hint={t('profile.gpgKeyIdHint')}>
+              <Input
+                value={gpgKeyId}
+                maxLength={64}
+                disabled={clearGpgKey}
+                onChange={(v) => {
+                  setGpgKeyId(v)
+                  setDirty(true)
+                }}
+                placeholder={t('profile.gpgKeyIdPlaceholder')}
+              />
+            </Field>
+            <Checkbox
+              checked={gpgSign && !clearGpgKey}
+              disabled={
+                clearGpgKey || (!hasGpgKey && (!gpgPrivateKey || gpgPrivateKey === GPG_MASK))
+              }
+              onChange={(e) => {
+                setGpgSign(Boolean(e.target.checked))
+                setDirty(true)
+              }}
+            >
+              {t('profile.gpgSign')}
+            </Checkbox>
+            {(hasGpgKey || (gpgPrivateKey && gpgPrivateKey !== GPG_MASK)) && (
+              <Checkbox
+                checked={clearGpgKey}
+                onChange={(e) => {
+                  const on = Boolean(e.target.checked)
+                  setClearGpgKey(on)
+                  if (on) setGpgSign(false)
+                  setDirty(true)
+                }}
+              >
+                {t('profile.gpgClear')}
+              </Checkbox>
+            )}
+          </div>
+        </details>
 
-        <div>
+        <div className="settings-save">
+          {error && <Banner type="danger" closeIcon={null} description={error} />}
+          {dirty && <small>{t('settings.unsaved')}</small>}
           <Button
             theme="solid"
             type="primary"

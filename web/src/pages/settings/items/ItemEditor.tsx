@@ -7,6 +7,7 @@ import type { Translate } from '../helpers'
 type Props = {
   kind: ItemKind
   fields: ItemField[]
+  extra?: React.ReactNode
   config: Record<string, unknown>
   refs?: Record<string, SettingItem[]>
   vendors?: LlmgwVendor[]
@@ -119,13 +120,14 @@ function parseJSONField(raw: string): unknown {
   }
 }
 
-export function ItemFields({ kind, fields, config, refs, vendors, t, onChange }: Props) {
+export function ItemFields({ kind, fields, extra, config, refs, vendors, t, onChange }: Props) {
   const preset = vendorOf(config, vendors)
   const builtin = Boolean(preset && preset.id !== 'custom' && preset.models.length > 0)
   // A built-in platform fills protocol and base URL itself; the model is a dropdown.
   const hidden = new Set(builtin ? ['protocol', 'baseUrl', 'defaultModel'] : [])
-  const visible = fields.filter((f) => !f.advanced && !hidden.has(f.key))
-  const advanced = fields.filter((f) => f.advanced && !hidden.has(f.key))
+  const isAdvanced = (f: ItemField) => f.advanced || (kind === 'llm' && f.type === 'itemRef')
+  const visible = fields.filter((f) => !isAdvanced(f) && !hidden.has(f.key))
+  const advanced = fields.filter((f) => isAdvanced(f) && !hidden.has(f.key))
   return (
     <>
       {visible.map((field) => (
@@ -152,7 +154,7 @@ export function ItemFields({ kind, fields, config, refs, vendors, t, onChange }:
           )}
         </span>
       ))}
-      {advanced.length > 0 && (
+      {(advanced.length > 0 || extra) && (
         <details>
           <summary style={{ cursor: 'pointer' }}>
             <Typography.Text type="tertiary" size="small">
@@ -160,6 +162,7 @@ export function ItemFields({ kind, fields, config, refs, vendors, t, onChange }:
             </Typography.Text>
           </summary>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16, paddingTop: 8 }}>
+            {extra}
             {advanced.map((field) => (
               <ItemFieldInput
                 key={field.key}

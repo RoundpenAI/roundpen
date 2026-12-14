@@ -7,7 +7,7 @@ test('legacy /settings/agent redirects to my services', async ({ page }) => {
   await loginViaApi(page)
   await page.goto('/settings/agent')
   await expect(page).toHaveURL(/\/settings\/slots/)
-  await expect(page.getByText(/我的服务|My services/)).toBeVisible()
+  await expect(page.getByRole('heading', { name: /模型与工具偏好|Models & tools/ })).toBeVisible()
 })
 
 test('my services selects an agent egress proxy', async ({ page }) => {
@@ -15,7 +15,7 @@ test('my services selects an agent egress proxy', async ({ page }) => {
   await loginViaApi(page)
   await page.goto('/settings/slots')
 
-  const group = page.getByRole('group', { name: /Agent 出口代理|Agent egress/ })
+  const group = page.getByRole('group', { name: /助手网络代理|Assistant proxy/ })
   await expect(group).toBeVisible()
   const select = group.locator('.semi-select').first()
   await select.click()

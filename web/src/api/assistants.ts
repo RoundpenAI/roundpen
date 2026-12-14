@@ -121,6 +121,8 @@ export const assistantsApi = {
       method: 'POST',
       body: '{}',
     }),
+  configuredPrompts: (id: string, signal: AbortSignal) =>
+    api<{ prompts: string[] }>(`/v1/assistants/${encodeURIComponent(id)}/suggested-prompts?configuredOnly=true`, { signal }),
   suggestedPrompts: (id: string, sessionId?: string) => {
     const q = sessionId
       ? `?sessionId=${encodeURIComponent(sessionId)}`

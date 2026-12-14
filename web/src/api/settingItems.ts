@@ -64,6 +64,7 @@ export type SettingBinding = {
 }
 
 export type UserBindingEntry = SettingBinding & {
+  systemItemId?: string
   effectiveItemId?: string
   effectiveParams?: Record<string, unknown>
   source?: string
@@ -96,6 +97,8 @@ export const settingItems = {
     api<{ items: SettingItem[] }>(
       `/v1/admin/setting-items${kind ? `?kind=${encodeURIComponent(kind)}` : ''}`,
     ),
+  create: (item: SettingItem) =>
+    api<{ item: SettingItem }>('/v1/admin/setting-items', { method: 'POST', body: JSON.stringify(item) }),
   save: (item: SettingItem) =>
     api<{ item: SettingItem }>(
       `/v1/admin/setting-items/${encodeURIComponent(item.kind)}/${encodeURIComponent(item.id)}`,
@@ -118,10 +121,10 @@ export const settingItems = {
     api<{ bindings: SettingBinding[]; slots: SlotDef[]; kinds: KindDef[] }>(
       '/v1/admin/setting-bindings',
     ),
-  setBinding: (slot: string, itemId: string, params?: Record<string, unknown>) =>
+  setBinding: (slot: string, itemId: string, params?: Record<string, unknown>, alsoBind?: string[]) =>
     api<SetBindingResult>(`/v1/admin/setting-bindings/${encodeURIComponent(slot)}`, {
       method: 'PUT',
-      body: JSON.stringify({ itemId, params }),
+      body: JSON.stringify({ itemId, params, alsoBind }),
     }),
   clearBinding: (slot: string) =>
     api<void>(`/v1/admin/setting-bindings/${encodeURIComponent(slot)}`, { method: 'DELETE' }),

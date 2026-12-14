@@ -49,6 +49,8 @@ export type SettingsGroupKey =
   | 'workspace'
   | 'integrations'
   | 'sandbox'
+  | 'experience'
+  | 'home'
 
 export type SettingsSection = {
   key: SettingsSectionKey
@@ -65,18 +67,19 @@ export const PERSONAL_SETTINGS_TITLE_KEY: MessageKey = 'settings.title'
 export const ADMIN_SETTINGS_TITLE_KEY: MessageKey = 'settings.adminTitle'
 
 export const PERSONAL_SETTINGS_GROUPS: SettingsGroup[] = [
-  { key: 'account', labelKey: 'settings.group.account' },
   { key: 'workspace', labelKey: 'settings.group.workspace' },
+  { key: 'account', labelKey: 'settings.group.account' },
+  { key: 'home', labelKey: 'settings.group.home' },
 ]
 
 export const PERSONAL_SETTINGS_SECTIONS: SettingsSection[] = [
+  { key: 'apps', labelKey: 'settings.section.apps', group: 'workspace' },
+  { key: 'slots', labelKey: 'settings.section.slots', group: 'workspace' },
   { key: 'profile', labelKey: 'settings.section.profile', group: 'account' },
   { key: 'appearance', labelKey: 'settings.section.appearance', group: 'account' },
-  { key: 'apps', labelKey: 'settings.section.apps', group: 'account' },
-  { key: 'password', labelKey: 'settings.section.password', group: 'account' },
   { key: 'notifications', labelKey: 'settings.section.notifications', group: 'account' },
-  { key: 'slots', labelKey: 'settings.section.slots', group: 'workspace' },
-  { key: 'nas', labelKey: 'settings.section.nas', group: 'workspace' },
+  { key: 'password', labelKey: 'settings.section.password', group: 'account' },
+  { key: 'nas', labelKey: 'settings.section.nas', group: 'home' },
 ]
 
 /** Old settings URLs that moved or merged into another section. */
@@ -91,17 +94,17 @@ const LEGACY_PERSONAL_SECTIONS: Record<string, SettingsSectionKey> = {
 
 export const ADMIN_SETTINGS_GROUPS: SettingsGroup[] = [
   { key: 'integrations', labelKey: 'settings.group.integrations' },
+  { key: 'experience', labelKey: 'settings.group.experience' },
   { key: 'sandbox', labelKey: 'settings.group.sandbox' },
 ]
 
+// Federated login and plugins remain hidden while these admin pages are inactive.
 export const ADMIN_SETTINGS_SECTIONS: SettingsSection[] = [
-  // Federated login (GitHub / Gitea / the plugin that enables it) is hidden
-  // until we want it back. The pages stay in the codebase.
-  { key: 'prompts', labelKey: 'settings.section.prompts', group: 'integrations' },
   { key: 'llmgw', labelKey: 'settings.section.llmgw', group: 'integrations' },
   { key: 'webtools', labelKey: 'settings.section.webtools', group: 'integrations' },
   { key: 'browser', labelKey: 'settings.section.browser', group: 'integrations' },
-  { key: 'proxy', labelKey: 'settings.section.proxy', group: 'sandbox' },
+  { key: 'proxy', labelKey: 'settings.section.proxy', group: 'integrations' },
+  { key: 'prompts', labelKey: 'settings.section.prompts', group: 'experience' },
   { key: 'env', labelKey: 'settings.section.env', group: 'sandbox' },
 ]
 

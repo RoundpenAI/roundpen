@@ -59,8 +59,8 @@ export function BrowserSection({ isAdmin, loading, t }: SectionBase) {
           t={tt}
           item={item}
           existingIds={existingIds}
-          onSave={async (saved) => {
-            await onSave(saved)
+          onSave={async (saved, create) => {
+            await onSave(saved, create)
             void refreshStatus()
           }}
           onClose={onClose}

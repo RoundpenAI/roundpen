@@ -7,7 +7,7 @@ test('browser add form is docker vs remote URL', async ({ page }) => {
   await resetSmoke(page)
   await page.goto('/admin/settings/browser')
 
-  await page.getByRole('button', { name: '新增条目' }).click()
+  await page.getByRole('button', { name: '添加浏览器' }).click()
   const dialog = page.getByRole('dialog')
 
   await expect(dialog.getByText('运行方式')).toBeVisible()

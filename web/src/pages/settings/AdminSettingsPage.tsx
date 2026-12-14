@@ -1,10 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Navigate, useParams } from 'react-router-dom'
 import { Banner, Button, Modal, Toast } from '@douyinfe/semi-ui-19'
-import {
-  adminSettings,
-  type AppSettings,
-} from '../../api'
+import { adminSettings, type AppSettings } from '../../api'
 import { useAuth } from '../../auth'
 import { useT } from '../../i18n'
 import { OAuthProvidersPanel } from '../../components/OAuthProvidersPanel'
@@ -16,24 +13,27 @@ import { LlmgwSection } from './LlmgwSection'
 import { EnvSection } from './EnvSection'
 import { ProxySection } from './ProxySection'
 import { WebtoolsSection } from './WebtoolsSection'
+import { UnsavedChanges } from './UnsavedChanges'
 import { ProductSection } from './ProductSection'
+import { cleanPrompts, overPromptLimit } from './helpers'
 
 export function AdminSettingsPage() {
   const auth = useAuth()
   const [form, setForm] = useState<AppSettings>(emptySettings)
   const [error, setError] = useState<string | null>(null)
   const [saveError, setSaveError] = useState<string | null>(null)
-  const [loading, setLoading] = useState(true)
+  const { section: sectionParam } = useParams()
+  const section = SETTINGS_AREAS.admin.resolve(sectionParam)
+  const [loading, setLoading] = useState(section === 'prompts')
   const [saving, setSaving] = useState(false)
   const [dirty, setDirty] = useState(false)
-  const { section: sectionParam } = useParams()
   const t = useT()
 
   const isAdmin = auth.status === 'ok' && auth.user.role === 'admin'
-  const section = SETTINGS_AREAS.admin.resolve(sectionParam)
-
+  const invalid = overPromptLimit(form.suggestedPrompts)
   const load = useCallback(async () => {
     setLoading(true)
+    setSaveError(null)
     setError(null)
     try {
       const res = await adminSettings.get()
@@ -47,8 +47,8 @@ export function AdminSettingsPage() {
   }, [t])
 
   useEffect(() => {
-    void load()
-  }, [load])
+    if (section === 'prompts') void load()
+  }, [load, section])
 
   function patch(partial: Partial<AppSettings>) {
     setForm((prev) => ({ ...prev, ...partial }))
@@ -56,10 +56,14 @@ export function AdminSettingsPage() {
   }
 
   async function onSave() {
+    if (invalid || error) return
     setSaving(true)
     setSaveError(null)
     try {
-      const res = await adminSettings.update(form)
+      const res = await adminSettings.update({
+        ...form,
+        suggestedPrompts: cleanPrompts(form.suggestedPrompts),
+      })
       setForm({ ...emptySettings, ...res.settings })
       setDirty(false)
       Toast.success(t('settings.saveSuccess'))
@@ -87,32 +91,11 @@ export function AdminSettingsPage() {
     return <Navigate to={`/admin/settings/${section}`} replace />
   }
 
-  // Item-only sections save themselves; hide the document save bar.
-  const itemOnly =
-    section === 'browser' ||
-    section === 'webtools' ||
-    section === 'proxy' ||
-    section === 'llmgw' ||
-    section === 'env'
-
   return (
-    <div
-      style={{
-        padding: '16px 12px 24px',
-        maxWidth: 768,
-        margin: '0 auto',
-        width: '100%',
-        boxSizing: 'border-box',
-      }}
-    >
+    <div className="settings-page">
       {error && (
         <div role="alert" style={{ marginBottom: 16 }}>
-          <Banner
-            fullMode={false}
-            type="danger"
-            description={error}
-            closeIcon={null}
-          />
+          <Banner fullMode={false} type="danger" description={error} closeIcon={null} />
         </div>
       )}
 
@@ -120,10 +103,11 @@ export function AdminSettingsPage() {
 
       {section === 'plugins' && <PluginsPanel />}
 
+      {section === 'prompts' && <UnsavedChanges dirty={dirty} />}
       {section === 'prompts' && (
         <ProductSection
           isAdmin={isAdmin}
-          loading={loading}
+          loading={loading || saving || !!error}
           t={t}
           form={form}
           patch={patch}
@@ -139,13 +123,7 @@ export function AdminSettingsPage() {
       )}
 
       {section === 'webtools' && (
-        <WebtoolsSection
-          isAdmin={isAdmin}
-          loading={loading}
-          t={t}
-          form={form}
-          patch={patch}
-        />
+        <WebtoolsSection isAdmin={isAdmin} loading={loading} t={t} form={form} patch={patch} />
       )}
 
       {section === 'proxy' && (
@@ -154,26 +132,12 @@ export function AdminSettingsPage() {
 
       {section === 'env' && <EnvSection isAdmin={isAdmin} t={t} />}
 
-      {!loading && section !== 'oauth' && section !== 'plugins' && !itemOnly && (
-        <div
-          style={{
-            marginTop: 24,
-            borderTop: '1px solid var(--semi-color-border)',
-            paddingTop: 16,
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'center',
-            gap: 8,
-          }}
-        >
+      {!loading && section === 'prompts' && (
+        <div className="settings-save">
+          {dirty && <small>{t('settings.unsaved')}</small>}
           {saveError && (
             <div role="alert" style={{ flex: 1, minWidth: 160 }}>
-              <Banner
-                fullMode={false}
-                type="danger"
-                description={saveError}
-                closeIcon={null}
-              />
+              <Banner fullMode={false} type="danger" description={saveError} closeIcon={null} />
             </div>
           )}
           <div
@@ -187,16 +151,12 @@ export function AdminSettingsPage() {
               theme="solid"
               type="primary"
               loading={saving}
-              disabled={!dirty}
+              disabled={!dirty || invalid || !!error}
               onClick={() => void onSave()}
             >
               {t('settings.save')}
             </Button>
-            <Button
-              type="tertiary"
-              disabled={loading || saving}
-              onClick={onReload}
-            >
+            <Button type="tertiary" disabled={loading || saving} onClick={onReload}>
               {t('settings.reload')}
             </Button>
           </div>

@@ -1,22 +1,13 @@
 import { useEffect, useState } from 'react'
-import { Banner, Button, Input, Modal, Switch, Typography } from '@douyinfe/semi-ui-19'
+import { Banner, Button, Input, Modal, Switch } from '@douyinfe/semi-ui-19'
 import type { ItemKind, KindDef, LlmgwVendor, SettingItem } from '../../../api'
 import { fieldLabel } from '../../../lib/settingItemLabels'
 import { Field } from '../parts'
 import type { Translate } from '../helpers'
 import { ItemFields } from './ItemEditor'
 
-// Mirrors the server's slug rules, so an id it would reject never leaves the
-// browser (and a value it would accept — "My proxy" — is not blocked here).
-function slugify(value: string): string {
-  return value
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9._]+/g, '-')
-    .replace(/^[-._]+|[-._]+$/g, '')
-    .slice(0, 64)
-    .replace(/[-._]+$/, '')
-}
+import { slugify, uniqueId } from '../../../lib/settingItemId'
+import { UnsavedChanges } from '../UnsavedChanges'
 
 // validate reports the first problem the server would reject, in the user's
 // language, so a missing field is answered without a round-trip.
@@ -46,7 +37,10 @@ function validate(
   for (const f of def.fields) {
     const value = draft.config[f.key]
     const label = fieldLabel(kind, f, t)
-    if (f.required && (value === undefined || value === null || (typeof value === 'string' && !value.trim()))) {
+    if (
+      f.required &&
+      (value === undefined || value === null || (typeof value === 'string' && !value.trim()))
+    ) {
       return t('settings.items.fieldRequired', { field: label })
     }
     if (f.type === 'json' && typeof value === 'string' && value.trim() !== '') {
@@ -68,7 +62,8 @@ type Props = {
   t: Translate
   /** The item to edit, a blank one to create, or null when closed. */
   item: SettingItem | null
-  onSave: (item: SettingItem) => Promise<void>
+  existingIds: string[]
+  onSave: (item: SettingItem, create: boolean) => Promise<void>
   onClose: () => void
 }
 
@@ -77,12 +72,28 @@ type Props = {
  * (including a kind's advanced ones) only appear while editing. A save failure
  * — validation from the backend — is shown here rather than behind the modal.
  */
-export function ItemEditorModal({ kind, def, refs, vendors, t, item, onSave, onClose }: Props) {
+export function ItemEditorModal({
+  kind,
+  def,
+  refs,
+  vendors,
+  t,
+  item,
+  existingIds,
+  onSave,
+  onClose,
+}: Props) {
   const [draft, setDraft] = useState<SettingItem | null>(item)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  const [dirty, setDirty] = useState(false)
+  function cancel() {
+    if (!busy && (!dirty || window.confirm(t('settings.discardTitle')))) onClose()
+  }
+
   useEffect(() => {
+    setDirty(false)
     if (!item) {
       setDraft(null)
       setError(null)
@@ -102,7 +113,7 @@ export function ItemEditorModal({ kind, def, refs, vendors, t, item, onSave, onC
         const model = String(item.config.defaultModel ?? '')
         next = {
           ...item,
-          id: item.id || preset.id,
+          id: item.id,
           name: item.name || preset.name,
           config: {
             ...item.config,
@@ -120,16 +131,21 @@ export function ItemEditorModal({ kind, def, refs, vendors, t, item, onSave, onC
 
   const isNew = Boolean(item) && !item?.id
   const open = draft !== null
+  const automaticId = uniqueId(String(draft?.config.vendor || kind), existingIds)
+  const autoId = isNew && kind === 'llm'
+  const id = draft?.id || (autoId ? automaticId : '')
 
   function patch(part: Partial<SettingItem>) {
+    setDirty(true)
     setDraft((prev) => (prev ? { ...prev, ...part } : prev))
   }
 
   function patchConfig(key: string, value: unknown) {
+    setDirty(true)
     setDraft((prev) => {
       if (!prev) return prev
       const config = { ...prev.config, [key]: value }
-      let id = prev.id
+      let name = prev.name
       if (kind === 'llm' && key === 'vendor' && typeof value === 'string') {
         const preset = vendors?.find((v) => v.id === value)
         if (preset && preset.id !== 'custom') {
@@ -139,16 +155,21 @@ export function ItemEditorModal({ kind, def, refs, vendors, t, item, onSave, onC
           if (!ids.includes(String(config.defaultModel ?? ''))) {
             config.defaultModel = ids[0] ?? ''
           }
-          if (!id) id = preset.id
+          if (isNew && (!name || name === vendors?.find((v) => v.id === prev.config.vendor)?.name))
+            name = preset.name
         }
       }
-      return { ...prev, id, config }
+      return { ...prev, name, config }
     })
   }
 
   async function submit() {
     if (!draft) return
-    const problem = validate(kind, def, draft, vendors, t)
+    const next = { ...draft, id: isNew ? slugify(id) : id }
+    const problem =
+      isNew && existingIds.includes(next.id)
+        ? t('settings.duplicateId')
+        : validate(kind, def, next, vendors, t)
     if (problem) {
       setError(problem)
       return
@@ -156,7 +177,7 @@ export function ItemEditorModal({ kind, def, refs, vendors, t, item, onSave, onC
     setBusy(true)
     setError(null)
     try {
-      await onSave(draft)
+      await onSave(next, isNew)
       onClose()
     } catch (e) {
       setError(e instanceof Error ? e.message : t('settings.items.saveFailed'))
@@ -165,45 +186,59 @@ export function ItemEditorModal({ kind, def, refs, vendors, t, item, onSave, onC
     }
   }
 
+  const metadata = draft && (
+    <>
+      <Field
+        label={t('settings.items.id')}
+        hint={isNew ? t('settings.items.idHint') : t('settings.items.idLocked')}
+      >
+        <Input
+          autoComplete="off"
+          placeholder={autoId ? automaticId : kind === 'proxy' ? 'us-egress' : undefined}
+          disabled={!isNew}
+          value={id}
+          onChange={(v) => patch({ id: v })}
+        />
+      </Field>
+      <Field label={t('settings.items.description')}>
+        <Input
+          autoComplete="off"
+          value={draft.description ?? ''}
+          onChange={(v) => patch({ description: v })}
+        />
+      </Field>
+      <Field label={t('settings.items.enabled')}>
+        <Switch checked={draft.enabled} onChange={(v) => patch({ enabled: v })} />
+      </Field>
+    </>
+  )
+
   return (
     <Modal
-      title={isNew ? t('settings.items.newTitle') : t('settings.items.editTitle')}
+      className="settings-editor"
+      title={isNew ? t(`settings.add.${kind}`) : t('settings.items.editTitle')}
       visible={open}
-      onCancel={() => {
-        if (!busy) onClose()
-      }}
-      footer={null}
+      onCancel={cancel}
       maskClosable={!busy}
       closeOnEsc={!busy}
       width={520}
+      footer={
+        <>
+          {error && <Banner type="danger" closeIcon={null} description={error} />}
+          <Button onClick={cancel} disabled={busy}>
+            {t('settings.items.cancel')}
+          </Button>
+          <Button theme="solid" loading={busy} onClick={() => void submit()}>
+            {t('settings.items.save')}
+          </Button>
+        </>
+      }
     >
+      <UnsavedChanges dirty={dirty && !!item} />
       {draft && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          {error && <Banner type="danger" description={error} />}
-          <Field
-            label={t('settings.items.id')}
-            hint={isNew ? t('settings.items.idHint') : t('settings.items.idLocked')}
-          >
-            <Input
-              autoComplete="off"
-              placeholder="us-egress"
-              disabled={!isNew}
-              value={draft.id}
-              onChange={(v) => patch({ id: v })}
-            />
-          </Field>
+        <div className="settings-stack" inert={busy}>
           <Field label={t('settings.items.name')} hint={t('settings.items.nameHint')}>
             <Input autoComplete="off" value={draft.name} onChange={(v) => patch({ name: v })} />
-          </Field>
-          <Field label={t('settings.items.description')}>
-            <Input
-              autoComplete="off"
-              value={draft.description ?? ''}
-              onChange={(v) => patch({ description: v })}
-            />
-          </Field>
-          <Field label={t('settings.items.enabled')}>
-            <Switch checked={draft.enabled} onChange={(v) => patch({ enabled: v })} />
           </Field>
           <ItemFields
             kind={kind}
@@ -213,18 +248,9 @@ export function ItemEditorModal({ kind, def, refs, vendors, t, item, onSave, onC
             vendors={vendors}
             t={t}
             onChange={patchConfig}
+            extra={kind === 'llm' ? metadata : undefined}
           />
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-            <Button onClick={onClose} disabled={busy}>
-              {t('settings.items.cancel')}
-            </Button>
-            <Button theme="solid" loading={busy} onClick={() => void submit()}>
-              {t('settings.items.save')}
-            </Button>
-          </div>
-          <Typography.Text type="tertiary" size="small">
-            {t('settings.items.kindHint', { kind })}
-          </Typography.Text>
+          {kind !== 'llm' && metadata}
         </div>
       )}
     </Modal>

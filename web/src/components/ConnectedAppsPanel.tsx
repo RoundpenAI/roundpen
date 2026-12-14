@@ -4,12 +4,13 @@ import {
   useMemo,
   useState,
   type CSSProperties,
-  type MouseEvent,
+  useRef,
   type ReactNode,
 } from 'react'
 import { Banner, Button, Input, Modal, Select, Typography } from '@douyinfe/semi-ui-19'
 import {
   IconApps,
+  IconBranch,
   IconCalendar,
   IconCloud,
   IconGithubLogo,
@@ -23,7 +24,6 @@ import {
   identities,
   mcp,
   oauthProviders,
-  type ConnectorStatus,
   type GitCredential,
   type Identity,
   type McpCatalogItem,
@@ -31,6 +31,7 @@ import {
   type OAuthProviderOption,
 } from '../api'
 import { useT } from '../i18n'
+import { UnsavedChanges } from '../pages/settings/UnsavedChanges'
 import type { MessageKey } from '../i18n/translate'
 
 const APPS_PATH = appPath('/settings/apps')
@@ -38,6 +39,11 @@ const GIT_NEW_KEY = 'git:new'
 
 /** First-class PAT apps — host is user-supplied (not a fixed admin OAuth host). */
 const GIT_PAT_PRESETS = [
+  {
+    provider: 'github',
+    nameKey: 'git.provider.github' as MessageKey,
+    helpKey: 'apps.githubHelp' as MessageKey,
+  },
   {
     provider: 'gitea',
     nameKey: 'git.provider.gitea' as MessageKey,
@@ -60,7 +66,10 @@ const GIT_PROVIDER_KEYS = [
 ] as const
 
 function patSettingsPath(provider: string, host: string): string | null {
-  const h = host.trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '')
+  const h = host
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/\/+$/, '')
   if (!h) return null
   if (provider === 'gitea') return `https://${h}/user/settings/applications`
   if (provider === 'gitlab') return `https://${h}/-/user_settings/personal_access_tokens`
@@ -147,7 +156,7 @@ type AppEntry = {
   mcpConn?: McpConnection
   gitCred?: GitCredential
   /** Fixed provider when adding via Gitea / GitLab PAT tile. */
-  gitPreset?: 'gitea' | 'gitlab'
+  gitPreset?: 'gitea' | 'gitlab' | 'github'
   icon: ReactNode
   testId: string
 }
@@ -156,7 +165,7 @@ function oauthIcon(kind: string, host: string): ReactNode {
   const k = kind.toLowerCase()
   if (k === 'github' || host.includes('github')) return <IconGithubLogo />
   if (k === 'gitlab' || host.includes('gitlab')) return <IconGitlabLogo />
-  if (k === 'gitea' || host.includes('gitea')) return <IconGitlabLogo />
+  if (k === 'gitea' || host.includes('gitea')) return <IconBranch />
   return <IconCloud />
 }
 
@@ -179,18 +188,53 @@ function normHost(host: string): string {
   return host.trim().toLowerCase().replace(/\/+$/, '')
 }
 
+// Keep successful sources available while other requests are pending or fail.
+function useSource<T>(request: () => Promise<T>, label: MessageKey) {
+  const [data, setData] = useState<T>()
+  const [status, setStatus] = useState<'loading' | 'failed' | 'ready'>('loading')
+  const version = useRef(0)
+  const retry = useCallback(async () => {
+    const id = ++version.current
+    setStatus('loading')
+    try {
+      const result = await request()
+      if (version.current !== id) return
+      setData(result)
+      setStatus('ready')
+    } catch {
+      if (version.current === id) setStatus('failed')
+    }
+  }, [request])
+  useEffect(() => {
+    void retry()
+  }, [retry])
+  return { data, status, label, retry }
+}
+
+function platform(app: AppEntry) {
+  return app.gitCred?.provider || app.identity?.providerKind || app.provider?.kind || app.gitPreset
+}
+
 export function ConnectedAppsPanel() {
   const t = useT()
-  const [identitiesList, setIdentitiesList] = useState<Identity[]>([])
-  const [providers, setProviders] = useState<OAuthProviderOption[]>([])
-  const [google, setGoogle] = useState<ConnectorStatus | null>(null)
-  const [mcpCatalog, setMcpCatalog] = useState<McpCatalogItem[]>([])
-  const [mcpConnections, setMcpConnections] = useState<McpConnection[]>([])
-  const [gitCreds, setGitCreds] = useState<GitCredential[]>([])
+  const accounts = useSource(identities.list, 'apps.accountsSource')
+  const oauth = useSource(oauthProviders.listLinkable, 'apps.oauthSource')
+  const external = useSource(connectors.list, 'apps.otherSource')
+  const servers = useSource(mcp.catalog, 'apps.toolsSource')
+  const tools = useSource(mcp.listConnections, 'apps.connectionsSource')
+  const git = useSource(gitCredentials.list, 'apps.gitSource')
+  const sources = [accounts, oauth, external, servers, tools, git]
+  const identitiesList = accounts.data?.identities
+  const providers = oauth.data?.providers
+  const google = external.data?.connectors?.find((c) => c.kind === 'google')
+  const mcpCatalog = servers.data?.servers
+  const mcpConnections = tools.data?.connections
+  const gitCreds = git.data?.credentials
+  const fromRun = new URLSearchParams(window.location.search).get('category') === 'git'
+  const [gitOnly, setGitOnly] = useState(fromRun)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
-  const [loaded, setLoaded] = useState(false)
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
   const [keyValue, setKeyValue] = useState('')
   const [preferKey, setPreferKey] = useState(false)
@@ -208,36 +252,9 @@ export function ConnectedAppsPanel() {
     [t],
   )
 
-  const load = useCallback(async () => {
-    setError(null)
-    try {
-      const [linked, available, connList, cat, mcpConns, gitList] =
-        await Promise.all([
-          identities.list(),
-          oauthProviders.listLinkable(),
-          connectors.list(),
-          mcp.catalog(),
-          mcp.listConnections(),
-          gitCredentials.list(),
-        ])
-      setIdentitiesList(linked.identities ?? [])
-      setProviders(available.providers ?? [])
-      const g =
-        (connList.connectors ?? []).find((c) => c.kind === 'google') ?? null
-      setGoogle(g)
-      setMcpCatalog(cat.servers ?? [])
-      setMcpConnections(mcpConns.connections ?? [])
-      setGitCreds(gitList.credentials ?? [])
-    } catch (e) {
-      setError(e instanceof Error ? e.message : t('apps.loadFailed'))
-    } finally {
-      setLoaded(true)
-    }
-  }, [t])
-
-  useEffect(() => {
-    void load()
-  }, [load])
+  async function load() {
+    await Promise.all(sources.map((source) => source.retry()))
+  }
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
@@ -287,14 +304,13 @@ export function ConnectedAppsPanel() {
 
     if (changed) {
       const next = `${APPS_PATH}${params.toString() ? `?${params}` : ''}`
-      window.history.replaceState({}, '', next)
-      void load()
+      window.history.replaceState(window.history.state, '', next)
     }
-  }, [load, t])
+  }, [t])
 
   const mcpByServer = useMemo(() => {
     const map = new Map<string, McpConnection>()
-    for (const c of mcpConnections) map.set(c.serverId, c)
+    for (const c of mcpConnections ?? []) map.set(c.serverId, c)
     return map
   }, [mcpConnections])
 
@@ -304,10 +320,10 @@ export function ConnectedAppsPanel() {
     // Same host (e.g. github.com via relay vs admin App) must not list twice.
     const seenOauthHost = new Set<string>()
 
-    for (const identity of identitiesList) {
+    for (const identity of identitiesList ?? []) {
       seenOauth.add(identity.providerId)
       seenOauthHost.add(oauthHostKey(identity.providerKind, identity.providerHost))
-      const provider = providers.find((p) => p.id === identity.providerId)
+      const provider = providers?.find((p) => p.id === identity.providerId)
       out.push({
         key: `oauth:${identity.providerId}`,
         kind: 'oauth',
@@ -315,7 +331,9 @@ export function ConnectedAppsPanel() {
         name: identity.providerLabel || identity.providerKind || identity.providerId,
         description: t('apps.oauthHelp'),
         installed: true,
-        accountLabel: [identity.login, identity.email].filter(Boolean).join(' · '),
+        accountLabel: [identity.providerHost, identity.login, identity.email]
+          .filter(Boolean)
+          .join(' · '),
         scopes: identity.scopes,
         identity,
         provider,
@@ -323,7 +341,7 @@ export function ConnectedAppsPanel() {
         testId: `app-installed-oauth-${identity.providerId}`,
       })
     }
-    for (const p of providers) {
+    for (const p of providers ?? []) {
       // Gitea / GitLab agent access uses host + PAT tiles below — do not push
       // users onto an admin-pinned OAuth host (e.g. a single corporate Gitea).
       if (p.kind === 'gitea' || p.kind === 'gitlab') continue
@@ -359,7 +377,7 @@ export function ConnectedAppsPanel() {
       })
     }
 
-    for (const item of mcpCatalog) {
+    for (const item of mcpCatalog ?? []) {
       const conn = mcpByServer.get(item.id)
       out.push({
         key: `mcp:${item.id}`,
@@ -371,8 +389,7 @@ export function ConnectedAppsPanel() {
         accountLabel: conn
           ? conn.lastError
             ? conn.lastError
-            : conn.accountLabel ||
-              t('mcp.toolsCount', { count: String(conn.toolCount) })
+            : conn.accountLabel || t('mcp.toolsCount', { count: String(conn.toolCount) })
           : undefined,
         scopes: conn?.scopes,
         mcpItem: item,
@@ -382,13 +399,7 @@ export function ConnectedAppsPanel() {
       })
     }
 
-    // PAT for a host already covered by OAuth stays in the DB (overrides) but
-    // is not listed twice — manage via Gitea/GitLab / generic token add.
-    const oauthHosts = new Set(
-      identitiesList.map((i) => normHost(i.providerHost)).filter(Boolean),
-    )
-    for (const c of gitCreds) {
-      if (oauthHosts.has(normHost(c.host))) continue
+    for (const c of gitCreds ?? []) {
       out.push({
         key: `git:${c.id}`,
         kind: 'git',
@@ -428,7 +439,10 @@ export function ConnectedAppsPanel() {
 
     out.sort((a, b) => {
       if (a.installed !== b.installed) return a.installed ? -1 : 1
-      // Keep PAT / generic git add tiles after other available apps.
+      // Keep the generic host form after all named platforms.
+      if (a.key === GIT_NEW_KEY || b.key === GIT_NEW_KEY) {
+        return Number(a.key === GIT_NEW_KEY) - Number(b.key === GIT_NEW_KEY)
+      }
       const aGitNew = a.key.startsWith('git:new')
       const bGitNew = b.key.startsWith('git:new')
       if (aGitNew !== bGitNew) return aGitNew ? 1 : -1
@@ -437,46 +451,57 @@ export function ConnectedAppsPanel() {
     return out
   }, [identitiesList, providers, google, mcpCatalog, mcpByServer, gitCreds, t])
 
-  const installedCount = catalog.filter((a) => a.installed).length
+  const rows = catalog.filter((app) => {
+    // Offer additional instances and alternate methods inside the platform detail.
+    if (app.gitPreset && catalog.some((a) => !a.gitPreset && platform(a) === app.gitPreset))
+      return false
+    if (
+      app.kind === 'git' &&
+      app.gitCred &&
+      (identitiesList ?? []).some((i) => normHost(i.providerHost) === normHost(app.gitCred!.host))
+    )
+      return false
+    if (app.kind === 'oauth' && !app.installed && accounts.status !== 'ready') return false
+    if (app.kind === 'mcp' && !app.installed && tools.status !== 'ready') return false
+    return true
+  })
+  const gitRows = rows.filter((a) => a.kind === 'git' || a.kind === 'oauth')
+  const otherRows = rows.filter((a) => a.kind !== 'git' && a.kind !== 'oauth')
+  const installedCount = rows.filter((a) => a.installed).length
   const selected = catalog.find((a) => a.key === selectedKey) ?? null
+  const alternate =
+    selected?.identity &&
+    catalog.find(
+      (app) =>
+        app.gitCred && normHost(app.gitCred.host) === normHost(selected.identity!.providerHost),
+    )
+  const tokenOption =
+    selected && catalog.find((app) => app.gitPreset && app.gitPreset === platform(selected))
 
-  useEffect(() => {
-    if (!selected) {
-      setKeyValue('')
-      setPreferKey(false)
-      setGitToken('')
-      return
-    }
-    if (selected.kind === 'mcp' && selected.mcpItem?.auth === 'api_key') {
-      setPreferKey(true)
-    } else {
-      setPreferKey(false)
-    }
+  // Initialize a draft only when a user selects an app. Other sources may
+  // still finish loading while a token is being entered.
+  function selectApp(key: string | null) {
+    const app = catalog.find((a) => a.key === key)
+    setSelectedKey(key)
+    setPreferKey(app?.mcpItem?.auth === 'api_key')
     setKeyValue('')
-    if (selected.kind === 'git' && selected.gitCred) {
-      setGitProvider(selected.gitCred.provider || 'gitea')
-      setGitHost(selected.gitCred.host)
-      setGitUsername(selected.gitCred.username || '')
-      setGitToken('')
-    } else if (selected.kind === 'git' && selected.gitPreset) {
-      setGitProvider(selected.gitPreset)
-      setGitHost('')
-      setGitUsername('')
-      setGitToken('')
-    } else if (selected.key === GIT_NEW_KEY) {
-      setGitProvider('generic')
-      setGitHost('')
-      setGitUsername('')
-      setGitToken('')
-    }
-  }, [selected])
+    setGitToken('')
+    if (app?.kind !== 'git') return
+    setGitProvider(app.gitCred?.provider || app.gitPreset || 'generic')
+    setGitHost(app.gitCred?.host ?? (app.gitPreset === 'github' ? 'github.com' : ''))
+    setGitUsername(app.gitCred?.username ?? '')
+  }
 
   async function connectOauth(providerId: string) {
     setBusy(`oauth:${providerId}`)
     setError(null)
     setNotice(null)
     try {
-      const res = await identities.linkUrl(providerId, undefined, APPS_PATH)
+      const res = await identities.linkUrl(
+        providerId,
+        undefined,
+        APPS_PATH + (fromRun ? '?category=git' : ''),
+      )
       window.location.assign(res.authorizeUrl)
     } catch (e) {
       setError(e instanceof Error ? e.message : t('accounts.connectFailed'))
@@ -485,7 +510,7 @@ export function ConnectedAppsPanel() {
   }
 
   function uninstallOauth(id: string) {
-    setSelectedKey(null)
+    selectApp(null)
     Modal.confirm({
       title: t('apps.uninstall'),
       content: t('accounts.confirmUnlink'),
@@ -508,7 +533,7 @@ export function ConnectedAppsPanel() {
     setNotice(null)
     try {
       const res = await connectors.connectGoogle()
-      window.location.href = res.authorizeUrl
+      window.location.assign(res.authorizeUrl)
     } catch (e) {
       setError(e instanceof Error ? e.message : t('connectors.connectFailed'))
       setBusy(null)
@@ -516,7 +541,7 @@ export function ConnectedAppsPanel() {
   }
 
   function uninstallGoogle() {
-    setSelectedKey(null)
+    selectApp(null)
     Modal.confirm({
       title: t('apps.uninstall'),
       content: t('apps.confirmUninstall'),
@@ -528,9 +553,7 @@ export function ConnectedAppsPanel() {
           setNotice(t('apps.disconnected'))
           await load()
         } catch (e) {
-          setError(
-            e instanceof Error ? e.message : t('connectors.disconnectFailed'),
-          )
+          setError(e instanceof Error ? e.message : t('connectors.disconnectFailed'))
         } finally {
           setBusy(null)
         }
@@ -544,7 +567,7 @@ export function ConnectedAppsPanel() {
     setNotice(null)
     try {
       const res = await mcp.startOAuth(serverId, APPS_PATH)
-      window.location.href = res.authorizeUrl
+      window.location.assign(res.authorizeUrl)
     } catch (e) {
       setError(e instanceof Error ? e.message : t('mcp.startFailed'))
       setBusy(null)
@@ -558,7 +581,7 @@ export function ConnectedAppsPanel() {
     try {
       await mcp.connectApiKey(serverId, keyValue.trim())
       setKeyValue('')
-      setSelectedKey(null)
+      selectApp(null)
       setNotice(t('apps.linked'))
       await load()
     } catch (e) {
@@ -569,7 +592,7 @@ export function ConnectedAppsPanel() {
   }
 
   function uninstallMcp(serverId: string) {
-    setSelectedKey(null)
+    selectApp(null)
     Modal.confirm({
       title: t('apps.uninstall'),
       content: t('apps.confirmUninstall'),
@@ -603,7 +626,7 @@ export function ConnectedAppsPanel() {
       })
       setGitToken('')
       setNotice(t('apps.gitSaved'))
-      setSelectedKey(null)
+      selectApp(null)
       await load()
     } catch (e) {
       setError(e instanceof Error ? e.message : t('git.saveFailed'))
@@ -623,7 +646,7 @@ export function ConnectedAppsPanel() {
         try {
           await gitCredentials.remove(id)
           setNotice(t('apps.disconnected'))
-          setSelectedKey(null)
+          selectApp(null)
           await load()
         } catch (e) {
           setError(e instanceof Error ? e.message : t('git.deleteFailed'))
@@ -632,29 +655,6 @@ export function ConnectedAppsPanel() {
         }
       },
     })
-  }
-
-  function onAddClick(e: MouseEvent, app: AppEntry) {
-    e.stopPropagation()
-    if (app.installed || busy) return
-    if (app.kind === 'oauth') {
-      void connectOauth(app.id)
-      return
-    }
-    if (app.kind === 'google') {
-      void connectGoogle()
-      return
-    }
-    if (app.kind === 'git') {
-      setSelectedKey(app.key)
-      return
-    }
-    // Pure OAuth MCP can start immediately; API key / dual-auth need the sheet.
-    if (app.mcpItem?.auth === 'oauth') {
-      void connectMcpOAuth(app.id)
-      return
-    }
-    setSelectedKey(app.key)
   }
 
   function canReauth(app: AppEntry): boolean {
@@ -674,7 +674,7 @@ export function ConnectedAppsPanel() {
   function reauth(app: AppEntry) {
     if (app.kind === 'oauth') void connectOauth(app.id)
     else if (app.kind === 'google') void connectGoogle()
-    else if (app.kind === 'git') setSelectedKey(app.key)
+    else if (app.kind === 'git') selectApp(app.key)
     else if (app.kind === 'mcp') {
       if (app.mcpConn?.authKind === 'api_key') {
         setPreferKey(true)
@@ -692,94 +692,110 @@ export function ConnectedAppsPanel() {
     else if (app.kind === 'git' && app.gitCred) uninstallGit(app.gitCred.id)
   }
 
-  if (!loaded) {
-    return <Typography.Text type="tertiary">{t('apps.loading')}</Typography.Text>
-  }
-
   const mcpUsesKey =
     selected?.kind === 'mcp' &&
-    (selected.mcpItem?.auth === 'api_key' ||
-      preferKey ||
-      selected.mcpConn?.authKind === 'api_key')
+    (selected.mcpItem?.auth === 'api_key' || preferKey || selected.mcpConn?.authKind === 'api_key')
 
   return (
     <div style={sectionGap}>
-      <div>
-        <Typography.Title heading={4} style={{ margin: 0 }}>
-          {t('apps.title')}
-        </Typography.Title>
-        <Typography.Paragraph type="tertiary" style={{ margin: '8px 0 0' }}>
-          {t('apps.desc')}
-        </Typography.Paragraph>
-      </div>
-
-      {error && <Banner type="danger" description={error} closeIcon={null} />}
+      <UnsavedChanges dirty={!!selected && !!(gitToken || keyValue)} />
+      <span className="settings-account">{t(fromRun ? 'apps.returnHint' : 'apps.desc')}</span>
+      {!selected && error && <Banner type="danger" description={error} closeIcon={null} />}
       {notice && <Banner type="success" description={notice} closeIcon={null} />}
-
-      <Typography.Text strong>
-        {t('apps.installedCount', { count: String(installedCount) })}
-      </Typography.Text>
-
-      {catalog.length === 0 ? (
-        <Typography.Text type="tertiary" size="small">
-          {t('apps.catalogEmpty')}
-        </Typography.Text>
-      ) : (
-        <ul style={listStyle}>
-          {catalog.map((app) => (
-            <li
-              key={app.key}
-              style={rowStyle}
-              data-testid={app.testId}
-              onClick={() => setSelectedKey(app.key)}
-            >
-              <div style={iconWrap} aria-hidden>
-                {app.icon}
-              </div>
-              <div style={rowBody}>
-                <Typography.Text
-                  strong
-                  ellipsis={{ showTooltip: true }}
-                  style={{ display: 'block' }}
-                >
-                  {app.name}
-                </Typography.Text>
-                <Typography.Text
-                  type="tertiary"
-                  size="small"
-                  ellipsis={{ showTooltip: true }}
-                  style={{ display: 'block' }}
-                >
-                  {app.installed && app.accountLabel
-                    ? app.accountLabel
-                    : app.description}
-                </Typography.Text>
-              </div>
-              <Button
-                size="small"
-                theme={app.installed ? 'borderless' : 'solid'}
-                type={app.installed ? 'tertiary' : 'primary'}
-                disabled={app.installed || !!busy}
-                loading={
-                  !app.installed &&
-                  (busy === `oauth:${app.id}` ||
-                    busy === 'google:connect' ||
-                    busy === `mcp-oauth:${app.id}` ||
-                    busy === 'git-save:new')
-                }
-                onClick={(e) => onAddClick(e, app)}
-              >
-                {app.installed ? t('apps.added') : t('apps.add')}
-              </Button>
-            </li>
-          ))}
-        </ul>
+      {sources
+        .filter((s) => s.status === 'failed')
+        .map((source) => (
+          <div key={source.label} className="settings-actions settings-failure" role="alert">
+            {t('apps.unavailable', { name: t(source.label) })}
+            <Button theme="borderless" onClick={() => void source.retry()}>
+              {t('settings.retry')}
+            </Button>
+          </div>
+        ))}
+      <div className="settings-actions">
+        {sources.every((s) => s.status === 'ready') && (
+          <strong>{t('apps.installedCount', { count: installedCount })}</strong>
+        )}
+        {sources.some((s) => s.status === 'loading') && (
+          <span role="status">{t('apps.loading')}</span>
+        )}
+        {fromRun && (
+          <Button theme="borderless" onClick={() => window.close()}>
+            {t('apps.returnRun')}
+          </Button>
+        )}
+      </div>
+      {(
+        [
+          ['apps.gitGroup', gitRows],
+          ['apps.otherGroup', otherRows],
+        ] as const
+      ).map(
+        ([label, group]) =>
+          group.length > 0 &&
+          (label === 'apps.gitGroup' || !gitOnly) && (
+            <section key={label}>
+              <h2 className="settings-app-group">{t(label)}</h2>
+              <ul style={listStyle}>
+                {group.map((app) => (
+                  <li
+                    key={app.key}
+                    data-testid={app.testId}
+                    style={rowStyle}
+                    onClick={() => {
+                      if (!busy) {
+                        setError(null)
+                        selectApp(app.key)
+                      }
+                    }}
+                  >
+                    <div style={iconWrap} aria-hidden>
+                      {app.icon}
+                    </div>
+                    <div style={rowBody}>
+                      <strong>{app.name}</strong>
+                      <span className="settings-account">
+                        {app.installed
+                          ? [t('apps.added'), app.accountLabel].filter(Boolean).join(' · ')
+                          : app.description}
+                      </span>
+                    </div>
+                    <Button
+                      theme={app.installed ? 'light' : 'solid'}
+                      disabled={!!busy}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        setError(null)
+                        if (!app.installed && app.mcpItem?.auth === 'oauth')
+                          void connectMcpOAuth(app.id)
+                        else if (!app.installed && app.kind === 'google') void connectGoogle()
+                        else selectApp(app.key)
+                      }}
+                    >
+                      {t(app.installed ? 'apps.manage' : 'apps.add')}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ),
+      )}
+      {gitOnly && (
+        <Button type="tertiary" onClick={() => setGitOnly(false)}>
+          {t('apps.showAll')}
+        </Button>
       )}
 
       <Modal
+        className="settings-editor settings-connection"
         title={selected?.name}
         visible={Boolean(selected)}
-        onCancel={() => setSelectedKey(null)}
+        onCancel={() => {
+          if (!busy && (!(gitToken || keyValue) || window.confirm(t('settings.discardTitle')))) {
+            selectApp(null)
+            setError(null)
+          }
+        }}
         footer={null}
         width={440}
         keepDOM={false}
@@ -790,16 +806,21 @@ export function ConnectedAppsPanel() {
               <div style={iconWrap}>{selected.icon}</div>
               <div style={{ minWidth: 0 }}>
                 <Typography.Text strong>{selected.name}</Typography.Text>
-                <Typography.Paragraph
-                  type="tertiary"
-                  size="small"
-                  style={{ margin: '4px 0 0' }}
-                >
+                <Typography.Paragraph type="tertiary" size="small" style={{ margin: '4px 0 0' }}>
                   {selected.description}
                 </Typography.Paragraph>
               </div>
             </div>
 
+            {error && <Banner type="danger" closeIcon={null} description={error} />}
+            {alternate && (
+              <Button onClick={() => selectApp(alternate.key)}>{t('apps.manageToken')}</Button>
+            )}
+            {tokenOption && selected.key !== tokenOption.key && (
+              <Button onClick={() => selectApp(tokenOption.key)}>
+                {t(selected.installed ? 'apps.anotherHost' : 'apps.useToken')}
+              </Button>
+            )}
             {selected.installed ? (
               <>
                 {selected.accountLabel ? (
@@ -860,11 +881,7 @@ export function ConnectedAppsPanel() {
                     </div>
                   )}
                 {selected.mcpItem?.docsUrl ? (
-                  <a
-                    href={selected.mcpItem.docsUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
+                  <a href={selected.mcpItem.docsUrl} target="_blank" rel="noreferrer">
                     {t('mcp.docs')}
                   </a>
                 ) : null}
@@ -942,9 +959,7 @@ export function ConnectedAppsPanel() {
                       theme="solid"
                       type="primary"
                       loading={busy === `git-save:${selected.gitCred.id}`}
-                      disabled={
-                        !!busy || !gitHost.trim() || !gitToken.trim()
-                      }
+                      disabled={!!busy || !gitHost.trim() || !gitToken.trim()}
                       onClick={() => void saveGit(selected.gitCred?.id)}
                     >
                       {t('git.save')}
@@ -983,11 +998,7 @@ export function ConnectedAppsPanel() {
             ) : (
               <>
                 {selected.mcpItem?.docsUrl ? (
-                  <a
-                    href={selected.mcpItem.docsUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
+                  <a href={selected.mcpItem.docsUrl} target="_blank" rel="noreferrer">
                     {t('mcp.docs')}
                   </a>
                 ) : null}
@@ -1001,7 +1012,7 @@ export function ConnectedAppsPanel() {
                       disabled={!!busy}
                       onClick={() => void connectOauth(selected.id)}
                     >
-                      {t('apps.add')}
+                      {t('apps.oauthConnect')}
                     </Button>
                   </div>
                 )}
@@ -1064,11 +1075,7 @@ export function ConnectedAppsPanel() {
                         <Typography.Text type="tertiary" size="small">
                           {t('git.username')}
                         </Typography.Text>
-                        <Input
-                          value={gitUsername}
-                          onChange={setGitUsername}
-                          placeholder="git"
-                        />
+                        <Input value={gitUsername} onChange={setGitUsername} placeholder="git" />
                       </div>
                     ) : null}
                     <div>
@@ -1084,10 +1091,7 @@ export function ConnectedAppsPanel() {
                       />
                     </div>
                     {(() => {
-                      const href = patSettingsPath(
-                        selected.gitPreset || gitProvider,
-                        gitHost,
-                      )
+                      const href = patSettingsPath(selected.gitPreset || gitProvider, gitHost)
                       return href ? (
                         <a href={href} target="_blank" rel="noreferrer">
                           {t('apps.openPatSettings')}
@@ -1098,9 +1102,7 @@ export function ConnectedAppsPanel() {
                       theme="solid"
                       type="primary"
                       loading={busy === 'git-save:new'}
-                      disabled={
-                        !!busy || !gitHost.trim() || !gitToken.trim()
-                      }
+                      disabled={!!busy || !gitHost.trim() || !gitToken.trim()}
                       onClick={() => void saveGit()}
                     >
                       {t('apps.add')}
@@ -1122,10 +1124,7 @@ export function ConnectedAppsPanel() {
                       </Button>
                     )}
                     {selected.mcpItem.auth === 'both' && (
-                      <Button
-                        disabled={!!busy}
-                        onClick={() => setPreferKey((v) => !v)}
-                      >
+                      <Button disabled={!!busy} onClick={() => setPreferKey((v) => !v)}>
                         {mcpUsesKey ? t('mcp.useOauth') : t('mcp.useApiKey')}
                       </Button>
                     )}

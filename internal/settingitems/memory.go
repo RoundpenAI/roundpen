@@ -67,6 +67,17 @@ func (m *MemoryStore) Get(_ context.Context, kind Kind, id string) (Item, error)
 	return m.clone(it), nil
 }
 
+func (m *MemoryStore) Insert(_ context.Context, it Item) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := itemKey{it.Kind, it.ID}
+	if _, ok := m.items[key]; ok {
+		return ErrItemExists
+	}
+	m.items[key] = m.clone(it)
+	return nil
+}
+
 func (m *MemoryStore) Upsert(_ context.Context, it Item) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -118,10 +129,16 @@ func (m *MemoryStore) ListBindings(_ context.Context) ([]Binding, error) {
 	return out, nil
 }
 
-func (m *MemoryStore) SetBinding(_ context.Context, b Binding) error {
+func (m *MemoryStore) SetBinding(ctx context.Context, b Binding) error {
+	return m.SetBindings(ctx, []Binding{b})
+}
+
+func (m *MemoryStore) SetBindings(_ context.Context, bindings []Binding) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.bindings[bindingKey{b.Scope, b.Slot}] = cloneBinding(b)
+	for _, b := range bindings {
+		m.bindings[bindingKey{b.Scope, b.Slot}] = cloneBinding(b)
+	}
 	return nil
 }
 

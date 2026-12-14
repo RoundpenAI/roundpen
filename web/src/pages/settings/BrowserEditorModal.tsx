@@ -1,11 +1,8 @@
+import { uniqueId, slugify } from '../../lib/settingItemId'
 import { useEffect, useState } from 'react'
 import { Banner, Button, Input, Modal, Radio, RadioGroup, Typography } from '@douyinfe/semi-ui-19'
-import {
-  ApiError,
-  environments,
-  settingItems,
-  type SettingItem,
-} from '../../api'
+import { ApiError, environments, settingItems, type SettingItem } from '../../api'
+import { UnsavedChanges } from './UnsavedChanges'
 import { Field } from './parts'
 import type { Translate } from './helpers'
 
@@ -16,27 +13,8 @@ type Props = {
   item: SettingItem | null
   /** Ids already taken, so a new local/remote entry can pick a free slug. */
   existingIds: string[]
-  onSave: (item: SettingItem) => Promise<void>
+  onSave: (item: SettingItem, create: boolean) => Promise<void>
   onClose: () => void
-}
-
-function slugify(value: string): string {
-  return value
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9._]+/g, '-')
-    .replace(/^[-._]+|[-._]+$/g, '')
-    .slice(0, 64)
-    .replace(/[-._]+$/, '')
-}
-
-function uniqueId(base: string, existing: string[]): string {
-  const root = slugify(base) || 'browser'
-  if (!existing.includes(root)) return root
-  for (let i = 2; ; i++) {
-    const id = `${root}-${i}`
-    if (!existing.includes(id)) return id
-  }
 }
 
 function modeOf(item: SettingItem | null): Mode {
@@ -88,6 +66,14 @@ export function BrowserEditorModal({ t, item, existingIds, onSave, onClose }: Pr
   }, [item])
 
   const open = item !== null
+  const [dirty, setDirty] = useState(false)
+
+  function cancel() {
+    if (!busy && (!dirty || window.confirm(t('settings.discardTitle')))) {
+      setDirty(false)
+      onClose()
+    }
+  }
 
   async function submit() {
     if (!item) return
@@ -120,14 +106,16 @@ export function BrowserEditorModal({ t, item, existingIds, onSave, onClose }: Pr
           ...(mode === 'docker' ? { port: item.config.port ?? 3000 } : {}),
         },
       }
-      await onSave(next)
+      await onSave(next, !item.id && !savedId)
       setSavedId(next.id)
+      setDirty(false)
 
       // Make it the active source and, for Docker, pull/start the managed container.
       try {
         await settingItems.setBinding('browser.default', next.id)
       } catch {
-        /* binding is best-effort; the item is already saved */
+        setError(t('settings.browserDefaultFailed'))
+        return
       }
       if (mode === 'docker') {
         try {
@@ -152,17 +140,26 @@ export function BrowserEditorModal({ t, item, existingIds, onSave, onClose }: Pr
 
   return (
     <Modal
+      className="settings-editor"
       title={isNew ? t('settings.browser.addTitle') : t('settings.browser.editTitle')}
       visible={open}
-      onCancel={() => {
-        if (!busy) onClose()
-      }}
-      footer={null}
+      onCancel={cancel}
+      footer={
+        <>
+          <Button onClick={cancel} disabled={busy}>
+            {t('settings.items.cancel')}
+          </Button>
+          <Button theme="solid" loading={busy} onClick={() => void submit()}>
+            {mode === 'docker' && isNew ? t('settings.browser.install') : t('settings.items.save')}
+          </Button>
+        </>
+      }
       maskClosable={!busy}
       closeOnEsc={!busy}
       width={480}
     >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <UnsavedChanges dirty={open && dirty} />
+      <div className="settings-stack" inert={busy}>
         {error && <Banner type="danger" description={error} />}
         {setup && setup.length > 0 && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -191,7 +188,10 @@ export function BrowserEditorModal({ t, item, existingIds, onSave, onClose }: Pr
           <RadioGroup
             direction="vertical"
             value={mode}
-            onChange={(e) => setMode(e.target.value as Mode)}
+            onChange={(e) => {
+              setMode(e.target.value as Mode)
+              setDirty(true)
+            }}
           >
             <Radio value="docker">{t('settings.browser.mode.docker')}</Radio>
             <Radio value="remote">{t('settings.browser.mode.remote')}</Radio>
@@ -208,21 +208,13 @@ export function BrowserEditorModal({ t, item, existingIds, onSave, onClose }: Pr
               autoComplete="off"
               placeholder="wss://browserless.example.com/chrome"
               value={endpoint}
-              onChange={setEndpoint}
+              onChange={(v) => {
+                setEndpoint(v)
+                setDirty(true)
+              }}
             />
           </Field>
         )}
-
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-          <Button onClick={onClose} disabled={busy}>
-            {t('settings.items.cancel')}
-          </Button>
-          <Button theme="solid" loading={busy} onClick={() => void submit()}>
-            {mode === 'docker' && isNew
-              ? t('settings.browser.install')
-              : t('settings.items.save')}
-          </Button>
-        </div>
       </div>
     </Modal>
   )

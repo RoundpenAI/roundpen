@@ -387,7 +387,7 @@ test('offer Git connections without blocking a local workspace root', async ({ p
   await page.getByLabel('任务描述').fill('检查这个仓库')
   await page.getByRole('button', { name: /跟踪本次/ }).click()
   await expect(page.getByRole('button', { name: '开始 Run' })).toBeDisabled()
-  await expect(page.getByRole('link', { name: '连接 GitHub 或 GitLab' })).toHaveAttribute('href', '/settings/apps')
+  await expect(page.getByRole('link', { name: '连接 GitHub 或 GitLab' })).toHaveAttribute('href', '/settings/apps?category=git')
   await expect(page.getByRole('button', { name: 'projects/demo' })).toBeVisible()
   expect(await page.locator('.repo-picker').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
   await page.getByRole('button', { name: '工作区根目录 /workspace' }).click()
@@ -455,11 +455,47 @@ test('returning from connection settings refreshes repositories and keeps the dr
   const popup = page.waitForEvent('popup')
   await page.getByRole('link', { name: '连接 GitHub 或 GitLab' }).click()
   const settings = await popup
-  await expect(settings).toHaveURL(/\/settings\/apps$/)
+  await expect(settings).toHaveURL(/\/settings\/apps\?category=git$/)
   connected = true
-  await settings.close()
+  await Promise.all([
+    settings.waitForEvent('close'),
+    settings.getByRole('button', { name: '返回选择仓库' }).click(),
+  ])
   await page.bringToFront()
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
   await expect(page.getByRole('button', { name: /example\/connected/ })).toBeVisible()
   await expect(page.getByLabel('任务描述')).toHaveValue('新任务')
+})
+
+test('configured starter questions appear in a new task without submitting it', async ({ page }) => {
+  const sent: ChatActionFrame[] = []
+  await page.route('**/v1/assistants/as-seed/suggested-prompts?configuredOnly=true', r =>
+    r.fulfill({ json: { prompts: ['项目如何启动？'], source: 'config' } }))
+  await openRuns(page, frame => { if (frame.type === 'prompt') sent.push(frame) })
+  await page.getByRole('button', { name: '项目如何启动？' }).click()
+  await expect(page.getByLabel('任务描述')).toHaveValue('项目如何启动？')
+  expect(sent).toHaveLength(0)
+})
+
+test('inline code keeps padding and wraps long paths in narrow run answers', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 680 })
+  await openRuns(page)
+  const content = '运行 `go test` 检查结果。\n\n- 文件 `src/' + 'long-path-'.repeat(8) + 'test.go`'
+  await page.route('**/v1/agent-sessions/sess-seed/messages', r => r.fulfill({
+    json: { messages: [rows[0], { ...rows[3], content }] },
+  }))
+  await page.reload()
+  await page.getByRole('link', { name: /修复计数器/ }).click()
+  const answer = page.locator('.run-markdown').last()
+  const spans = answer.locator('.semi-markdownRender-simple-code')
+  await expect(spans).toHaveCount(2)
+  for (const span of await spans.all()) {
+    const padding = await span.evaluate(el => {
+      const style = getComputedStyle(el)
+      return [parseFloat(style.paddingTop), parseFloat(style.paddingLeft)]
+    })
+    expect(padding[0]).toBeGreaterThan(0)
+    expect(padding[1]).toBeGreaterThan(padding[0])
+  }
+  expect(await answer.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
 })

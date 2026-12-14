@@ -513,6 +513,12 @@ html.keyboard-open .chat-composer-dock {
   word-break: break-word;
 }
 
+.semi-markdownRender-simple-code {
+  padding: 0.12em 0.35em;
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+}
+
 /* Long tokens / paths inside assistant markdown must wrap, not blow the row. */
 .chat-pane-scroll .semi-markdownRender pre,
 .chat-pane-scroll .semi-markdownRender code,

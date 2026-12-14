@@ -1,12 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Banner, Button, Input, Switch, Typography } from '@douyinfe/semi-ui-19'
-import {
-  downloadBackends,
-  nasScene,
-  type DownloadBackend,
-  type NasSceneStatus,
-} from '../api'
+import { downloadBackends, nasScene, type DownloadBackend, type NasSceneStatus } from '../api'
 import { useT, type MessageKey } from '../i18n'
+import { UnsavedChanges } from '../pages/settings/UnsavedChanges'
 import { Loading } from './Loading'
 
 export function NasScenePanel() {
@@ -16,6 +12,8 @@ export function NasScenePanel() {
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [dirty, setDirty] = useState(false)
+  const [adding, setAdding] = useState(false)
   const [name, setName] = useState('qBittorrent')
   const [baseUrl, setBaseUrl] = useState('http://127.0.0.1:8080')
   const [username, setUsername] = useState('admin')
@@ -25,10 +23,7 @@ export function NasScenePanel() {
   const load = useCallback(async () => {
     setError(null)
     try {
-      const [scene, dl] = await Promise.all([
-        nasScene.get(),
-        downloadBackends.list(),
-      ])
+      const [scene, dl] = await Promise.all([nasScene.get(), downloadBackends.list()])
       setStatus(scene)
       setBackends(dl.backends ?? [])
     } catch (e) {
@@ -79,6 +74,8 @@ export function NasScenePanel() {
         defaultSavePath: savePath.trim() || undefined,
       })
       setPassword('')
+      setAdding(false)
+      setDirty(false)
       const dl = await downloadBackends.list()
       setBackends(dl.backends ?? [])
     } catch (e) {
@@ -104,21 +101,16 @@ export function NasScenePanel() {
   if (loading) return <Loading />
 
   const missing =
-    status?.enabled &&
-    status.members.some((m) => m.status === 'missing' || !m.assistantId)
+    status?.enabled && status.members.some((m) => m.status === 'missing' || !m.assistantId)
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <UnsavedChanges dirty={dirty && adding} />
       <div>
-        <Typography.Title heading={5} style={{ margin: 0 }}>
-          {t('nasScene.title')}
-        </Typography.Title>
         <Typography.Text type="tertiary">{t('nasScene.blurb')}</Typography.Text>
       </div>
 
-      {error && (
-        <Banner type="danger" description={error} closeIcon={null} />
-      )}
+      {error && <Banner type="danger" description={error} closeIcon={null} />}
 
       <div
         style={{
@@ -128,7 +120,7 @@ export function NasScenePanel() {
           gap: 12,
         }}
       >
-        <div>
+        <div style={{ flex: 1, minWidth: 0 }}>
           <Typography.Text strong>{t('nasScene.enable')}</Typography.Text>
           <div>
             <Typography.Text type="tertiary" size="small">
@@ -137,6 +129,8 @@ export function NasScenePanel() {
           </div>
         </div>
         <Switch
+          style={{ flexShrink: 0 }}
+          aria-label={t('nasScene.enable')}
           checked={Boolean(status?.enabled)}
           disabled={busy}
           onChange={(v) => void toggle(v)}
@@ -184,7 +178,10 @@ export function NasScenePanel() {
                   type="danger"
                   theme="borderless"
                   disabled={busy}
-                  onClick={() => void removeBackend(b.id)}
+                  onClick={() => {
+                    if (window.confirm(t('settings.removeNamed', { name: b.name })))
+                      void removeBackend(b.id)
+                  }}
                 >
                   {t('nasScene.dlRemove')}
                 </Button>
@@ -193,41 +190,59 @@ export function NasScenePanel() {
           </ul>
         )}
 
-        <div style={{ display: 'grid', gap: 8, marginTop: 12, maxWidth: 480 }}>
-          <Input
-            placeholder={t('nasScene.dlName')}
-            value={name}
-            onChange={setName}
-          />
-          <Input
-            placeholder={t('nasScene.dlBaseUrl')}
-            value={baseUrl}
-            onChange={setBaseUrl}
-          />
-          <Input
-            placeholder={t('nasScene.dlUser')}
-            value={username}
-            onChange={setUsername}
-          />
-          <Input
-            mode="password"
-            placeholder={t('nasScene.dlPassword')}
-            value={password}
-            onChange={setPassword}
-          />
-          <Input
-            placeholder={t('nasScene.dlSavePath')}
-            value={savePath}
-            onChange={setSavePath}
-          />
-          <Button
-            theme="solid"
-            disabled={busy || !baseUrl.trim()}
-            onClick={() => void addBackend()}
-          >
-            {t('nasScene.dlAdd')}
-          </Button>
-        </div>
+        {!adding ? (
+          <div style={{ marginTop: 12 }}>
+            <Button onClick={() => setAdding(true)}>{t('nasScene.dlAdd')}</Button>
+          </div>
+        ) : (
+          <div className="settings-stack" style={{ maxWidth: 480, marginTop: 16 }}>
+            {(
+              [
+                ['dlName', name, setName],
+                ['dlBaseUrl', baseUrl, setBaseUrl],
+                ['dlUser', username, setUsername],
+                ['dlPassword', password, setPassword],
+                ['dlSavePath', savePath, setSavePath],
+              ] as const
+            ).map(([key, value, onChange]) => (
+              <label key={key} className="settings-field">
+                {t(`nasScene.${key}`)}
+                <Input
+                  value={value}
+                  onChange={(v) => {
+                    onChange(v)
+                    setDirty(true)
+                  }}
+                  mode={key === 'dlPassword' ? 'password' : undefined}
+                />
+              </label>
+            ))}
+            <div className="settings-save">
+              <Button
+                disabled={busy}
+                onClick={() => {
+                  if (dirty && !window.confirm(t('settings.discardTitle'))) return
+                  setPassword('')
+                  setName('qBittorrent')
+                  setUsername('admin')
+                  setBaseUrl('http://127.0.0.1:8080')
+                  setSavePath('')
+                  setAdding(false)
+                  setDirty(false)
+                }}
+              >
+                {t('settings.items.cancel')}
+              </Button>
+              <Button
+                theme="solid"
+                disabled={busy || !baseUrl.trim()}
+                onClick={() => void addBackend()}
+              >
+                {t('settings.items.save')}
+              </Button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   )

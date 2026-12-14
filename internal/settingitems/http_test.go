@@ -266,3 +266,70 @@ func TestInvalidInputAnswersBadRequest(t *testing.T) {
 		})
 	}
 }
+
+func TestCreateConflictAndSystemDefault(t *testing.T) {
+	cat, mux := proxyCatalog(t, nil)
+	for _, id := range []string{"us", "jp"} {
+		if rec := do(t, mux, "POST", "/v1/admin/setting-items", strings.Replace(usProxy, `"us"`, `"`+id+`"`, 1), adminUser); rec.Code != 201 {
+			t.Fatal(rec.Body.String())
+		}
+	}
+	if rec := do(t, mux, "POST", "/v1/admin/setting-items", strings.Replace(usProxy, "US egress", "Override", 1), adminUser); rec.Code != 409 {
+		t.Fatalf("duplicate: %d %s", rec.Code, rec.Body.String())
+	}
+	if it, ok := cat.Snapshot().Item(settingitems.KindProxy, "us"); !ok || it.Name != "US egress" {
+		t.Fatal("overwrote existing item")
+	}
+	bind(t, cat, settingitems.GlobalScope, "proxy.agent", "us")
+	bind(t, cat, settingitems.UserScope(plainUser.Username), "proxy.agent", "jp")
+	rec := do(t, mux, "GET", "/v1/me/setting-bindings", "", plainUser)
+	var res struct {
+		Slots map[string]struct{ SystemItemID, EffectiveItemID string }
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	slot := res.Slots["proxy.agent"]
+	if slot.SystemItemID != "us" || slot.EffectiveItemID != "jp" {
+		t.Fatalf("mixed default and effective values: %+v", slot)
+	}
+	rec = do(t, mux, "PUT", "/v1/me/setting-bindings/proxy.agent", `{"itemId":"us","alsoBind":["proxy.browser"]}`, plainUser)
+	if rec.Code != 400 {
+		t.Fatal("user endpoint accepted additional slots")
+	}
+}
+
+func TestAdminDefaultIsAtomic(t *testing.T) {
+	cat := newTestCatalog(t)
+	mux := http.NewServeMux()
+	(&settingitems.Handler{Cat: cat}).Mount(mux)
+	saveItem(t, cat, "alpha", "Alpha", "alpha", true)
+	saveItem(t, cat, "beta", "Beta", "beta", true)
+	bind(t, cat, settingitems.GlobalScope, "widget.primary", "beta")
+	changes := 0
+	cat.OnReload(func() { changes++ })
+	set := func(id string) int {
+		return do(t, mux, "PUT", "/v1/admin/setting-bindings/widget.primary", `{"itemId":"`+id+`","alsoBind":["widget.child","widget.strict"]}`, adminUser).Code
+	}
+	if set("alpha") != 400 || changes != 0 {
+		t.Fatal("incompatible last slot should reject the entire operation")
+	}
+	if err := cat.Reload(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := cat.Snapshot().Binding(settingitems.GlobalScope, "widget.primary"); b.ItemID != "beta" {
+		t.Fatal("partial write")
+	}
+	if _, ok := cat.Snapshot().Binding(settingitems.GlobalScope, "widget.child"); ok {
+		t.Fatal("partial write")
+	}
+	changes = 0
+	if set("beta") != 200 || changes != 1 {
+		t.Fatal("expected a single update")
+	}
+	for _, key := range []string{"widget.primary", "widget.child", "widget.strict"} {
+		if b, _ := cat.Snapshot().Binding(settingitems.GlobalScope, key); b.ItemID != "beta" {
+			t.Fatalf("missing %s", key)
+		}
+	}
+}

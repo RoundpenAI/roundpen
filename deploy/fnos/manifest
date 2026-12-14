@@ -31,4 +31,4 @@ service_port          = 9527
 checkport             = true
 ctl_stop              = true
 disable_authorization_path = false
-changelog             = 使用「常用开发站」网络策略时，Run 可直接克隆已连接的自建 Git 仓库，无需手动添加白名单。「禁止上网」时仍禁止克隆。
+changelog             = 个人设置和系统管理按用途分组，手机上更方便查找、编辑和保存。切换默认模型时一次更新所有相关用途，新增同平台服务不会覆盖已有配置，回答中的行内代码也增加了留白。

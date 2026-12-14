@@ -45,12 +45,12 @@ describe('settings sections', () => {
     assert.deepEqual(
       PERSONAL_SETTINGS_SECTIONS.map((s) => s.key),
       [
+        'apps',
+        'slots',
         'profile',
         'appearance',
-        'apps',
-        'password',
         'notifications',
-        'slots',
+        'password',
         'nas',
       ],
     )
@@ -60,11 +60,11 @@ describe('settings sections', () => {
     assert.deepEqual(
       ADMIN_SETTINGS_SECTIONS.map((s) => s.key),
       [
-        'prompts',
         'llmgw',
         'webtools',
         'browser',
         'proxy',
+        'prompts',
         'env',
       ],
     )
@@ -120,18 +120,18 @@ describe('visiblePersonalSettingsSections', () => {
     assert.deepEqual(
       visiblePersonalSettingsSections(true).map((s) => s.key),
       [
+        'apps',
+        'slots',
         'profile',
         'appearance',
-        'apps',
-        'password',
         'notifications',
-        'slots',
+        'password',
         'nas',
       ],
     )
     assert.deepEqual(
       visiblePersonalSettingsSections(false).map((s) => s.key),
-      ['profile', 'appearance', 'apps', 'password', 'slots', 'nas'],
+      ['apps', 'slots', 'profile', 'appearance', 'password', 'nas'],
     )
   })
 
@@ -141,7 +141,7 @@ describe('visiblePersonalSettingsSections', () => {
         pushSupported: true,
         allowPassword: false,
       }).map((s) => s.key),
-      ['profile', 'appearance', 'apps', 'notifications', 'slots', 'nas'],
+      ['apps', 'slots', 'profile', 'appearance', 'notifications', 'nas'],
     )
     assert.equal(
       resolvePersonalSection('password', { allowPassword: false }),

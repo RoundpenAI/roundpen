@@ -63,7 +63,13 @@ export function NotificationsPanel() {
   }
 
   if (!status) {
-    return <Spin />
+    if (!error) return <Spin />
+    return (
+      <div className="settings-stack">
+        <Banner type="danger" closeIcon={null} description={error} />
+        <Button onClick={() => { setError(null); void refresh() }}>{t('settings.retry')}</Button>
+      </div>
+    )
   }
 
   if (!status.configured) {
