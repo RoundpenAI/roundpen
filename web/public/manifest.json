@@ -9,8 +9,8 @@
   "display": "standalone",
   "display_override": ["standalone", "minimal-ui"],
   "orientation": "any",
-  "background_color": "#1a1612",
-  "theme_color": "#1a1612",
+  "background_color": "#fff7ec",
+  "theme_color": "#ff784b",
   "icons": [
     {
       "src": "icon-192.png",

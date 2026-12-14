@@ -166,6 +166,7 @@ export const zh_CN: Record<MessageKey, string> = {
   'feedback.action.contribHint': '欢迎 Pull Request、文档与用例分享。',
 
   'login.subtitle': '登录你的 Agent 沙箱',
+  'login.tagline': '在自己的工作区运行编程任务，审查每一次改动。',
   'login.userLabel': '用户名或邮箱',
   'login.passwordLabel': '密码',
   'login.fnosDirectHint':

@@ -23,6 +23,7 @@ import {
 } from '@douyinfe/semi-icons'
 import { doLogout, useAuth } from '../auth'
 import { useRunDrafts } from '../lib/runDrafts'
+import { publicAsset } from '../lib/publicAsset'
 import { useT } from '../i18n'
 import { useUiPreference } from './SemiAppProvider'
 import { useAssistantLayout } from './AssistantLayout'
@@ -53,8 +54,7 @@ const PRIMARY_SECONDARY: PrimaryMenuId[] = [
 ]
 
 function faviconSrc() {
-  const base = import.meta.env.BASE_URL || '/'
-  return `${base}favicon.svg`.replace(/([^:]\/)\/+/g, '$1')
+  return publicAsset('favicon.svg')
 }
 
 export function AppShell() {

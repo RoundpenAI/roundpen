@@ -164,6 +164,7 @@ export const en = {
   'feedback.action.contribHint': 'Pull requests and docs are welcome.',
 
   'login.subtitle': 'Sign in to your agent sandbox',
+  'login.tagline': 'Run coding tasks and review changes in your own workspace.',
   'login.userLabel': 'Username or email',
   'login.passwordLabel': 'Password',
   'login.fnosDirectHint':

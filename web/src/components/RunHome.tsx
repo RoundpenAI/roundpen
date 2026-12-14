@@ -6,6 +6,7 @@ import {
   IconPlus, IconSearch, IconShieldStroked, IconStop, IconTerminal, IconTickCircle,
 } from '@douyinfe/semi-icons'
 import { useT } from '../i18n'
+import { publicAsset } from '../lib/publicAsset'
 import type { Run, RunState } from '../lib/runs'
 
 function RunIntro({ welcome = false, shell = true }) {
@@ -16,7 +17,7 @@ function RunIntro({ welcome = false, shell = true }) {
         <h1>{t(welcome ? 'run.launch' : 'run.create')}</h1>
         <p>{t(welcome ? 'run.first' : shell ? 'run.intro' : 'run.noShell')}</p>
       </div>
-      <img src="/run-stack.svg" alt="" />
+      <img src={publicAsset('run-stack.svg')} alt="" />
     </div>
   )
 }

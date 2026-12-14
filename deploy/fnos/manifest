@@ -31,4 +31,4 @@ service_port          = 9527
 checkport             = true
 ctl_stop              = true
 disable_authorization_path = false
-changelog             = 控制台切回 Runs 中心交互：历史、审批与时间线按 Run 组织；支持工作区仓库的 patch 下载与本地 commit 交付。
+changelog             = 品牌切到 Runs 标识（播放钮 + 任务堆叠图）：登录页与应用图标统一强调「开始 Run」的感觉。
