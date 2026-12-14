@@ -51,6 +51,11 @@ export type AgentMessage = {
   content: string
   meta?: AgentMessageMeta | null
   createdAt: string
+  /** Persistent Run linkage (user prompt id == run id). */
+  runId?: string
+  runNumber?: number
+  runStatus?: import('./runs').StoredRunStatus
+  repository?: string
 }
 
 export type AgentCommand = {

@@ -29,12 +29,16 @@ type Session struct {
 
 // Message is a persisted chat turn summary.
 type Message struct {
-	ID        string          `json:"id"`
-	SessionID string          `json:"sessionId"`
-	Role      string          `json:"role"` // user | assistant | thought | tool | permission | event
-	Content   string          `json:"content"`
-	Meta      json.RawMessage `json:"meta,omitempty"`
-	CreatedAt time.Time       `json:"createdAt"`
+	ID         string          `json:"id"`
+	SessionID  string          `json:"sessionId"`
+	Role       string          `json:"role"` // user | assistant | thought | tool | permission | event
+	Content    string          `json:"content"`
+	Meta       json.RawMessage `json:"meta,omitempty"`
+	CreatedAt  time.Time       `json:"createdAt"`
+	RunID      string          `json:"runId,omitempty"`
+	RunNumber  int             `json:"runNumber,omitempty"`
+	RunStatus  string          `json:"runStatus,omitempty"`
+	Repository string          `json:"repository,omitempty"`
 }
 
 const (
@@ -322,8 +326,13 @@ func (s *Store) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
-// AddMessage appends a message.
+// AddMessage appends a message (no Run association).
 func (s *Store) AddMessage(ctx context.Context, sessionID, role, content string, meta any) (*Message, error) {
+	return s.AddRunMessage(ctx, sessionID, "", role, content, meta)
+}
+
+// AddRunMessage appends a message optionally linked to a Run.
+func (s *Store) AddRunMessage(ctx context.Context, sessionID, runID, role, content string, meta any) (*Message, error) {
 	var raw json.RawMessage
 	if meta != nil {
 		b, err := json.Marshal(meta)
@@ -333,18 +342,18 @@ func (s *Store) AddMessage(ctx context.Context, sessionID, role, content string,
 		raw = b
 	}
 	msg := &Message{
+		RunID:     runID,
 		ID:        uuid.NewString(),
 		SessionID: sessionID,
 		Role:      role,
 		Content:   content,
 		Meta:      raw,
-		CreatedAt: time.Now().UTC(),
 	}
-	_, err := s.DB.ExecContext(ctx, `
-		INSERT INTO agent_messages (id, session_id, role, content, meta, created_at)
-		VALUES ($1,$2,$3,$4,$5,$6)`,
-		msg.ID, msg.SessionID, msg.Role, msg.Content, nullJSON(msg.Meta), msg.CreatedAt,
-	)
+	err := s.DB.QueryRowContext(ctx, `
+		INSERT INTO agent_messages (id, session_id, role, content, meta, created_at, run_id)
+		VALUES ($1,$2,$3,$4,$5,clock_timestamp(),NULLIF($6,'')) RETURNING created_at`,
+		msg.ID, msg.SessionID, msg.Role, msg.Content, nullJSON(msg.Meta), runID,
+	).Scan(&msg.CreatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -367,16 +376,21 @@ func toolContent(m ToolMeta, fallback string) string {
 
 // UpsertToolMessage inserts a tool-call row or merges a later update onto the same toolId.
 func (s *Store) UpsertToolMessage(ctx context.Context, sessionID string, patch ToolMeta) (*Message, error) {
+	return s.UpsertRunTool(ctx, sessionID, "", patch)
+}
+
+// UpsertRunTool is UpsertToolMessage scoped to a Run (empty runID = session-wide).
+func (s *Store) UpsertRunTool(ctx context.Context, sessionID, runID string, patch ToolMeta) (*Message, error) {
 	patch.Type = "tool_call"
 	toolID := strings.TrimSpace(patch.ToolID)
 	if toolID == "" {
-		return s.AddMessage(ctx, sessionID, "tool", toolContent(patch, ""), patch)
+		return s.AddRunMessage(ctx, sessionID, runID, "tool", toolContent(patch, ""), patch)
 	}
 
 	row := s.DB.QueryRowContext(ctx, `
 		SELECT id, content, meta, created_at FROM agent_messages
-		WHERE session_id=$1 AND role='tool' AND meta->>'toolId'=$2
-		ORDER BY created_at ASC LIMIT 1`, sessionID, toolID)
+		WHERE session_id=$1 AND role='tool' AND meta->>'toolId'=$2 AND run_id IS NOT DISTINCT FROM NULLIF($3,'')
+		ORDER BY created_at ASC LIMIT 1`, sessionID, toolID, runID)
 	var (
 		id, content string
 		meta        sql.NullString
@@ -384,7 +398,7 @@ func (s *Store) UpsertToolMessage(ctx context.Context, sessionID string, patch T
 	)
 	err := row.Scan(&id, &content, &meta, &created)
 	if errors.Is(err, sql.ErrNoRows) {
-		return s.AddMessage(ctx, sessionID, "tool", toolContent(patch, ""), patch)
+		return s.AddRunMessage(ctx, sessionID, runID, "tool", toolContent(patch, ""), patch)
 	}
 	if err != nil {
 		return nil, err
@@ -409,6 +423,7 @@ func (s *Store) UpsertToolMessage(ctx context.Context, sessionID string, patch T
 	}
 	_, _ = s.DB.ExecContext(ctx, `UPDATE agent_sessions SET updated_at=$2 WHERE id=$1`, sessionID, now)
 	return &Message{
+		RunID:     runID,
 		ID:        id,
 		SessionID: sessionID,
 		Role:      "tool",
@@ -488,11 +503,15 @@ func (s *Store) ListMessagesPage(ctx context.Context, sessionID string, limit in
 		err  error
 	)
 	beforeID = strings.TrimSpace(beforeID)
+	const msgSelect = `
+			SELECT m.id, m.session_id, m.role, m.content, m.meta, m.created_at,
+			       coalesce(m.run_id,''), coalesce(r.ordinal,0), coalesce(r.status,''), coalesce(r.repository,'')
+			FROM agent_messages m
+			LEFT JOIN agent_runs r ON r.id = m.run_id AND m.role = 'user'`
 	if beforeID == "" {
-		rows, err = s.DB.QueryContext(ctx, `
-			SELECT id, session_id, role, content, meta, created_at
-			FROM agent_messages WHERE session_id=$1
-			ORDER BY created_at DESC, id DESC
+		rows, err = s.DB.QueryContext(ctx, msgSelect+`
+			WHERE m.session_id=$1
+			ORDER BY m.created_at DESC, m.id DESC
 			LIMIT $2`, sessionID, fetch)
 	} else {
 		var anchorAt time.Time
@@ -507,11 +526,10 @@ func (s *Store) ListMessagesPage(ctx context.Context, sessionID string, limit in
 		if err != nil {
 			return nil, false, err
 		}
-		rows, err = s.DB.QueryContext(ctx, `
-			SELECT id, session_id, role, content, meta, created_at
-			FROM agent_messages WHERE session_id=$1
-			  AND (created_at, id) < ($2::timestamptz, $3::text)
-			ORDER BY created_at DESC, id DESC
+		rows, err = s.DB.QueryContext(ctx, msgSelect+`
+			WHERE m.session_id=$1
+			  AND (m.created_at, m.id) < ($2::timestamptz, $3::text)
+			ORDER BY m.created_at DESC, m.id DESC
 			LIMIT $4`, sessionID, anchorAt, anchorID, fetch)
 	}
 	if err != nil {
@@ -538,7 +556,10 @@ func scanMessages(rows *sql.Rows) ([]*Message, error) {
 	for rows.Next() {
 		var msg Message
 		var meta sql.NullString
-		if err := rows.Scan(&msg.ID, &msg.SessionID, &msg.Role, &msg.Content, &meta, &msg.CreatedAt); err != nil {
+		if err := rows.Scan(
+			&msg.ID, &msg.SessionID, &msg.Role, &msg.Content, &meta, &msg.CreatedAt,
+			&msg.RunID, &msg.RunNumber, &msg.RunStatus, &msg.Repository,
+		); err != nil {
 			return nil, err
 		}
 		if meta.Valid {
@@ -549,14 +570,36 @@ func scanMessages(rows *sql.Rows) ([]*Message, error) {
 	return out, rows.Err()
 }
 
+// RunMessages returns messages belonging to a Run (and the user prompt row).
+func (s *Store) RunMessages(ctx context.Context, run *Run) ([]*Message, error) {
+	if run == nil {
+		return nil, fmt.Errorf("nil run")
+	}
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT m.id, m.session_id, m.role, m.content, m.meta, m.created_at,
+		       coalesce(m.run_id,''), coalesce(r.ordinal,0), coalesce(r.status,''), coalesce(r.repository,'')
+		FROM agent_messages m
+		LEFT JOIN agent_runs r ON r.id = m.run_id AND m.role = 'user'
+		WHERE m.session_id=$1 AND m.run_id=$2
+		ORDER BY m.created_at ASC, m.id ASC`, run.SessionID, run.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanMessages(rows)
+}
+
 // ListMessages returns messages for a session.
 func (s *Store) ListMessages(ctx context.Context, sessionID string, limit int) ([]*Message, error) {
 	if limit <= 0 {
 		limit = 2000
 	}
 	rows, err := s.DB.QueryContext(ctx, `
-		SELECT id, session_id, role, content, meta, created_at
-		FROM agent_messages WHERE session_id=$1 ORDER BY created_at ASC, id ASC LIMIT $2`, sessionID, limit)
+		SELECT m.id, m.session_id, m.role, m.content, m.meta, m.created_at,
+		       coalesce(m.run_id,''), coalesce(r.ordinal,0), coalesce(r.status,''), coalesce(r.repository,'')
+		FROM agent_messages m
+		LEFT JOIN agent_runs r ON r.id = m.run_id AND m.role = 'user'
+		WHERE m.session_id=$1 ORDER BY m.created_at ASC, m.id ASC LIMIT $2`, sessionID, limit)
 	if err != nil {
 		return nil, err
 	}

@@ -1,0 +1,201 @@
+import { useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
+import {
+  IconAlertCircle, IconBranch, IconCheckList,
+  IconChevronRight, IconClock, IconCode, IconFolder, IconHistory, IconPlay,
+  IconPlus, IconSearch, IconShieldStroked, IconStop, IconTerminal, IconTickCircle,
+} from '@douyinfe/semi-icons'
+import { useT } from '../i18n'
+import { publicAsset } from '../lib/publicAsset'
+import type { Run, RunState } from '../lib/runs'
+
+function RunIntro({ welcome = false, shell = true }) {
+  const t = useT()
+  return (
+    <div className="run-intro">
+      <div>
+        <h1>{t(welcome ? 'run.launch' : 'run.create')}</h1>
+        <p>{t(welcome ? 'run.first' : shell ? 'run.intro' : 'run.noShell')}</p>
+      </div>
+      <img src={publicAsset('run-stack.svg')} alt="" />
+    </div>
+  )
+}
+
+export function RunWelcome({ error, retry }: { error: string | null; retry: () => void }) {
+  const t = useT()
+  return (
+    <div className="run-scroll">
+      <div className="run-width">
+        <RunIntro welcome />
+        {error ? <div role="alert">{error} <button className="rp-link" onClick={retry}>{t('run.retry')}</button></div>
+          : <Link className="rp-primary" to="/a/new"><IconPlus />{t('nav.createAgent')}</Link>}
+      </div>
+    </div>
+  )
+}
+
+export function RunStatus({ state }: { state: RunState }) {
+  const t = useT()
+  const icon = state === 'finished' ? <IconTickCircle /> :
+    state === 'running' ? <IconPlay /> :
+    state === 'cancelled' ? <IconStop /> :
+    state === 'failed' || state === 'review' ? <IconAlertCircle /> : <IconClock />
+  return <span className={`run-status is-${state}`}>{icon}{t(`run.${state}`)}</span>
+}
+
+export function RunTime({ iso }: { iso: string }) {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return null
+  const now = new Date()
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return (
+    <time dateTime={iso} title={date.toLocaleString()}>
+      {date.getFullYear() !== now.getFullYear() && `${date.getFullYear()}/`}
+      {date.toDateString() !== now.toDateString() && `${pad(date.getMonth() + 1)}/${pad(date.getDate())} `}
+      {pad(date.getHours())}:{pad(date.getMinutes())}
+    </time>
+  )
+}
+
+function RunHistory({ runs }: { runs: Run[] }) {
+  const t = useT()
+  const [query, setQuery] = useState('')
+  const [limit, setLimit] = useState(10)
+  const results = runs.filter(r => r.request.content.toLowerCase().includes(query.trim().toLowerCase())).reverse()
+  return (
+    <section className="run-history">
+      <div className="run-history-bar">
+        <h2>{t('run.recent')}<span>{runs.length}</span></h2>
+        {runs.length > 0 && <label className="run-search"><IconSearch />
+          <input type="search" value={query} placeholder={t('run.search')} aria-label={t('run.search')}
+            onChange={e => { setQuery(e.target.value); setLimit(10) }} />
+        </label>}
+      </div>
+      {!runs.length ? (
+        <div className="run-empty">
+          <IconHistory size="extra-large" />
+          <strong>{t('run.empty')}</strong><span>{t('run.emptyHint')}</span>
+        </div>
+      ) : results.length === 0 ? <p className="rp-muted">{t('run.noMatch')}</p> : (
+        <div className="run-list">
+          {results.slice(0, limit).map(run => (
+            <Link key={run.request.id} to={`?run=${run.number}`} className="run-row">
+              <RunStatus state={run.state} />
+              <span className="rp-truncate" title={run.request.content}>{run.request.content}</span>
+              <span className="run-counts">
+                {run.files.size > 0 && <span>{t('run.fileCount', { n: run.files.size })}</span>}
+                {run.commands.length > 0 && t('run.commandCount', { n: run.commands.length })}
+              </span>
+              <RunTime iso={run.request.createdAt} /><IconChevronRight />
+            </Link>
+          ))}
+          {results.length > limit && <button className="rp-link" onClick={() => setLimit(limit + 10)}>{t('run.more')}</button>}
+        </div>
+      )}
+    </section>
+  )
+}
+
+const starters = [
+  ['feature', IconCode], ['fix', IconTerminal], ['reviewCode', IconSearch], ['verify', IconCheckList],
+] as const
+
+type ComposerProps = {
+  draft: string
+  change: (value: string) => void
+  submit: (text: string) => void
+  connected: boolean
+  auto: boolean
+  toggleAuto: () => void
+  busy: boolean
+  queued: boolean
+  cancel: () => void
+  repository: string | null
+  setRepository: (repo: string | null) => void
+  runs?: Run[]
+  shell?: boolean
+}
+
+export function RunComposer(props: ComposerProps) {
+  const { draft, change, submit, connected, auto, toggleAuto, busy, queued, cancel, runs, shell } = props
+  const t = useT()
+  const input = useRef<HTMLTextAreaElement>(null)
+  const locked = busy || queued
+  const { repository, setRepository } = props
+  const valid = repository === null || (
+    /^[\p{L}\p{N}_./ -]{1,240}$/u.test(repository.trim()) &&
+    (repository.trim() === '.' || !repository.trim().split('/').some(part => ['', '.', '..', '.git', '.roundpen'].includes(part.toLowerCase())))
+  )
+  const send = () => { if (!locked && valid && draft.trim()) submit(draft.trim()) }
+  const hint = t(auto ? 'run.autoHint' : 'run.manualHint')
+  return (
+    <>
+      {runs && <RunIntro shell={shell} />}
+      <div className="run-composer">
+        <textarea aria-label={t('run.task')} placeholder={t(runs ? 'run.placeholder' : 'run.next')}
+          ref={input} value={draft} rows={runs ? 3 : 2} onChange={e => change(e.target.value)}
+          onKeyDown={e => {
+            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
+              e.preventDefault()
+              send()
+            }
+          }} />
+        {repository !== null && (
+          <div className="run-repo">
+            <label><IconBranch />/workspace/<input aria-label={t('run.repo')} value={repository}
+              placeholder={t('run.repo')} disabled={locked} autoFocus onFocus={e => e.target.select()}
+              aria-invalid={!valid} onChange={e => setRepository(e.target.value)} /></label>
+            <small>{t(valid ? 'run.repoHint' : 'run.repoInvalid')}</small>
+          </div>
+        )}
+        <div className="run-composer-actions">
+          <Link to="/workspace" title={t('run.workspace')} aria-label={t('run.workspace')} className="rp-link run-path">
+            <IconFolder /><span>/workspace</span>
+          </Link>
+          {shell !== false && (
+            <button className="rp-link run-track" title={t('run.track')} aria-label={t('run.track')}
+              aria-pressed={repository !== null} disabled={locked}
+              onClick={() => setRepository(repository === null ? '.' : null)}>
+              <IconBranch />Git
+            </button>
+          )}
+          <button className="rp-link run-policy" title={hint} aria-pressed={auto} disabled={!connected || locked}
+            onClick={() => { if (auto || window.confirm(t('run.autoConfirm'))) toggleAuto() }}>
+            <IconShieldStroked />{t(auto ? 'run.auto' : 'run.autoOff')}
+          </button>
+          {locked ? (
+            <button className="rp-primary run-stop" onClick={cancel} disabled={!queued && !connected}>
+              <IconStop />{t(queued ? 'run.dequeued' : 'run.pause')}
+            </button>
+          ) : (
+            <button className="rp-primary" title={t('run.shortcut')} disabled={!draft.trim() || !valid}
+              aria-keyshortcuts="Control+Enter Meta+Enter" onClick={send}>
+              <IconPlay />{t('run.start')}
+            </button>
+          )}
+        </div>
+      </div>
+      {runs ? (
+        <p className="run-help">{t(auto ? 'run.autoScope' : 'run.help')}</p>
+      ) : auto ? (
+        <p className="run-help is-dock">{t('run.autoScope')}</p>
+      ) : null}
+      {runs && <>
+        {shell !== false && <div className="run-starters">
+          {starters.map(([key, Icon]) => (
+            <button key={key} title={t(`run.${key}Task`)} onClick={() => {
+              const instruction = t(`run.${key}Task`)
+              const text = draft.trimEnd()
+              change(text ? text + '\n' + instruction : instruction + '\n')
+              input.current?.focus()
+            }}>
+              <Icon />{t(`run.${key}`)}
+            </button>
+          ))}
+        </div>}
+        <RunHistory runs={runs} />
+      </>}
+    </>
+  )
+}

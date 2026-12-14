@@ -1,0 +1,232 @@
+package agentsession
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+type GitResult struct {
+	Base   string `json:"base,omitempty"`
+	Before string `json:"before,omitempty"`
+	After  string `json:"after,omitempty"`
+	Target string `json:"target,omitempty"`
+	Origin string `json:"origin,omitempty"`
+	Issue  string `json:"issue,omitempty"`
+	Branch string `json:"branch,omitempty"`
+	Commit string `json:"commit,omitempty"`
+}
+
+type Run struct {
+	ID            string     `json:"id"`
+	SessionID     string     `json:"sessionId"`
+	AssistantID   string     `json:"assistantId"`
+	AssistantName string     `json:"assistantName"`
+	Number        int        `json:"number"`
+	Prompt        string     `json:"prompt"`
+	Status        string     `json:"status"`
+	RetryOf       string     `json:"retryOf,omitempty"`
+	Repository    string     `json:"repository,omitempty"`
+	Git           GitResult  `json:"git"`
+	PatchBytes    int        `json:"patchBytes"`
+	StartedAt     time.Time  `json:"startedAt"`
+	FinishedAt    *time.Time `json:"finishedAt,omitempty"`
+}
+
+// ModelPrompt supplies the same repository context on initial execution and replay.
+func ModelPrompt(prompt, repo string) string {
+	if repo == "" {
+		return prompt
+	}
+	return "Work in the Git repository /workspace/" + repo + ". Leave changes uncommitted for review.\n\n" + prompt
+}
+
+var ErrRunBusy = errors.New("a Run is already using this workspace")
+
+// Serialize admission, not execution. Ordinary turns can still run concurrently
+// across sessions, but a tracked diff must not mix two assistants' changes.
+func (s *Store) BeginRun(ctx context.Context, sess *Session, prompt, repo, retry string) (*Run, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	var owner string
+	if err = tx.QueryRowContext(ctx, `SELECT u.username FROM users u JOIN agent_sessions s ON u.username=s.user_id
+ WHERE s.id=$1 AND s.user_id=$2 AND s.status='active' FOR UPDATE OF u`, sess.ID, sess.UserID).Scan(&owner); err != nil {
+		return nil, err
+	}
+	var busy bool
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT FROM agent_runs r JOIN agent_sessions s ON s.id=r.session_id
+ WHERE s.user_id=$1 AND r.status IN ('running','approval')
+ AND (r.session_id=$2 OR r.repository<>'' OR $3<>''))`, owner, sess.ID, repo).Scan(&busy); err != nil {
+		return nil, err
+	}
+	if busy {
+		return nil, ErrRunBusy
+	}
+	run := &Run{ID: uuid.NewString(), SessionID: sess.ID, AssistantID: sess.AssistantID, Status: "running", Prompt: prompt, Repository: repo, RetryOf: retry}
+	if err = tx.QueryRowContext(ctx, `INSERT INTO agent_runs (id,session_id,ordinal,status,repository,retry_of)
+ SELECT $1,$2,COALESCE(max(ordinal),0)+1,'running',$3,NULLIF($4,'') FROM agent_runs WHERE session_id=$2
+ RETURNING ordinal,started_at`, run.ID, sess.ID, repo, retry).Scan(&run.Number, &run.StartedAt); err != nil {
+		return nil, err
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO agent_messages (id,session_id,role,content,meta,created_at,run_id)
+ VALUES ($1,$2,'user',$3,'{"type":"user"}',$4,$1)`, run.ID, sess.ID, prompt, run.StartedAt); err != nil {
+		return nil, err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE agent_sessions SET updated_at=$2 WHERE id=$1`, sess.ID, run.StartedAt); err != nil {
+		return nil, err
+	}
+	return run, tx.Commit()
+}
+
+func (s *Store) Approval(ctx context.Context, id string, waiting bool) error {
+	status := "running"
+	if waiting {
+		status = "approval"
+	}
+	_, err := s.DB.ExecContext(ctx, "UPDATE agent_runs SET status=$2 WHERE id=$1 AND status IN ('running','approval')", id, status)
+	return err
+}
+
+func (s *Store) FinishRun(ctx context.Context, id, status string, git GitResult, patch []byte) (string, error) {
+	raw, err := json.Marshal(git)
+	if err != nil {
+		return "", err
+	}
+	var actual string
+	err = s.DB.QueryRowContext(ctx, `UPDATE agent_runs SET
+ status=CASE WHEN $2='finished' AND EXISTS (
+   SELECT FROM agent_messages WHERE run_id=$1 AND role='tool'
+   AND (meta->>'status' IN ('failed','error','pending','in_progress')
+     OR (meta->>'title'='Bash' AND meta->'output'->>'exitCode'<>'0'))
+ ) THEN 'review' ELSE $2 END,git=$3,patch=$4,finished_at=now()
+ WHERE id=$1 AND status IN ('running','approval') RETURNING status`, id, status, raw, patch).Scan(&actual)
+	return actual, err
+}
+
+func (s *Store) InterruptRuns(ctx context.Context) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE agent_runs SET status='interrupted',finished_at=now() WHERE status IN ('running','approval')`)
+	return err
+}
+
+// BackfillLegacyRuns groups pre-upgrade user turns into agent_runs. The embedded
+// schema runs the same block once on upgrade; tests call this after inserting
+// legacy rows because MigrateEmbedded skips when the schema hash is unchanged.
+func (s *Store) BackfillLegacyRuns(ctx context.Context) error {
+	_, err := s.DB.ExecContext(ctx, `
+DO $backfill$
+BEGIN
+    IF EXISTS (SELECT 1 FROM agent_messages WHERE role='user' AND run_id IS NULL) THEN
+        CREATE TEMP TABLE legacy_run_rows ON COMMIT DROP AS
+        SELECT id, session_id, role, meta, created_at,
+            count(*) FILTER (WHERE role='user') OVER
+              (PARTITION BY session_id ORDER BY created_at, id) AS ordinal
+        FROM agent_messages;
+        INSERT INTO agent_runs(id, session_id, ordinal, status, started_at, finished_at)
+        SELECT max(id) FILTER (WHERE role='user'), session_id, ordinal,
+            CASE WHEN bool_or(meta->>'stopReason'='cancelled') THEN 'cancelled'
+                 WHEN bool_or(meta->>'type'='error') THEN 'failed'
+                 WHEN NOT bool_or(role='assistant') THEN 'interrupted'
+                 WHEN bool_or(role='tool' AND (meta->>'status'='failed'
+                       OR (meta->>'title'='Bash' AND meta->'output'->>'exitCode'<>'0'))) THEN 'review'
+                 ELSE 'finished' END,
+            min(created_at), max(created_at)
+        FROM legacy_run_rows WHERE ordinal > 0 GROUP BY session_id, ordinal
+        ON CONFLICT DO NOTHING;
+        UPDATE agent_messages m SET run_id=r.id
+        FROM legacy_run_rows l JOIN agent_runs r USING (session_id, ordinal)
+        WHERE m.id=l.id AND m.run_id IS NULL;
+    END IF;
+END;
+$backfill$`)
+	return err
+}
+
+const runQuery = `SELECT r.id,r.session_id,COALESCE(s.assistant_id,''),COALESCE(a.name,''),r.ordinal,m.content,
+ r.status,COALESCE(r.retry_of,''),r.repository,r.git,COALESCE(octet_length(r.patch),0),r.started_at,r.finished_at
+ FROM agent_runs r JOIN agent_sessions s ON s.id=r.session_id
+ LEFT JOIN assistants a ON a.id=s.assistant_id AND a.user_id=s.user_id
+ JOIN agent_messages m ON m.id=r.id WHERE s.user_id=$1`
+
+func scanRun(row interface{ Scan(...any) error }) (*Run, error) {
+	var r Run
+	var raw []byte
+	if err := row.Scan(&r.ID, &r.SessionID, &r.AssistantID, &r.AssistantName, &r.Number, &r.Prompt, &r.Status, &r.RetryOf, &r.Repository, &raw, &r.PatchBytes, &r.StartedAt, &r.FinishedAt); err != nil {
+		return nil, err
+	}
+	return &r, json.Unmarshal(raw, &r.Git)
+}
+
+func (s *Store) GetRun(ctx context.Context, owner, id string) (*Run, error) {
+	return scanRun(s.DB.QueryRowContext(ctx, runQuery+" AND r.id=$2", owner, id))
+}
+
+func (s *Store) Runs(ctx context.Context, owner, query, status, before string) ([]*Run, error) {
+	rows, err := s.DB.QueryContext(ctx, runQuery+`
+ AND ($2='' OR strpos(lower(m.content),lower($2))>0 OR strpos(lower(a.name),lower($2))>0 OR strpos(lower(r.repository),lower($2))>0)
+ AND ($3='' OR r.status=$3)
+ AND ($4='' OR (r.started_at,r.id)<(SELECT b.started_at,b.id FROM agent_runs b JOIN agent_sessions bs ON bs.id=b.session_id WHERE b.id=$4 AND bs.user_id=$1))
+ ORDER BY r.started_at DESC,r.id DESC LIMIT 31`, owner, query, status, before)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]*Run, 0, 31)
+	for rows.Next() {
+		r, err := scanRun(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) Patch(ctx context.Context, owner, id string) ([]byte, error) {
+	var b []byte
+	err := s.DB.QueryRowContext(ctx, `SELECT patch FROM agent_runs r JOIN agent_sessions s ON s.id=r.session_id WHERE s.user_id=$1 AND r.id=$2 AND octet_length(patch)>0`, owner, id).Scan(&b)
+	return b, err
+}
+
+// SaveRunGit writes the current git snapshot onto an active Run (Before fields
+// mid-turn, or any non-commit update). Delivery commits use SaveCommit.
+func (s *Store) SaveRunGit(ctx context.Context, id string, git GitResult) error {
+	raw, err := json.Marshal(git)
+	if err != nil {
+		return err
+	}
+	_, err = s.DB.ExecContext(ctx, `UPDATE agent_runs SET git=$2 WHERE id=$1 AND status IN ('running','approval')`, id, raw)
+	return err
+}
+
+func (s *Store) SetMessageMeta(ctx context.Context, id string, meta any) error {
+	if meta == nil {
+		return nil
+	}
+	raw, err := json.Marshal(meta)
+	if err != nil {
+		return err
+	}
+	_, err = s.DB.ExecContext(ctx, `UPDATE agent_messages SET meta=$2 WHERE id=$1`, id, raw)
+	return err
+}
+
+func (s *Store) SaveCommit(ctx context.Context, id string, git GitResult) error {
+	raw, err := json.Marshal(git)
+	if err != nil {
+		return err
+	}
+	res, err := s.DB.ExecContext(ctx, `UPDATE agent_runs SET git=$2 WHERE id=$1 AND NOT (git ? 'commit')`, id, raw)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return ErrRunBusy
+	}
+	return nil
+}

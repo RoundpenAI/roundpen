@@ -1,0 +1,756 @@
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import {
+  agents,
+  assistantsApi,
+  type AgentMessage,
+  type AgentSession,
+  type StoredRunStatus,
+  ApiError,
+} from '../api'
+import {
+  WS_CONNECT_TIMEOUT_MS,
+  wsCloseDetail,
+  wsConnectTimeoutDetail,
+  wsReconnectDelayMs,
+  type WsUiStatus,
+} from '../lib/sessionWsUi'
+import {
+  drainOutbox,
+  enqueueOutbox,
+} from '../lib/sessionOutbox'
+import {
+  detachStream,
+  shouldApplyStreamOpen,
+  streamLooksOpen,
+  STREAM_CLOSED,
+  STREAM_CONNECTING,
+  STREAM_OPEN,
+  type ChatStreamHandle,
+} from '../lib/sessionStreamConnect'
+import { readPermMode } from '../pages/chat/sessionChatHelpers'
+
+type PermReq = {
+  title: string
+  options: { optionId: string; name: string; kind?: string }[]
+  ticketId: string
+  requestId?: string
+  input?: unknown
+}
+
+function isBrowserTool(title: string): boolean {
+  return title.startsWith('browser_')
+}
+
+function nowIso(): string {
+  return new Date().toISOString()
+}
+
+function isStreamingMessage(m: AgentMessage): boolean {
+  return m.meta?.status === 'in_progress' || m.meta?.status === 'pending'
+}
+
+type RunOptions = { repository?: string; retryOf?: string }
+
+function finishTurn(prev: AgentMessage[], stopReason: string, status?: StoredRunStatus): AgentMessage[] {
+  const last = prev.at(-1)
+  const start = prev.findLastIndex(m => m.role === 'user')
+  if (!last || start < 0) return prev
+  if (status) prev = prev.with(start, { ...prev[start], runStatus: status })
+  if (last.meta?.stopReason) return prev
+  const rows = prev.map((m, i) => {
+    if (i <= start || !isStreamingMessage(m)) return m
+    // A missing tool result is not evidence that a write succeeded.
+    const status = m.role !== 'tool' ? 'completed'
+      : stopReason === 'cancelled' ? 'cancelled' : 'failed'
+    return { ...m, meta: { ...m.meta, status } }
+  })
+  if (last.meta?.type === 'agent_message') {
+    rows[rows.length - 1] = { ...last, meta: { type: 'assistant', stopReason } }
+  } else {
+    rows.push({
+      id: 'end-' + last.id, sessionId: last.sessionId, role: 'event', content: '',
+      meta: { type: 'end', stopReason }, createdAt: nowIso(),
+    })
+  }
+  return rows
+}
+
+function upsertToolMessage(
+  prev: AgentMessage[],
+  sessionId: string,
+  patch: {
+    toolId: string
+    title?: string
+    status?: string
+    kind?: string
+    input?: unknown
+    output?: unknown
+  },
+): AgentMessage[] {
+  const idx = prev.findLastIndex(m => m.role === 'tool' && m.meta?.toolId === patch.toolId)
+  if (idx >= 0 && idx > prev.findLastIndex(m => m.role === 'user')) {
+    const cur = prev[idx]
+    const next = [...prev]
+    next[idx] = {
+      ...cur,
+      content:
+        typeof patch.output === 'string'
+          ? patch.output
+          : patch.output !== undefined
+            ? formatUnknown(patch.output)
+            : cur.content,
+      meta: {
+        ...cur.meta,
+        type: 'tool_call',
+        toolId: patch.toolId,
+        title: patch.title || cur.meta?.title,
+        status: patch.status || cur.meta?.status,
+        kind: patch.kind || cur.meta?.kind,
+        input: patch.input !== undefined ? patch.input : cur.meta?.input,
+        output: patch.output !== undefined ? patch.output : cur.meta?.output,
+      },
+    }
+    return next
+  }
+  return [
+    ...prev,
+    {
+      id: `tool-${patch.toolId}`,
+      sessionId,
+      role: 'tool',
+      content:
+        typeof patch.output === 'string'
+          ? patch.output
+          : patch.output !== undefined
+            ? formatUnknown(patch.output)
+            : '',
+      meta: {
+        type: 'tool_call',
+        toolId: patch.toolId,
+        title: patch.title || patch.toolId,
+        status: patch.status || 'pending',
+        kind: patch.kind,
+        input: patch.input,
+        output: patch.output,
+      },
+      createdAt: nowIso(),
+    },
+  ]
+}
+
+function formatUnknown(value: unknown): string {
+  if (value == null) return ''
+  if (typeof value === 'string') return value
+  try {
+    return JSON.stringify(value, null, 2)
+  } catch {
+    return String(value)
+  }
+}
+
+function appendThoughtMessage(
+  prev: AgentMessage[],
+  sessionId: string,
+  text: string,
+): AgentMessage[] {
+  for (let i = prev.length - 1; i >= 0; i--) {
+    const m = prev[i]
+    const typ = m.meta?.type || m.role
+    if (
+      m.role === 'user' ||
+      typ === 'agent_message' ||
+      (m.role === 'assistant' && typ !== 'thought' && typ !== 'reasoning')
+    ) {
+      break
+    }
+    if (typ === 'thought' || m.role === 'thought') {
+      const next = [...prev]
+      next[i] = {
+        ...m,
+        content: m.content + text,
+        meta: { ...m.meta, type: 'thought', status: 'in_progress' },
+      }
+      return next
+    }
+  }
+  return [
+    ...prev,
+    {
+      id: `thought-${Date.now()}`,
+      sessionId,
+      role: 'assistant',
+      content: text,
+      meta: { type: 'thought', status: 'in_progress' },
+      createdAt: nowIso(),
+    },
+  ]
+}
+
+
+/** Parse one SSE chunk buffer; returns leftover incomplete text. */
+function consumeSSE(chunk: string, onData: (json: string) => void): string {
+  const parts = chunk.split('\n\n')
+  const rest = parts.pop() ?? ''
+  for (const block of parts) {
+    const dataLines: string[] = []
+    for (const line of block.split('\n')) {
+      if (line.startsWith('data:')) {
+        dataLines.push(line.slice(5).trimStart())
+      }
+    }
+    if (dataLines.length) onData(dataLines.join('\n'))
+  }
+  return rest
+}
+
+export function useRunSession(id: string, refreshPending: () => Promise<void>, onRejected: (text: string, options: RunOptions) => void) {
+  const restoreDraft = useEffectEvent(onRejected)
+  const submitted = useRef<AgentMessage | null>(null)
+  const [retry, setRetry] = useState(0)
+  const [queued, setQueued] = useState(false)
+  const [session, setSession] = useState<AgentSession | null>(null)
+  const [messages, setMessages] = useState<AgentMessage[]>([])
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [perm, setPerm] = useState<PermReq | null>(null)
+  const [browserSeen, setBrowserSeen] = useState(false)
+  const wsRef = useRef<ChatStreamHandle | null>(null)
+  const optionsRef = useRef<RunOptions>({})
+  const outboxRef = useRef<string[]>([])
+  const version = useRef(0)
+  const localTurn = useRef(false)
+  const [histReady, setHistReady] = useState(false)
+  const [wsStatus, setWsStatus] = useState<WsUiStatus>('connecting')
+  const [wsDetail, setWsDetail] = useState<string | null>(null)
+  const wsOpen = wsStatus === 'open'
+  const [autoMode, setAutoMode] = useState(false)
+  const [deciding, setDeciding] = useState<string | null>(null)
+  const [approvalError, setApprovalError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    ;(async () => {
+      try {
+        const [sess, hist] = await Promise.all([
+          agents.getSession(id),
+          agents.messages(id),
+        ])
+        if (cancelled) return
+        setSession(sess)
+        setMessages(hist.messages ?? [])
+        setHistReady(true)
+      } catch (e) {
+        if (!cancelled) setError(e instanceof ApiError ? e.message : String(e))
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [id, retry])
+
+  useEffect(() => {
+    if (!id || !histReady) return
+    let disposed = false
+    let attempt = 0
+    let retryTimer: number | null = null
+    let openTimer: number | null = null
+    let announcedOpen = false
+    let openedBefore = false
+    let observing = false
+    let stream: ChatStreamHandle | null = null
+    let abort: AbortController | null = null
+
+    const syncHistory = async (handle: ChatStreamHandle) => {
+      const snapshot = version.current
+      try {
+        const hist = await agents.messages(id)
+        if (disposed || handle !== wsRef.current || snapshot !== version.current) return
+        const saved = hist.messages ?? []
+        setMessages(prev => {
+          const previous = prev.findLast(m => m.role === 'user')
+          const current = saved.findLast(m => m.role === 'user')
+          if (current?.runNumber && previous?.runNumber) {
+            return current.runNumber >= previous.runNumber ? saved : prev
+          }
+          const count = (rows: AgentMessage[]) => rows.filter(m => m.role === 'user').length
+          return count(saved) >= count(prev) ? saved : prev
+        })
+      } catch (e) {
+        if (!disposed && handle === wsRef.current) setError(e instanceof Error ? e.message : String(e))
+      }
+    }
+
+    const clearOpenTimer = () => {
+      if (openTimer != null) {
+        window.clearTimeout(openTimer)
+        openTimer = null
+      }
+    }
+
+    const markOpen = (handle: ChatStreamHandle) => {
+      if (!shouldApplyStreamOpen(disposed, wsRef.current, handle)) return false
+      if (!streamLooksOpen(handle)) return false
+      clearOpenTimer()
+      attempt = 0
+      setWsDetail(null)
+      setWsStatus('open')
+      if (announcedOpen) return false
+      setAutoMode(false)
+      announcedOpen = true
+      if (openedBefore && !outboxRef.current.length) void syncHistory(handle)
+      openedBefore = true
+      return true
+    }
+
+    const scheduleReconnect = (detail: string) => {
+      setWsStatus('error')
+      setWsDetail(detail)
+      setBusy(false)
+      const delay = wsReconnectDelayMs(attempt)
+      attempt += 1
+      if (retryTimer != null) window.clearTimeout(retryTimer)
+      retryTimer = window.setTimeout(connect, delay)
+    }
+
+    const flushOutbox = () => {
+      const { remaining, items } = drainOutbox(outboxRef.current)
+      outboxRef.current = remaining
+      setQueued(false)
+      for (const text of items) {
+        localTurn.current = true
+        setBusy(true)
+        setError(null)
+        void agents.sessionAction(id, { type: 'prompt', text, ...optionsRef.current }).catch(() => {
+          outboxRef.current = enqueueOutbox(outboxRef.current, text)
+          setQueued(true)
+        })
+      }
+    }
+
+    const handleFrame = (handle: ChatStreamHandle, raw: string) => {
+      if (disposed || wsRef.current !== handle) return
+      if (markOpen(handle)) flushOutbox()
+      try {
+        const msg = JSON.parse(raw) as {
+          type: string
+          rejected?: boolean
+          runId?: string
+          runStatus?: StoredRunStatus
+          event?: {
+            number?: number
+            startedAt?: string
+            repository?: string
+            type?: string
+            text?: string
+            title?: string
+            status?: string
+            kind?: string
+            toolId?: string
+            input?: unknown
+            output?: unknown
+            id?: string
+          }
+          message?: string
+          stopReason?: string
+          ticketId?: string
+          requestId?: string
+          title?: string
+          options?: { optionId: string; name: string; kind?: string }[]
+          busy?: boolean
+        }
+        if (msg.type === 'hello') return
+        version.current++
+        if (!localTurn.current && !observing &&
+          (msg.type === 'status' || msg.type === 'event' || msg.type === 'permission_request')) {
+          observing = true
+          void syncHistory(handle)
+        }
+        if (msg.type === 'status') {
+          if (msg.busy) setBusy(true)
+          return
+        }
+        if (msg.type === 'event' && msg.event) {
+          setBusy(true)
+          const e = msg.event
+          const runId = msg.runId || e.id
+          if (e.type === 'run_started' && runId) {
+            const user: AgentMessage = {
+              role: 'user', id: runId, sessionId: id, runId, runNumber: e.number,
+              content: e.text ?? '', createdAt: e.startedAt ?? nowIso(), repository: e.repository,
+            }
+            const local = localTurn.current
+            setMessages(prev => {
+              if (prev.some(m => m.id === user.id)) return prev
+              const last = prev.at(-1)
+              if (local && last?.role === 'user' && !last.runId) return [...prev.slice(0, -1), user]
+              return [...prev, user]
+            })
+            return
+          }
+          if (e.type === 'run_finished') return
+          if (e.type === 'agent_message' && e.text) {
+            setMessages((prev) => {
+              const last = prev[prev.length - 1]
+              const lastTyp = last?.meta?.type
+              if (
+                last && last.role === 'assistant' &&
+                (lastTyp === 'agent_message' || !lastTyp) &&
+                isStreamingMessage(last) && !last.meta?.toolId
+              ) {
+                return [...prev.slice(0, -1), { ...last, content: last.content + e.text }]
+              }
+              return [
+                ...prev,
+                {
+                  id: `stream-${Date.now()}`,
+                  sessionId: id,
+                  role: 'assistant',
+                  content: e.text ?? '',
+                  meta: { type: 'agent_message', status: 'in_progress' },
+                  createdAt: nowIso(),
+                },
+              ]
+            })
+            return
+          }
+          if (e.type === 'agent_thought' && e.text) {
+            setMessages((prev) => appendThoughtMessage(prev, id, e.text ?? ''))
+            return
+          }
+          if (e.type === 'permission') {
+            if ((e.status || 'auto') === 'auto') return
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: `perm-${Date.now()}`,
+                sessionId: id,
+                role: 'permission',
+                content: [e.title, e.text].filter(Boolean).join(' · ') || 'permission',
+                meta: {
+                  type: 'permission',
+                  title: e.title,
+                  optionId: e.text,
+                  outcome: e.status || 'auto',
+                },
+                createdAt: nowIso(),
+              },
+            ])
+            return
+          }
+          if (e.type === 'tool_call' || e.type === 'tool_call_update') {
+            const toolId = (e.toolId ?? '').trim() || `anon-${Date.now()}`
+            const title = (e.title ?? '').trim()
+            const status = (e.status ?? '').trim()
+            if (isBrowserTool(title)) setBrowserSeen(true)
+            if (
+              status === 'completed' &&
+              /^openhostpath\b/i.test(title.split(/[·—-]/)[0]?.trim() || title)
+            ) {
+              void import('./fnosHost').then(async ({ parseFnosClientAction, fulfillFnosOpen }) => {
+                const action = parseFnosClientAction(e.output)
+                if (!action) return
+                try { await fulfillFnosOpen(action) } catch { /* standalone */ }
+              })
+            }
+            setMessages((prev) =>
+              upsertToolMessage(prev, id, {
+                toolId,
+                title: title || undefined,
+                status: status || undefined,
+                kind: e.kind,
+                input: e.input,
+                output: e.output,
+              }),
+            )
+            return
+          }
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: `${Date.now()}-${prev.length}`,
+              sessionId: id,
+              role: 'system',
+              content: e.text ?? e.type ?? '',
+              meta: { type: 'event' },
+              createdAt: nowIso(),
+            },
+          ])
+        } else if (msg.type === 'permission_request') {
+          if (!msg.ticketId) {
+            setError('审批请求缺少协助单 ID，请重新连接')
+            return
+          }
+          void refreshPending()
+          setApprovalError(null)
+          setBusy(true)
+          setPerm({
+            title: msg.title ?? 'Permission',
+            options: msg.options ?? [],
+            ticketId: msg.ticketId,
+            requestId: msg.requestId,
+            input: msg.event,
+          })
+        } else if (msg.type === 'permission_resolved') {
+          void refreshPending()
+          setPerm((current) =>
+            !current || current.ticketId === msg.ticketId || !msg.ticketId ? null : current,
+          )
+          setDeciding((current) => current === msg.ticketId ? null : current)
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: `perm-${msg.ticketId || msg.requestId || Date.now()}`,
+              sessionId: id,
+              role: 'permission',
+              content: msg.message ? `协助单已处理 · ${msg.message}` : '协助单已取消',
+              meta: {
+                type: 'permission',
+                title: msg.title,
+                optionId: msg.message,
+                outcome: msg.message ? 'selected' : 'cancelled',
+              },
+              createdAt: nowIso(),
+            },
+          ])
+        } else if (msg.type === 'done') {
+          setBusy(false)
+          setPerm(null)
+          setDeciding(null)
+          setMessages(prev => finishTurn(prev, msg.stopReason || 'end_turn', msg.runStatus))
+          if (!localTurn.current) void syncHistory(handle)
+          observing = false
+          localTurn.current = false
+          flushOutbox()
+        } else if (msg.type === 'error' && msg.rejected) {
+          setError(msg.message || 'error')
+          if (localTurn.current) {
+            setBusy(false)
+            localTurn.current = false
+            const optimistic = submitted.current
+            setMessages(prev => prev.filter(m => m.id !== optimistic?.id))
+            restoreDraft(optimistic?.content || '', optionsRef.current)
+            void syncHistory(handle)
+          }
+        } else if (msg.type === 'error') {
+          setBusy(false)
+          if (observing) void syncHistory(handle)
+          observing = false
+          localTurn.current = false
+          const message = msg.message || 'error'
+          setError(message)
+          setMessages(prev => {
+            const last = prev.at(-1)
+            if (!last || last.meta?.stopReason || last.meta?.type === 'error') return prev
+            return [...finishTurn(prev, 'error', msg.runStatus), {
+              id: 'error-' + last.id, sessionId: id, role: 'event', content: message,
+              meta: { type: 'error' }, createdAt: nowIso(),
+            }]
+          })
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+
+    const connect = () => {
+      if (disposed) return
+      if (retryTimer != null) {
+        window.clearTimeout(retryTimer)
+        retryTimer = null
+      }
+      clearOpenTimer()
+      announcedOpen = false
+      setPerm(null)
+      setAutoMode(false)
+      setWsStatus('connecting')
+      if (attempt === 0) setWsDetail(null)
+
+      const prev = stream
+      stream = null
+      if (wsRef.current === prev) wsRef.current = null
+      if (abort) {
+        abort.abort()
+        abort = null
+      }
+      detachStream(prev)
+
+      const ac = new AbortController()
+      abort = ac
+      const handle: ChatStreamHandle = {
+        readyState: STREAM_CONNECTING,
+        close: () => {
+          handle.readyState = STREAM_CLOSED
+          ac.abort()
+        },
+      }
+      stream = handle
+      wsRef.current = handle
+
+      openTimer = window.setTimeout(() => {
+        openTimer = null
+        if (disposed || wsRef.current !== handle) return
+        if (streamLooksOpen(handle)) return
+        detachStream(handle)
+        if (wsRef.current === handle) wsRef.current = null
+        if (stream === handle) stream = null
+        scheduleReconnect(wsConnectTimeoutDetail())
+      }, WS_CONNECT_TIMEOUT_MS)
+
+      void (async () => {
+        try {
+          const res = await fetch(agents.sessionEventsUrl(id), {
+            credentials: 'include',
+            headers: { Accept: 'text/event-stream' },
+            signal: ac.signal,
+          })
+          if (!res.ok || !res.body) throw new Error(`events HTTP ${res.status}`)
+          handle.readyState = STREAM_OPEN
+          if (markOpen(handle)) {
+            flushOutbox()
+            void agents.sessionAction(id, { type: 'auto', mode: readPermMode() }).catch(() => undefined)
+          }
+          const reader = res.body.getReader()
+          const dec = new TextDecoder()
+          let buf = ''
+          for (;;) {
+            const { done, value } = await reader.read()
+            if (done) break
+            buf += dec.decode(value, { stream: true })
+            buf = consumeSSE(buf, (json) => handleFrame(handle, json))
+          }
+          if (disposed || wsRef.current !== handle) return
+          handle.readyState = STREAM_CLOSED
+          wsRef.current = null
+          if (stream === handle) stream = null
+          localTurn.current = false
+          observing = false
+          setDeciding(null)
+          setPerm(null)
+          setAutoMode(false)
+          scheduleReconnect(wsCloseDetail(1000, 'stream ended'))
+        } catch (err) {
+          if (ac.signal.aborted || disposed) return
+          if (wsRef.current !== handle) return
+          handle.readyState = STREAM_CLOSED
+          wsRef.current = null
+          if (stream === handle) stream = null
+          localTurn.current = false
+          observing = false
+          setDeciding(null)
+          setPerm(null)
+          setAutoMode(false)
+          const detail = err instanceof Error && err.message ? err.message : '事件流连接失败'
+          scheduleReconnect(detail)
+        }
+      })()
+    }
+
+    const reconnectNowIfNeeded = () => {
+      if (disposed) return
+      if (document.visibilityState === 'hidden') return
+      const cur = wsRef.current ?? stream
+      if (cur && (cur.readyState === STREAM_OPEN || cur.readyState === STREAM_CONNECTING)) return
+      attempt = 0
+      connect()
+    }
+
+    document.addEventListener('visibilitychange', reconnectNowIfNeeded)
+    connect()
+    return () => {
+      disposed = true
+      document.removeEventListener('visibilitychange', reconnectNowIfNeeded)
+      clearOpenTimer()
+      if (retryTimer != null) {
+        window.clearTimeout(retryTimer)
+        retryTimer = null
+      }
+      const s = stream
+      stream = null
+      if (wsRef.current === s) wsRef.current = null
+      if (abort) {
+        abort.abort()
+        abort = null
+      }
+      detachStream(s)
+    }
+  }, [id, histReady, refreshPending])
+
+  const toggleAuto = () => {
+    const next = !autoMode
+    if (streamLooksOpen(wsRef.current)) {
+      void agents.sessionAction(id, { type: 'auto', enabled: next, mode: next ? 'all' : 'edit' })
+        .then(() => setAutoMode(next))
+        .catch(() => undefined)
+    }
+  }
+
+  const submit = (text: string, options: RunOptions = {}) => {
+    if (!text.trim() || busy || outboxRef.current.length || !histReady) return
+    version.current++
+    optionsRef.current = options
+    localTurn.current = true
+    setError(null)
+    const user = {
+      id: Date.now() + '-u', sessionId: id, role: 'user', content: text, createdAt: nowIso(), repository: options.repository,
+    }
+    submitted.current = user
+    setMessages(prev => [...prev, user])
+    if (streamLooksOpen(wsRef.current)) {
+      setBusy(true)
+      void agents.sessionAction(id, { type: 'prompt', text, ...optionsRef.current }).catch(() => {
+        outboxRef.current = enqueueOutbox(outboxRef.current, text)
+        setQueued(true)
+        setBusy(false)
+      })
+    } else {
+      outboxRef.current = enqueueOutbox(outboxRef.current, text)
+      setQueued(true)
+    }
+  }
+
+  const cancel = () => {
+    if (outboxRef.current.length) {
+      const [text] = outboxRef.current
+      localTurn.current = false
+      outboxRef.current = []
+      setQueued(false)
+      setMessages(prev => prev.slice(0, -1))
+      return text
+    }
+    if (streamLooksOpen(wsRef.current)) {
+      void agents.sessionAction(id, { type: 'cancel' }).catch(() => undefined)
+    }
+  }
+
+  const answerPerm = async (option: PermReq['options'][number]) => {
+    if (!perm || deciding === perm.ticketId) return
+    const ticketId = perm.ticketId
+    const resolution = option.kind === 'allow_always'
+      ? 'permanent'
+      : option.kind === 'allow_once' ? 'allow_once' : 'reject'
+    setDeciding(ticketId)
+    setApprovalError(null)
+    try {
+      if (perm.requestId) {
+        await agents.sessionAction(id, {
+          type: 'permission',
+          requestId: perm.requestId,
+          optionId: option.optionId,
+        })
+      }
+      await assistantsApi.resolveTicket(ticketId, {
+        resolution,
+        note: option.name || option.optionId,
+      })
+    } catch (e) {
+      setApprovalError(e instanceof Error ? e.message : '提交失败，请重试')
+      setDeciding((current) => current === ticketId ? null : current)
+    }
+  }
+
+  return {
+    session, messages, busy, queued, error, perm, browserSeen,
+    histReady, reload: () => { setError(null); setRetry(n => n + 1) }, wsStatus, wsDetail,
+    wsOpen, autoMode, deciding, approvalError, toggleAuto, submit, cancel, answerPerm,
+  }
+}

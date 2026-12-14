@@ -2,6 +2,7 @@ import type { MessageKey } from '../i18n/translate'
 
 export type PrimaryMenuId =
   | 'assistants'
+  | 'history'
   | 'projects'
   | 'workspace'
   | 'feedback'
@@ -17,8 +18,10 @@ export type PrimaryMenu = {
 
 export const PRIMARY_MENUS: PrimaryMenu[] = [
   { id: 'assistants', to: '/a', labelKey: 'nav.assistants' },
-  { id: 'projects', to: '/projects', labelKey: 'nav.projects' },
+  { id: 'history', to: '/runs', labelKey: 'run.history' },
   { id: 'workspace', to: '/workspace', labelKey: 'nav.workspace' },
+  { id: 'projects', to: '/projects', labelKey: 'nav.projects' },
+  { id: 'feedback', to: '/feedback', labelKey: 'nav.feedback' },
   { id: 'settings', to: '/settings', labelKey: 'nav.settings' },
   { id: 'admin', to: '/admin/settings', labelKey: 'nav.admin', admin: true },
 ]
@@ -223,6 +226,7 @@ export function writePrimaryCollapsed(collapsed: boolean): void {
 
 /** Which primary menu matches the current pathname. */
 export function matchPrimaryMenu(pathname: string): PrimaryMenuId {
+  if (pathname.startsWith('/runs')) return 'history'
   if (pathname.startsWith('/projects')) return 'projects'
   // Issue detail still lives under /issues/:key; highlight Projects (project → issue).
   if (pathname.startsWith('/issues')) return 'projects'

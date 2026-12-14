@@ -1,10 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Navigate, useLocation, useNavigate } from 'react-router-dom'
-import { Banner, Button, Input, Typography } from '@douyinfe/semi-ui-19'
+import { Banner, Input } from '@douyinfe/semi-ui-19'
 import { auth as authApi } from '../api'
 import { isFnOSApp } from '../api/client'
 import { doLogin, useAuth } from '../auth'
 import { useT, type MessageKey } from '../i18n'
+import { publicAsset } from '../lib/publicAsset'
 import { UiChromeStrip } from '../components/UiChromeStrip'
 
 // The OAuth callback bounces back here with ?oauth_error=<code>.
@@ -80,18 +81,7 @@ export function LoginPage() {
   const errorText = errorKey ? t(errorKey) : errorRaw
 
   return (
-    <div
-      style={{
-        minHeight: '100%',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding:
-          'max(24px, env(safe-area-inset-top, 0px)) max(24px, env(safe-area-inset-right, 0px)) max(24px, env(safe-area-inset-bottom, 0px)) max(24px, env(safe-area-inset-left, 0px))',
-        background: 'var(--semi-color-bg-0)',
-        position: 'relative',
-      }}
-    >
+    <div className="rp-login" style={{ position: 'relative' }}>
       <div
         style={{
           position: 'absolute',
@@ -104,21 +94,20 @@ export function LoginPage() {
       >
         <UiChromeStrip compact feedbackPage={false} />
       </div>
-      <div style={{ width: '100%', maxWidth: 360 }}>
-        <Typography.Title heading={2} style={{ textAlign: 'center', margin: 0 }}>
+      <div className="rp-login-form">
+        <img className="login-stack" src={publicAsset('run-stack.svg')} alt="" />
+        <h1>
+          <img src={publicAsset('favicon.svg')} width="32" height="32" alt="" />
           Roundpen
-        </Typography.Title>
-        <Typography.Text
-          type="tertiary"
-          style={{ display: 'block', textAlign: 'center', marginBottom: 24 }}
-        >
-          {t('login.subtitle')}
+        </h1>
+        <p>
+          {t('login.tagline')}
           {appVersion ? (
             <>
               <br />
               <span
                 style={{
-                  fontFamily: 'var(--semi-font-family-code)',
+                  fontFamily: 'var(--mono)',
                   fontSize: 12,
                   opacity: 0.85,
                 }}
@@ -127,55 +116,38 @@ export function LoginPage() {
               </span>
             </>
           ) : null}
-        </Typography.Text>
+        </p>
         {fnosGateway && (
           <Banner
             fullMode={false}
             type="info"
             closeIcon={null}
-            style={{ marginBottom: 16 }}
+            style={{ marginBottom: 8 }}
             description={t('login.fnosDirectHint')}
           />
         )}
-        <form
-          onSubmit={(e) => void onSubmit(e)}
-          style={{ display: 'flex', flexDirection: 'column', gap: 16 }}
-        >
-          <div>
-            <Typography.Text
-              type="tertiary"
-              size="small"
-              style={{ display: 'block', marginBottom: 4 }}
-            >
-              {t('login.userLabel')}
-            </Typography.Text>
-            <Input
-              value={user}
-              onChange={setUser}
-              autoComplete="username"
-              autoCapitalize="none"
-              autoCorrect="off"
-              aria-label={t('login.userLabel')}
-              required
-            />
-          </div>
-          <div>
-            <Typography.Text
-              type="tertiary"
-              size="small"
-              style={{ display: 'block', marginBottom: 4 }}
-            >
-              {t('login.passwordLabel')}
-            </Typography.Text>
-            <Input
-              mode="password"
-              value={password}
-              onChange={setPassword}
-              autoComplete="current-password"
-              aria-label={t('login.passwordLabel')}
-              required
-            />
-          </div>
+        <form onSubmit={(e) => void onSubmit(e)}>
+          <label htmlFor="login-user">{t('login.userLabel')}</label>
+          <Input
+            id="login-user"
+            size="large"
+            value={user}
+            onChange={setUser}
+            required
+            autoComplete="username"
+            autoCapitalize="none"
+            autoCorrect="off"
+          />
+          <label htmlFor="login-password">{t('login.passwordLabel')}</label>
+          <Input
+            id="login-password"
+            size="large"
+            mode="password"
+            value={password}
+            onChange={setPassword}
+            autoComplete="current-password"
+            required
+          />
           {errorText && (
             <div role="alert">
               <Banner
@@ -186,15 +158,10 @@ export function LoginPage() {
               />
             </div>
           )}
-          <Button
-            htmlType="submit"
-            theme="solid"
-            type="primary"
-            block
-            loading={busy}
-          >
+          <button className="rp-primary" type="submit" disabled={busy}>
             {t('login.submit')}
-          </Button>
+            {busy ? '…' : ''}
+          </button>
         </form>
       </div>
     </div>
