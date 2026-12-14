@@ -118,7 +118,7 @@ function Session({ id }: { id: string }) {
     setParams({ run: String((current?.number ?? 0) + 1) })
   }
   const composer = (
-    <RunComposer draft={draft} change={setDraft} submit={submit} repository={repository} setRepository={setRepository}
+    <RunComposer sessionId={id} draft={draft} change={setDraft} submit={submit} repository={repository} setRepository={setRepository}
       connected={wsOpen} auto={live.autoMode} toggleAuto={live.toggleAuto}
       busy={busy} queued={queued} shell={assistant?.capabilities?.shell}
       runs={run ? undefined : runs}

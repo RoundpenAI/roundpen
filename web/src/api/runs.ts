@@ -36,7 +36,20 @@ export type StoredRun = {
 
 export type RunResult = { run: StoredRun; messages: AgentMessage[] }
 
+export type WorkspaceRepo = { path: string; origin?: string }
+
+const repositoriesUrl = (sessionId: string) =>
+  '/v1/agent-sessions/' + encodeURIComponent(sessionId) + '/repositories'
+
 export const runsApi = {
+  repositories: (sessionId: string, signal: AbortSignal) =>
+    api<{ repos: WorkspaceRepo[] }>(repositoriesUrl(sessionId), { signal }),
+  clone: (sessionId: string, host: string, fullName: string, signal: AbortSignal) =>
+    api<{ path: string }>(repositoriesUrl(sessionId), {
+      method: 'POST',
+      body: JSON.stringify({ host, fullName }),
+      signal,
+    }),
   list: (q: string, status: string, before = '', signal?: AbortSignal) =>
     api<{ runs: StoredRun[]; next: string }>(
       '/v1/runs?' + new URLSearchParams({ q, status, before }),

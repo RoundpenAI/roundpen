@@ -31,4 +31,4 @@ service_port          = 9527
 checkport             = true
 ctl_stop              = true
 disable_authorization_path = false
-changelog             = 会话优先展示提问和回答，执行记录与 Git 差异按需展开，审批和失败状态保持可见。复制回答时不再附带执行日志。
+changelog             = 开始 Run 时可搜索并选择工作区、GitHub、GitLab 和 Gitea 仓库。已有本地副本可直接使用，尚未连接时可从选择器前往配置。

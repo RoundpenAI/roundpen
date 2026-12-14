@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/RoundpenAI/roundpen/internal/api/auth"
 	"github.com/RoundpenAI/roundpen/internal/httpx"
@@ -39,6 +38,7 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/me/git-credentials", h.list)
 	mux.HandleFunc("PUT /v1/me/git-credentials", h.upsert)
 	mux.HandleFunc("DELETE /v1/me/git-credentials/{id}", h.delete)
+	mux.HandleFunc("GET /v1/me/git-hosts", h.listHosts)
 	mux.HandleFunc("GET /v1/me/git-repos", h.listRepos)
 }
 
@@ -62,59 +62,58 @@ func (h *Handler) mergedCreds(ctx context.Context, userID string) ([]Cred, error
 	return MergeCreds(pats, idents), nil
 }
 
-func (h *Handler) githubToken(ctx context.Context, userID string) string {
-	creds, err := h.mergedCreds(ctx, userID)
-	if err != nil {
-		return ""
-	}
-	for _, c := range creds {
-		if strings.TrimSpace(c.Token) == "" {
-			continue
-		}
-		if c.Provider == ProviderGitHub || c.Host == "github.com" {
-			return c.Token
-		}
-	}
-	return ""
-}
-
-// listRepos returns remote repositories for a connected git host (GitHub first).
-func (h *Handler) listRepos(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) repoCreds(w http.ResponseWriter, r *http.Request) ([]Cred, bool) {
+	w.Header().Set("Cache-Control", "private, no-store")
 	user := auth.GetUser(r.Context())
 	if user == nil {
 		httpx.WriteErr(w, http.StatusUnauthorized, "unauthorized")
-		return
+		return nil, false
 	}
-	host := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("host")))
-	if host == "" {
-		host = "github.com"
-	}
-	if host != "github.com" {
-		httpx.WriteErr(w, http.StatusBadRequest, "only github.com is supported for repo listing")
-		return
-	}
-	token := h.githubToken(r.Context(), user.Username)
-	if token == "" {
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{
-			"connected": false,
-			"repos":     []vcs.RemoteRepo{},
-		})
-		return
-	}
-	client := h.HTTP
-	if client == nil {
-		client = &http.Client{Timeout: 30 * time.Second}
-	}
-	repos, err := vcs.ListGitHubRepos(r.Context(), client, token)
+	creds, err := h.mergedCreds(r.Context(), user.Username)
 	if err != nil {
-		httpx.WriteErr(w, http.StatusBadGateway, err.Error())
+		httpx.WriteErrOrInternal(w, r, err, nil)
+		return nil, false
+	}
+	return creds, true
+}
+
+func (h *Handler) listHosts(w http.ResponseWriter, r *http.Request) {
+	creds, ok := h.repoCreds(w, r)
+	if !ok {
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"connected": true,
-		"host":      host,
-		"repos":     repos,
-	})
+	hosts := make([]RepoHost, 0, len(creds))
+	for _, c := range creds {
+		if host, ok := c.RepoHost(); ok {
+			hosts = append(hosts, host)
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"hosts": hosts})
+}
+
+func (h *Handler) listRepos(w http.ResponseWriter, r *http.Request) {
+	creds, ok := h.repoCreds(w, r)
+	if !ok {
+		return
+	}
+	host := credKey(r.URL.Query().Get("host"))
+	if host == "" {
+		host = "github.com" // existing Project picker
+	}
+	for _, c := range creds {
+		source, ok := c.RepoHost()
+		if !ok || source.Host != host {
+			continue
+		}
+		repos, err := vcs.ListRepos(r.Context(), h.HTTP, vcs.Kind(source.Provider), source.Host, c.Token, c.ID != "")
+		if err != nil {
+			httpx.WriteErr(w, http.StatusBadGateway, "could not list repositories for this connection")
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"connected": true, "host": host, "repos": repos})
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"connected": false, "repos": []vcs.RemoteRepo{}})
 }
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {

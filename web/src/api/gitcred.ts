@@ -11,6 +11,11 @@ export type GitCredential = {
   hasToken: boolean
 }
 
+export type GitHost = {
+  host: string
+  provider: 'github' | 'gitlab' | 'gitea'
+}
+
 export type GitRemoteRepo = {
   fullName: string
   name: string
@@ -38,8 +43,11 @@ export const gitCredentials = {
     }),
   remove: (id: string) =>
     api<void>(`/v1/me/git-credentials/${id}`, { method: 'DELETE' }),
-  listRepos: (host?: string) =>
+  listHosts: (signal?: AbortSignal) =>
+    api<{ hosts: GitHost[] }>('/v1/me/git-hosts', { signal }),
+  listRepos: (host?: string, signal?: AbortSignal) =>
     api<{ connected: boolean; host?: string; repos: GitRemoteRepo[] }>(
       `/v1/me/git-repos${host ? `?host=${encodeURIComponent(host)}` : ''}`,
+      { signal },
     ),
 }

@@ -224,6 +224,7 @@ test('select a repository, follow a stable ID, and retry with the original conte
   })
   await page.getByLabel('任务描述').fill(stored.prompt)
   await page.getByRole('button', { name: /跟踪本次/ }).click()
+  await page.getByRole('button', { name: '手动输入路径' }).click()
   const repo = page.getByLabel('Git 仓库相对路径')
   await repo.fill('../outside')
   await expect(page.getByRole('button', { name: '开始 Run' })).toBeDisabled()
@@ -291,12 +292,13 @@ test('a rejected submission restores the draft without inventing a Run', async (
   })
   await page.getByLabel('任务描述').fill('检查改动')
   await page.getByRole('button', { name: /跟踪本次/ }).click()
+  await page.getByRole('button', { name: '手动输入路径' }).click()
   await page.getByLabel('Git 仓库相对路径').fill('app')
   await page.getByRole('button', { name: '开始 Run' }).click()
   await expect(page.getByText('Workspace busy')).toBeVisible()
   await expect(page).toHaveURL(session)
   await expect(page.getByLabel('任务描述')).toHaveValue('检查改动')
-  await expect(page.getByLabel('Git 仓库相对路径')).toHaveValue('app')
+  await expect(page.getByRole('button', { name: '/workspace/app' })).toBeVisible()
   await expect(page.locator('.run-row')).toHaveCount(2)
 })
 
@@ -372,4 +374,92 @@ test('late errors stay behind the failed run disclosure when switching runs', as
   await page.getByText('查找最新文档').click()
   await expect(page.getByText('见 README')).toBeVisible()
   await expect(page.getByText('internal diagnostic')).toHaveCount(0)
+})
+
+const localRepos = '**/v1/agent-sessions/sess-seed/repositories'
+
+test('offer Git connections without blocking a local workspace root', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 740 })
+  await page.route('**/v1/me/git-hosts', r => r.fulfill({ json: { hosts: [] } }))
+  await page.route(localRepos, r => r.fulfill({ json: { repos: [{ path: '.' }, { path: 'projects/demo' }] } }))
+  const sent: ChatActionFrame[] = []
+  await openRuns(page, f => { if (f.type === 'prompt') sent.push(f) })
+  await page.getByLabel('任务描述').fill('检查这个仓库')
+  await page.getByRole('button', { name: /跟踪本次/ }).click()
+  await expect(page.getByRole('button', { name: '开始 Run' })).toBeDisabled()
+  await expect(page.getByRole('link', { name: '连接 GitHub 或 GitLab' })).toHaveAttribute('href', '/settings/apps')
+  await expect(page.getByRole('button', { name: 'projects/demo' })).toBeVisible()
+  expect(await page.locator('.repo-picker').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await page.getByRole('button', { name: '工作区根目录 /workspace' }).click()
+  await page.getByRole('button', { name: '开始 Run' }).click()
+  await expect.poll(() => sent[0]?.repository).toBe('.')
+})
+
+test('filter connected repositories, reuse a checkout and clone a nested GitLab project', async ({ page }) => {
+  const clones: unknown[] = []
+  await page.route(localRepos, r => {
+    if (r.request().method() === 'GET') return r.fulfill({ json: { repos: [
+      { path: 'existing app', origin: 'https://github.com/example/app' },
+      { path: 'another', origin: 'https://github.com/example/app' },
+    ] } })
+    clones.push(r.request().postDataJSON())
+    if (clones.length === 1) return r.fulfill({ status: 409, json: { error: 'conflict' } })
+    return r.fulfill({ json: { path: 'repos/gitlab.com/team/tools/demo' } })
+  })
+  await page.route('**/v1/me/git-hosts', r => r.fulfill({ json: { hosts: [
+    { provider: 'github', host: 'github.com' }, { provider: 'gitlab', host: 'gitlab.com' },
+    { provider: 'gitea', host: 'git.example.com' },
+  ] } }))
+  await page.route('**/v1/me/git-repos?host=*', r => {
+    const host = new URL(r.request().url()).searchParams.get('host')
+    if (host === 'git.example.com') return r.fulfill({ status: 502, json: {} })
+    const fullName = host === 'github.com' ? 'example/app' : 'team/tools/demo'
+    return r.fulfill({ json: { host, connected: true, repos: [{ fullName }] } })
+  })
+  const sent: ChatActionFrame[] = []
+  await openRuns(page, f => { if (f.type === 'prompt') sent.push(f) })
+  await page.getByLabel('任务描述').fill('检查这个仓库')
+  await page.getByRole('button', { name: /跟踪本次/ }).click()
+  await expect(page.getByText(/无法读取远程仓库/)).toBeVisible()
+  await page.getByRole('button', { name: /example\/app.*existing app.*使用本地副本/ }).click()
+  expect(clones).toHaveLength(0)
+  await page.getByRole('button', { name: '/workspace/existing app' }).click()
+  await page.getByLabel('仓库来源').selectOption('gitlab.com')
+  await expect(page.getByRole('button', { name: 'another', exact: true })).toHaveCount(0)
+  await page.getByLabel('搜索仓库名称或路径').fill('TOOLS')
+  await expect(page.getByRole('button', { name: /example\/app/ })).toHaveCount(0)
+  const clone = page.getByRole('button', { name: /team\/tools\/demo.*克隆到工作区/ })
+  await clone.click()
+  await expect(page.getByRole('alert')).toContainText('目标目录已被占用')
+  await expect(page.getByRole('button', { name: '开始 Run' })).toBeDisabled()
+  await clone.click()
+  await expect(page.getByRole('button', { name: '/workspace/repos/gitlab.com/team/tools/demo' })).toBeVisible()
+  expect(clones).toEqual(Array(2).fill({ host: 'gitlab.com', fullName: 'team/tools/demo' }))
+  expect(sent).toHaveLength(0)
+  await page.getByLabel('任务描述').press('Control+Enter')
+  await expect.poll(() => sent[0]?.repository).toBe('repos/gitlab.com/team/tools/demo')
+})
+
+test('returning from connection settings refreshes repositories and keeps the draft', async ({ page }) => {
+  let connected = false
+  await page.route('**/v1/me/git-hosts', r => r.fulfill({
+    json: { hosts: connected ? [{ provider: 'github', host: 'github.com' }] : [] },
+  }))
+  await page.route('**/v1/me/git-repos?host=github.com', r => r.fulfill({
+    json: { connected: true, repos: [{ fullName: 'example/connected' }] },
+  }))
+  await page.route(localRepos, r => r.fulfill({ json: { repos: [] } }))
+  await openRuns(page)
+  await page.getByLabel('任务描述').fill('新任务')
+  await page.getByRole('button', { name: /跟踪本次/ }).click()
+  const popup = page.waitForEvent('popup')
+  await page.getByRole('link', { name: '连接 GitHub 或 GitLab' }).click()
+  const settings = await popup
+  await expect(settings).toHaveURL(/\/settings\/apps$/)
+  connected = true
+  await settings.close()
+  await page.bringToFront()
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(page.getByRole('button', { name: /example\/connected/ })).toBeVisible()
+  await expect(page.getByLabel('任务描述')).toHaveValue('新任务')
 })

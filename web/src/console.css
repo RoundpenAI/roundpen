@@ -578,7 +578,32 @@ body[theme-mode=dark] {
 .run-repo label { gap: 4px; font: 13px var(--mono); color: var(--muted); }
 .run-repo input { padding: 4px; background: var(--panel); border-radius: 4px; border: 1px solid var(--outline); color: var(--ink); font: inherit; }
 .run-repo input:focus, .git-actions input:focus { outline: 1px solid var(--accent); }
-.run-repo small { margin-top: 5px; }
+.run-repo small { display: block; margin-top: 4px; color: var(--muted); }
+.run-repo .repo-selected { max-width: 100%; padding: 2px 0; font: 13px var(--mono); color: var(--ink); }
+.repo-selected .semi-icon { flex: none; color: var(--accent); }
+.run-repo.repo-picker { padding: 0; border: 1px solid var(--line); background: var(--panel); overflow: hidden; }
+.repo-search, .repo-picker h3, .repo-footer { display: flex; align-items: center; gap: 7px; }
+.repo-search { padding: 3px 6px 3px 12px; color: var(--muted); border-bottom: 1px solid var(--line); }
+.repo-search input { font: 14px var(--font); border: 0; }
+.repo-search input:focus { outline: none; }
+.repo-search select { max-width: 34%; padding: 4px; font: 12px var(--font); border-radius: 5px; border: 1px solid var(--line); background: var(--panel); color: var(--body); }
+.run-composer:has(.run-repo) .rp-primary:disabled { opacity: .5; }
+.repo-search:focus-within { border-bottom-color: var(--accent); }
+.repo-options { max-height: min(31vh, 260px); overflow-y: auto; overscroll-behavior: contain; padding: 2px 5px 6px; }
+.repo-picker h3, .repo-picker p { margin: 0; font: 12px/1.5 var(--font); color: var(--muted); overflow-wrap: anywhere; padding: 5px 8px; }
+.repo-picker h3 { font-weight: 600; margin-top: 3px; }
+.repo-picker .repo-choice { width: 100%; justify-content: space-between; white-space: normal; text-align: left; padding: 6px 10px 6px 28px; }
+.repo-choice span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.repo-choice span + span { flex: none; font-size: 12px; color: var(--muted); }
+.repo-choice:hover span + span { color: var(--accent); }
+.repo-options p { padding-left: 29px; }
+.repo-picker p[role] { padding: 7px 13px; background: var(--inset); }
+.repo-picker p[role=alert] { color: var(--bad); }
+.repo-footer { flex-wrap: wrap; justify-content: space-between; padding: 3px 5px; border-top: 1px solid var(--line); background: var(--rail); gap: 0; }
+.repo-footer .rp-link { padding: 4px 7px; font-size: 12px; }
+.repo-footer a.rp-link { color: var(--accent); }
+.run-dock:has(.repo-picker) { max-height: 72%; }
+.run-dock .repo-options { max-height: min(25vh, 220px); }
 .run-repo:has(input[aria-invalid=true]) small, .git-report p[role=alert] { color: var(--bad); }
 .run-meta, .run-followups, .git-buttons, .git-report h3 { flex-wrap: wrap; overflow-wrap: anywhere; }
 .run-status.is-interrupted, .git-report p.run-warning { color: var(--warn); }

@@ -2,9 +2,10 @@ import { useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import {
   IconAlertCircle, IconArrowUp, IconBranch, IconCheckList,
-  IconChevronRight, IconClock, IconCode, IconFolder, IconHistory, IconPlay,
+  IconChevronDown, IconChevronRight, IconClock, IconCode, IconFolder, IconHistory, IconPlay,
   IconPlus, IconSearch, IconShieldStroked, IconStop, IconTerminal, IconTickCircle,
 } from '@douyinfe/semi-icons'
+import { RunRepoPicker } from './RunRepoPicker'
 import { useT } from '../i18n'
 import { publicAsset } from '../lib/publicAsset'
 import { runPrompt, type Run, type RunState } from '../lib/runs'
@@ -102,6 +103,7 @@ const starters = [
 ] as const
 
 type ComposerProps = {
+  sessionId: string
   draft: string
   change: (value: string) => void
   submit: (text: string) => void
@@ -143,12 +145,8 @@ export function RunComposer(props: ComposerProps) {
             }
           }} />
         {repository !== null && (
-          <div className="run-repo">
-            <label><IconBranch />/workspace/<input aria-label={t('run.repo')} value={repository}
-              placeholder={t('run.repo')} disabled={locked} autoFocus onFocus={e => e.target.select()}
-              aria-invalid={!valid} onChange={e => setRepository(e.target.value)} /></label>
-            <small>{t(valid ? 'run.repoHint' : 'run.repoInvalid')}</small>
-          </div>
+          <RunRepoPicker sessionId={props.sessionId} value={repository} onChange={setRepository}
+            valid={valid} locked={locked} />
         )}
         <div className="run-composer-actions">
           <Link to="/workspace" state={{ fromComposer: location.pathname + location.search }} title={t('run.workspace')} aria-label={t('run.workspace')} className="rp-link run-path">
@@ -157,8 +155,8 @@ export function RunComposer(props: ComposerProps) {
           {shell !== false && (
             <button className="rp-link run-track" title={t('run.track')} aria-label={t('run.track')}
               aria-pressed={repository !== null} disabled={locked}
-              onClick={() => setRepository(repository === null ? '.' : null)}>
-              <IconBranch />Git
+              onClick={() => setRepository(repository === null ? '' : null)}>
+              <IconBranch />Git{repository === null && <IconChevronDown size="small" />}
             </button>
           )}
           <button className="rp-link run-policy" title={hint} aria-pressed={auto} disabled={!connected || locked}
