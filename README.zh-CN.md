@@ -1,100 +1,77 @@
 # Roundpen
 
-[English](README.md)
+[English](README.md) · [飞牛安装](deploy/fnos/README.md) · [Docker Compose](deploy/compose/README.md) · [下载发行包](https://github.com/RoundpenAI/roundpen/releases)
 
-**跑在 NAS / 小服务器上的常驻 AI 助手。** 装一次就长期在线：对话、在 Docker 沙箱里干活、浏览网页、跟进事项，还能按日程自己醒来——不必一直盯着聊天窗口。Go 单二进制 `roundpend`，内嵌 Web 控制台；可用 [Docker Compose](deploy/compose/README.md) 或 [飞牛 fnOS](deploy/fnos/README.md) 安装。
+Roundpen 是运行在 NAS 或自有服务器上的 AI 工作台。你可以在浏览器里把一个 Git 仓库交给助手，说明目标，等它改完再检查文件差异、执行的命令和测试结果。需要定期做的事，可以交给常驻任务。
 
-数据和密钥留在你装的那台机器上。需要时接自己的 LLM Key；装好就有内置免费模型，不用先填 Key 也能开聊。
+> 例如，选中一个 Go 后端和 Node.js 前端共存的仓库，只为 `web/` 准备环境，然后发起任务
+>
+> “修复登录页在手机上横向溢出的问题。只改前端，补一条窄屏回归测试，告诉我怎样复现和验证。”
 
-## 现在能做什么
+## 第一次使用
 
-- **多助手** — 各自设定、会话、技能与能力授权
-- **隔离的 Agent + Browser** — 代码与 shell 在 Docker Agent 沙箱里跑；浏览用托管浏览器（或自备 CDP）
-- **项目** — 绑定仓库，Coordinator 协调多个 Worker 做较大的活
-- **事项与常驻任务** — 一次性议题，加上不用盯着对话框也会到点执行的常驻任务
-- **家庭 NAS 场景包** — 相册 / 文件 / 媒资助手，目录授权与下载后端
-- **LLM 网关** — 安装即有 FREE；需要更强模型时接 OpenAI / Anthropic 兼容上游
-- **Web 控制台** — 日常操作面，由 `roundpend` 嵌入提供
-- **连接器** — Git / OAuth、MCP、IM 频道、网页搜索等，在设置里接
+### 飞牛 fnOS
 
-## 跑起来
+从[发行页](https://github.com/RoundpenAI/roundpen/releases)下载适合设备的 `fnos-x86.fpk` 或 `fnos-arm.fpk`，在应用中心手动安装 **AI助手**。从飞牛桌面打开即可使用当前账号，飞牛管理员可以管理全局服务。代码执行和托管浏览器需要 Docker，首次拉取镜像可能需要几分钟。
 
-### Docker Compose（推荐）
+通过 `http://NAS地址:9527` 直连时，使用独立的 `admin` 账号。首次生成的密码保存在应用数据目录 `var/data/bootstrap-admin-credentials.txt`。详见[飞牛部署与升级](deploy/fnos/README.md)。
 
-不用本机装 Node / Go，控制台已打进镜像：
+### Docker Compose
+
+需要 Docker 和 Compose。在全新检出的仓库根目录运行以下命令。如果已有 `.env`，请保留现有配置，确认已设置 `POSTGRES_PASSWORD`。
 
 ```bash
 cp .env.compose.example .env
 echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)" >> .env
 docker compose up -d --build
-# 打开 http://127.0.0.1:9527
-# 首次 admin 密码：docker compose logs roundpend | head
+docker compose exec roundpend cat /data/bootstrap-admin-credentials.txt
 ```
 
-细节见 [deploy/compose/README.md](deploy/compose/README.md)。
+等待服务启动后，打开 [http://127.0.0.1:9527](http://127.0.0.1:9527)，使用 `admin` 和凭据文件中的初始密码登录。Compose 会构建并嵌入控制台，同时启动 PostgreSQL。控制服务通过宿主机 Docker 套接字创建开发和浏览器容器，请只向可信用户开放管理权限。
 
-### 飞牛 fnOS
+## 从选仓库到检查改动
 
-装 `.fpk`，见 [deploy/fnos/README.md](deploy/fnos/README.md)。飞牛登录后可直接用内置免费模型（每台设备累计 100 次会话）；额度用尽再到 **系统管理 → LLM 网关** 填自己的 Key。
+1. **选助手。** 创建或选择已开启代码能力的助手，在 Run 输入框写下目标和验收条件。
+2. **选仓库。** 点击 **Git**，搜索工作区已有仓库，或从已连接的 GitHub、GitLab、Gitea 选择远程仓库。已有副本可以直接复用。首次连接可从列表进入 **个人设置 → 连接应用**，返回后保留草稿。
+3. **准备工具。** 打开 **开发环境** 查看各目录的版本要求、依据文件和可用空间。勾选需要的目录，点击 **准备所选环境**。精简镜像首次使用会提示下载检测工具。读代码、做评审时可跳过。
+4. **运行和复核。** 点击 **开始 Run**。结束后查看回答、命令结果和 Git 差异。差异包含本次产生且未被忽略的新文件，运行时请避免并发修改同一仓库。确认后可在本地分支提交并准备 PR 文案，推送与发布由你决定。
 
-### 本机开发
+### 按需准备开发环境
+
+| 工具 | 常用判断依据 |
+| --- | --- |
+| Python | `.python-version`、`pyproject.toml`、`uv.lock`、`requirements.txt` |
+| Node.js 及 npm、pnpm、Yarn | `.nvmrc`、`.node-version`、`package.json`、锁文件 |
+| Go | `go.work`、`go.mod` 中的 `go` 和 `toolchain` |
+| Rust | `rust-toolchain.toml`、`rust-toolchain`、`Cargo.toml`、`Cargo.lock` |
+
+没有声明文件的 Git 项目可以手选语言。检查阶段只读取项目声明、探测已有工具。准备阶段安装工具链，并将 Python 虚拟环境放在仓库外。依赖安装命令会单独列出，项目脚本留给后续任务按授权执行。新建的开发容器按用户持久缓存，旧容器若只有临时缓存，界面会提示。
+
+飞牛默认优先国内镜像，其他安装方式默认使用官方源。管理员可设置 `ROUNDPEN_DEV_MIRROR` 为 `cn`、`official` 或 `offline` 并重启服务。禁止联网时仅复用已有工具。容器镜像拉取由 `ROUNDPEN_IMAGE_MIRRORS` 单独控制。详见[镜像来源和适用范围](docs/development-environments.md)。
+
+## 日常使用与管理
+
+| 想做的事 | 入口 |
+| --- | --- |
+| 回看一次失败的运行，继续修复 | Runs 历史、任务详情和重试 |
+| 把工作区文件加入任务 | 文件 → 加入会话草稿 |
+| 每周汇总项目进度、跟进待办 | 助手的常驻任务、事项和项目 |
+| 连接代码平台、办公应用或 MCP 服务 | 个人设置 → 连接应用 |
+| 选择自己常用的模型和工具 | 个人设置 → 模型与工具偏好 |
+| 配置 OpenAI 或 Anthropic 兼容服务、搜索、浏览器和代理 | 系统管理 → 对应服务 |
+
+内置 FREE 云端模型提供有限体验额度。也可以在 **系统管理 → 模型服务** 接入自己的服务。工作区和运行记录由部署实例保存。使用外部模型、搜索、连接应用或下载源时，相关请求会发往对应服务。请按任务需要授予文件、终端和网络权限。
+
+## 参与开发
 
 ```bash
-make setup && make dev
-# API :19001 · Vite 控制台 http://127.0.0.1:19000/
+make setup
+make dev-check
+make dev
 ```
 
-环境变量见 [.env.example](.env.example) / [.env.compose.example](.env.compose.example)。
+开发控制台位于 [http://127.0.0.1:19000](http://127.0.0.1:19000)，API 监听 `19001`。使用 `make test` 运行 Go 测试，`make build` 构建包含 Web 控制台的 `roundpend`。
 
-## 装好后你会用到的
+[配置示例](.env.example) · [代码结构](docs/architecture/project-layout.md) · [工作区](docs/workspace-layout.md) · [浏览器](docs/architecture/browser-env.md) · [权限与隔离](docs/security.md) · [登录](docs/auth.md) · [连接器](docs/connectors.md) · [技能](docs/skills.md)
 
-| 你想做的事 | 去哪 |
-| --- | --- |
-| 对话、建助手 | 控制台 `/a` |
-| 免费模型 / 自己的 API Key | **系统管理 → LLM 网关** |
-| 换 Agent 镜像 | **系统管理 → 通用**（或 `ROUNDPEN_AGENT_IMAGE`） |
-| 个人 Git / 关联账号 | **设置** |
-| 事项 / 常驻任务 / 项目 | `/issues`、助手详情、`/projects` |
-
-Agent、Browser 都跑在 Docker 里。首次用会拉：
-
-- Agent：`ghcr.io/roundpenai/code-agent:0.1.0`（可用 `ROUNDPEN_AGENT_IMAGE` 或 `docker load`）
-- Browser：`ghcr.io/browserless/chrome:v2.56.7`（可用 `ROUNDPEN_BROWSER_IMAGE`；安装/启动时后台预拉）
-
-`ghcr.io` 拉不动时会自动试国内代理镜像（见 `ROUNDPEN_IMAGE_MIRRORS`），成功后打回原 tag。离线或内网也可 `docker load`，不必本机留 Dockerfile。
-
-## 二进制
-
-| 命令 | 用途 |
-| --- | --- |
-| `roundpend` | 控制面（嵌入 Web UI） |
-
-会读**当前工作目录**的 `.env`；已有环境变量优先。systemd 可用 `EnvironmentFile=`。
-
-## 我们往哪走
-
-Roundpen 定位为能扛事的**个人 / 家用服务器 AI 工作台**：
-
-- 常驻任务与 proactive 摘要，控制台关掉也继续干活
-- 更深的家用 / NAS 集成（目录授权、场景包助手、本机下载器）
-- 可分段续跑的长时间任务，以及更强的项目协调
-- 更远期：可选的桌面 / 手机虚拟机槽位（QEMU），给需要完整 GUI 的 Agent 用
-
-北极星不变：**能干的助手，跑在你控制的基础设施上**，而不是按分钟租的云。
-
-## 更多文档
-
-| 文档 | 内容 |
-| --- | --- |
-| [docs/architecture/project-layout.md](docs/architecture/project-layout.md) | 仓库结构 |
-| [docs/architecture/browser-env.md](docs/architecture/browser-env.md) | Browser 来源（托管 / 局域网 / 云 / 本机 Chrome） |
-| [docs/workspace-layout.md](docs/workspace-layout.md) | 工作区目录 |
-| [docs/security.md](docs/security.md) | 隔离与策略 |
-| [docs/auth.md](docs/auth.md) | 登录与 OAuth |
-| [docs/free-llm-token.md](docs/free-llm-token.md) | 内置 FREE 模型的安装身份与限频 |
-| [docs/connectors.md](docs/connectors.md) / [docs/mcp-connectors.md](docs/mcp-connectors.md) | Google / MCP 连接器 |
-| [docs/skills.md](docs/skills.md) | 可复用技能工作流 |
-
-## License
-
-Apache License 2.0，见 [LICENSE](LICENSE)。
+按 [Apache License 2.0](LICENSE) 发布。

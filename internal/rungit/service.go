@@ -20,7 +20,8 @@ import (
 )
 
 type Service struct {
-	Slots interface {
+	DevMirror string
+	Slots     interface {
 		EnsureAgent(context.Context, string) (*sandbox.Sandbox, error)
 	}
 	Exec interface {

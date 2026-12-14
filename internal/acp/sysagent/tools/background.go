@@ -244,7 +244,7 @@ func (b *AgentBinder) startBackground(ctx context.Context, actor Actor, command,
 		return "", err
 	}
 	res, err := b.execRequest(ctx, sbID, bgScript(bgLaunchScript, id), WorkspaceRoot, map[string]string{
-		"ROUNDPEN_BG_CMD":     command,
+		"ROUNDPEN_BG_CMD":     b.shellCommand(command),
 		"ROUNDPEN_BG_WORKDIR": b.bgWorkdir(workdir),
 	}, bgLaunchTimeout)
 	if err != nil {

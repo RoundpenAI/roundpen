@@ -41,7 +41,38 @@ export type WorkspaceRepo = { path: string; origin?: string }
 const repositoriesUrl = (sessionId: string) =>
   '/v1/agent-sessions/' + encodeURIComponent(sessionId) + '/repositories'
 
+export type DevTool = {
+  id: string
+  required: string
+  source: string
+  version?: string
+  status: 'ready' | 'cached' | 'missing' | 'conflict'
+  error?: string
+}
+
+export type DevProject = { path: string; tools: DevTool[]; dependencies?: string[] }
+export type DevReport = {
+  revision: string
+  projects: DevProject[]
+  bootstrap?: boolean
+  partial?: boolean
+  offline: boolean
+  persistent: boolean
+  mirror: 'cn' | 'official' | 'offline'
+  freeMB: number
+  error?: string
+}
+
+const developmentUrl = (session: string) =>
+  '/v1/agent-sessions/' + encodeURIComponent(session) + '/development'
+
 export const runsApi = {
+  inspect: (session: string, repository: string, template: string, signal: AbortSignal) =>
+    api<DevReport>(developmentUrl(session) + '?' + new URLSearchParams({ repository, template }), { signal }),
+  prepare: (session: string, body: {
+    repository: string; template: string; revision: string; projects: string[]; bootstrap?: boolean
+  }, signal: AbortSignal) =>
+    api<DevReport>(developmentUrl(session), { method: 'POST', body: JSON.stringify(body), signal }),
   repositories: (sessionId: string, signal: AbortSignal) =>
     api<{ repos: WorkspaceRepo[] }>(repositoriesUrl(sessionId), { signal }),
   clone: (sessionId: string, host: string, fullName: string, signal: AbortSignal) =>

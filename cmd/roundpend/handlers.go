@@ -652,6 +652,7 @@ func newAgentAPI(cfg *config.Config, db *storage.DB, logger *slog.Logger, agentS
 		LLMEnv:         llmEnvFor(items, publicURL),
 		UserVirtualKey: userVKey,
 		RunGit: &rungit.Service{
+			DevMirror: cfg.DevMirror,
 			Slots:     envSvc,
 			Exec:      mgr,
 			Policy:    runGitPolicy(agentStore, assistants),

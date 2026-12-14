@@ -81,6 +81,7 @@ do_start() {
     fi
     export ROUNDPEN_IM_ENABLED="${ROUNDPEN_IM_ENABLED:-true}"
     export ROUNDPEN_IM_DATA_DIR="${ROUNDPEN_IM_DATA_DIR:-${TRIM_PKGVAR}/data/im}"
+    export ROUNDPEN_DEV_MIRROR="${ROUNDPEN_DEV_MIRROR:-cn}"
     export ROUNDPEN_AGENT_IMAGE="${ROUNDPEN_AGENT_IMAGE:-ghcr.io/roundpenai/code-agent:0.1.0}"
     export ROUNDPEN_DEFAULT_IMAGE="${ROUNDPEN_DEFAULT_IMAGE:-ghcr.io/roundpenai/code-agent:0.1.0}"
     export ROUNDPEN_BROWSER_IMAGE="${ROUNDPEN_BROWSER_IMAGE:-ghcr.io/browserless/chrome:v2.56.7}"
@@ -116,6 +117,7 @@ do_start() {
         fi
         echo "ROUNDPEN_IM_ENABLED=${ROUNDPEN_IM_ENABLED}"
         echo "ROUNDPEN_IM_DATA_DIR=${ROUNDPEN_IM_DATA_DIR}"
+        echo "ROUNDPEN_DEV_MIRROR=${ROUNDPEN_DEV_MIRROR}"
         echo "ROUNDPEN_AGENT_IMAGE=${ROUNDPEN_AGENT_IMAGE}"
         echo "ROUNDPEN_DEFAULT_IMAGE=${ROUNDPEN_DEFAULT_IMAGE}"
         echo "ROUNDPEN_BROWSER_IMAGE=${ROUNDPEN_BROWSER_IMAGE}"

@@ -6,6 +6,7 @@ import {
 } from '@douyinfe/semi-icons'
 import { ApiError, gitCredentials, runsApi, type GitHost, type WorkspaceRepo } from '../api'
 import { useT, type MessageKey } from '../i18n'
+import { RunDevelopment } from './RunDevelopment'
 
 type PickerProps = {
   sessionId: string
@@ -13,11 +14,12 @@ type PickerProps = {
   onChange: (path: string) => void
   valid: boolean
   locked: boolean
+  onPreparing: (pending: boolean) => void
 }
 
 const workspacePath = (path: string) => path === '.' ? '/workspace' : '/workspace/' + path
 
-export function RunRepoPicker({ sessionId, value, onChange, valid, locked }: PickerProps) {
+export function RunRepoPicker({ sessionId, value, onChange, valid, locked, onPreparing }: PickerProps) {
   const t = useT()
   const [manual, setManual] = useState(false)
   const [revision, setRevision] = useState(0)
@@ -44,6 +46,10 @@ export function RunRepoPicker({ sessionId, value, onChange, valid, locked }: Pic
         </button>
       )}
       <small>{t(valid ? 'run.repoHint' : value ? 'run.repoInvalid' : 'run.repoManualHint')}</small>
+      {valid && value.trim() && (
+        <RunDevelopment key={sessionId + ':' + value.trim()} session={sessionId} repository={value.trim()}
+          locked={locked} onPreparing={onPreparing} />
+      )}
     </div>
   )
 }

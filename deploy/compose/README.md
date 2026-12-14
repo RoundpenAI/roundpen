@@ -8,11 +8,15 @@ End users do **not** need Node or Go. The console SPA is built inside
 cp .env.compose.example .env
 echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)" >> .env   # required — no default DB password
 docker compose up -d --build
-# open http://127.0.0.1:9527 — admin password is in roundpend logs once
-docker compose logs roundpend | head
+# After startup, open http://127.0.0.1:9527 and sign in as admin.
+docker compose exec roundpend cat /data/bootstrap-admin-credentials.txt
 ```
 
-Services:
+Set `ROUNDPEN_DEV_MIRROR=cn` in `.env` to try mirrors in China first, or use
+`offline` to reuse local toolchains only. Recreate the service with `docker compose up -d`.
+See [development environments](../../docs/development-environments.md) for the download sources.
+
+## Services
 
 | Service | Role |
 |---------|------|

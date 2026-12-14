@@ -499,3 +499,64 @@ test('inline code keeps padding and wraps long paths in narrow run answers', asy
   }
   expect(await answer.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
 })
+
+test('prepare only the chosen project, retry and keep the Run draft on a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 710 })
+  await page.route('**/v1/me/git-hosts', r => r.fulfill({ json: { hosts: [] } }))
+  await page.route(localRepos, r => r.fulfill({ json: { repos: [{ path: 'demo' }] } }))
+  const posts: unknown[] = []
+  const report = { revision: 'c'.repeat(64), mirror: 'cn', freeMB: 2010, persistent: true, offline: false }
+  await page.route('**/v1/agent-sessions/sess-seed/development*', r => {
+    if (r.request().method() === 'POST') posts.push(r.request().postDataJSON())
+    const ready = posts.length === 3
+    return r.fulfill({ json: posts.length === 0 ? { ...report, bootstrap: true, projects: [] } : {
+      ...report, projects: [
+        { path: '.', tools: [{ id: 'go', required: '>=1.24', source: 'go.mod', status: 'cached', version: '1.25.0' }] },
+        { path: 'web', tools: [{ id: 'node', required: '>=20.2.0 & <23', source: '.nvmrc, package.json',
+          status: ready ? 'ready' : 'missing', error: posts.length === 2 ? 'download' : undefined }],
+          dependencies: ['npm ci'] },
+      ],
+    } })
+  })
+  const sent: ChatActionFrame[] = []
+  await openRuns(page, f => { if (f.type === 'prompt') sent.push(f) })
+  await page.getByLabel('任务描述').fill('只运行前端测试')
+  await page.getByRole('button', { name: /跟踪本次/ }).click()
+  await page.getByRole('button', { name: 'demo' }).click()
+  await page.getByRole('button', { name: /首次使用需启用/ }).click()
+  expect(posts).toHaveLength(0)
+  const panel = page.getByRole('dialog')
+  await panel.getByRole('button', { name: '启用并检查' }).click()
+  await panel.getByLabel('web').check()
+  await expect(panel).toContainText('npm ci')
+  await panel.getByRole('button', { name: '准备所选环境' }).click()
+  await expect(panel.getByRole('alert')).toContainText('下载或安装失败')
+  expect(await panel.locator('.dev-body').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await panel.getByRole('button', { name: '重试准备' }).click()
+  await expect(panel).toContainText('已就绪')
+  expect(posts.slice(1)).toEqual(Array(2).fill({ repository: 'demo', template: '', revision: report.revision, projects: ['web'] }))
+  await panel.getByRole('button', { name: '关闭开发环境' }).click()
+  await expect(page.getByLabel('任务描述')).toHaveValue('只运行前端测试')
+  expect(sent).toHaveLength(0)
+})
+
+test('offline toolchains allow cached projects and keep blocked projects out of the request', async ({ page }) => {
+  await page.route(localRepos, r => r.fulfill({ json: { repos: [{ path: 'demo' }] } }))
+  await page.route('**/v1/agent-sessions/sess-seed/development*', r => r.fulfill({ json: {
+    revision: 'a'.repeat(64), mirror: 'offline', freeMB: 4567, persistent: true, offline: true, projects: [
+      { path: 'ui', tools: [{ id: 'node', required: '18 & >=22', source: '.nvmrc, package.json', status: 'conflict' }] },
+      { path: 'native', tools: [{ id: 'rust', required: 'stable', source: 'Cargo.toml', status: 'missing' }] },
+      { path: 'ml', tools: [{ id: 'python', required: '3.12', source: '.python-version', status: 'cached' }] },
+    ],
+  } }))
+  await openRuns(page)
+  await page.getByRole('button', { name: /跟踪本次/ }).click()
+  await page.getByRole('button', { name: 'demo' }).click()
+  await page.getByRole('button', { name: /版本要求冲突/ }).click()
+  const panel = page.getByRole('dialog')
+  await expect(panel).toContainText('已离线')
+  await expect(panel.getByLabel('ui')).toBeDisabled()
+  await expect(panel.getByLabel('native')).toBeDisabled()
+  await expect(panel.getByLabel('ml')).toBeChecked()
+  await expect(panel.getByRole('button', { name: '准备所选环境' })).toBeEnabled()
+})

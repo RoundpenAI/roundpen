@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/RoundpenAI/roundpen/internal/devenv"
 	"github.com/RoundpenAI/roundpen/internal/sandbox"
 )
 
@@ -47,6 +48,9 @@ type AgentBinder struct {
 	// Cwd is the guest absolute default working directory (e.g. /workspace/projects/foo).
 	// Empty means WorkspaceRoot (/workspace).
 	Cwd string
+	// Only shell requests use per-project tools. File tools and the assistant
+	// runtime keep the base image environment.
+	ProjectTools bool
 }
 
 // DefaultCwd returns the guest absolute directory used when Bash/Glob omit a path.
@@ -163,6 +167,13 @@ func truncateRunes(s string, max int) string {
 	return s[:max] + "…"
 }
 
+func (b *AgentBinder) shellCommand(command string) string {
+	if b.ProjectTools {
+		return devenv.ShellPrefix + command
+	}
+	return command
+}
+
 // RegisterShell adds the Bash tool (implicit agent-workspace ensure) plus the
 // BashOutput and KillShell tools for background jobs it starts.
 func RegisterShell(r *Registry, binder *AgentBinder) {
@@ -203,7 +214,7 @@ func RegisterShell(r *Registry, binder *AgentBinder) {
 			if in.Timeout > 0 {
 				timeout = time.Duration(in.Timeout) * time.Second
 			}
-			out, err := binder.exec(ctx, id, []string{"/bin/sh", "-c", in.Command}, strings.TrimSpace(in.WorkDir), timeout)
+			out, err := binder.exec(ctx, id, []string{"/bin/sh", "-c", binder.shellCommand(in.Command)}, strings.TrimSpace(in.WorkDir), timeout)
 			if err != nil {
 				if out != "" {
 					return out, err

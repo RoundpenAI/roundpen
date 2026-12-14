@@ -137,13 +137,14 @@ export function RunComposer(props: ComposerProps) {
     }).catch(() => { /* The built-in shortcuts remain available. */ })
     return () => controller.abort()
   }, [homeAssistant])
+  const [preparing, setPreparing] = useState(false)
   const locked = busy || queued
   const { repository, setRepository } = props
   const valid = repository === null || (
     /^[\p{L}\p{N}_./ -]{1,240}$/u.test(repository.trim()) &&
     (repository.trim() === '.' || !repository.trim().split('/').some(part => ['', '.', '..', '.git', '.roundpen'].includes(part.toLowerCase())))
   )
-  const send = () => { if (!locked && valid && draft.trim()) submit(draft.trim()) }
+  const send = () => { if (!locked && !preparing && valid && draft.trim()) submit(draft.trim()) }
   const hint = t(auto ? 'run.autoHint' : 'run.manualHint')
   return (
     <>
@@ -159,7 +160,7 @@ export function RunComposer(props: ComposerProps) {
           }} />
         {repository !== null && (
           <RunRepoPicker sessionId={props.sessionId} value={repository} onChange={setRepository}
-            valid={valid} locked={locked} />
+            valid={valid} locked={locked || preparing} onPreparing={setPreparing} />
         )}
         <div className="run-composer-actions">
           <Link to="/workspace" state={{ fromComposer: location.pathname + location.search }} title={t('run.workspace')} aria-label={t('run.workspace')} className="rp-link run-path">
@@ -167,7 +168,7 @@ export function RunComposer(props: ComposerProps) {
           </Link>
           {shell !== false && (
             <button className="rp-link run-track" title={t('run.track')} aria-label={t('run.track')}
-              aria-pressed={repository !== null} disabled={locked}
+              aria-pressed={repository !== null} disabled={locked || preparing}
               onClick={() => setRepository(repository === null ? '' : null)}>
               <IconBranch />Git{repository === null && <IconChevronDown size="small" />}
             </button>
@@ -181,7 +182,7 @@ export function RunComposer(props: ComposerProps) {
               <IconStop />{t(queued ? 'run.dequeued' : 'run.pause')}
             </button>
           ) : (
-            <button className="rp-primary" aria-label={t(runs ? 'run.start' : 'run.send')} title={t('run.shortcut')} disabled={!draft.trim() || !valid}
+            <button className="rp-primary" aria-label={t(runs ? 'run.start' : 'run.send')} title={t('run.shortcut')} disabled={preparing || !draft.trim() || !valid}
               aria-keyshortcuts="Control+Enter Meta+Enter" onClick={send}>
               {runs ? <><IconPlay />{t('run.start')}</> : <><IconArrowUp />{t('run.send')}</>}
             </button>

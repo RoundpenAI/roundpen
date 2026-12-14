@@ -677,6 +677,25 @@ func TestService_RunsPersistentWorkspaceAsOwner(t *testing.T) {
 	}
 }
 
+func TestService_PrivateAgentSlotsShareHome(t *testing.T) {
+	be := newStubBackend("docker")
+	svc, _, _ := newTestService(t, be)
+	var home string
+	for _, slot := range []string{"agent", "agent-job"} {
+		sb, err := svc.Create(adminCtx(), sandbox.CreateRequest{
+			Name: slot, WorkspaceID: "user-admin", Metadata: map[string]string{"slot": slot},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		opts := be.created[sb.ID]
+		if opts.HomeMount == "" || opts.HomeMount != sb.Metadata["homeHost"] || opts.Env["HOME"] != "/home/roundpen" || (home != "" && opts.HomeMount != home) {
+			t.Fatalf("%s: home mount %q, metadata %v", slot, opts.HomeMount, sb.Metadata)
+		}
+		home = opts.HomeMount
+	}
+}
+
 func TestService_SetsGuestHomeEnvWithHomeMount(t *testing.T) {
 	be := newStubBackend("docker")
 	svc, _, _ := newTestService(t, be)

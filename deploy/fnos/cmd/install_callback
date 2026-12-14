@@ -37,6 +37,10 @@ export PG0_PASS=roundpen
 export PG0_DB=roundpen
 export DATABASE_URL="postgres://${PG0_USER}:${PG0_PASS}@127.0.0.1:${PG0_PORT}/${PG0_DB}?sslmode=disable"
 
+# Keep the selected download policy across a package reinstall.
+mirror=$(sed -n 's/^ROUNDPEN_DEV_MIRROR=//p' "$ENVFILE" 2>/dev/null | tail -1)
+case "$mirror" in cn|official|offline) ;; *) mirror=cn ;; esac
+
 # Seed env before first start; cmd/main will refresh it.
 {
     echo "DATABASE_URL=${DATABASE_URL}"
@@ -49,6 +53,7 @@ export DATABASE_URL="postgres://${PG0_USER}:${PG0_PASS}@127.0.0.1:${PG0_PORT}/${
     # uses the fnOS account and needs no Roundpen password.
     echo "ROUNDPEN_IM_ENABLED=true"
     echo "ROUNDPEN_IM_DATA_DIR=${TRIM_PKGVAR}/data/im"
+    echo "ROUNDPEN_DEV_MIRROR=$mirror"
     echo "ROUNDPEN_AGENT_IMAGE=ghcr.io/roundpenai/code-agent:0.1.0"
     echo "ROUNDPEN_DEFAULT_IMAGE=ghcr.io/roundpenai/code-agent:0.1.0"
     echo "ROUNDPEN_BROWSER_IMAGE=ghcr.io/browserless/chrome:v2.56.7"

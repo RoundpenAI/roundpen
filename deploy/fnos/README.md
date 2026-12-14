@@ -15,20 +15,18 @@
 
 ### 模型
 
-装好即可对话，内置免费模型会自动启用，每台设备累计 100 次会话体验，不用先配 Key。额度用尽再到 **系统管理 → LLM 网关** 填自己的 OpenAI / Anthropic 兼容上游。实现细节见 [docs/free-llm-token.md](../../docs/free-llm-token.md)。
+内置 FREE 云端模型提供有限体验额度。在 **系统管理 → 模型服务** 接入 OpenAI 或 Anthropic 兼容服务，可供用户在 **个人设置 → 模型与工具偏好** 选择。详见 [FREE 安装身份](../../docs/free-llm-token.md)。
 
-### 用户文件（「我的文件」，不是「应用文件」）
+### 工作区和开发环境
 
-「应用文件」（`@appshare`）是整个应用一份共享目录，文件管理里打开的人会看到全部内容，不能按用户隔开。本包**不**把沙箱放进去。
-
-飞牛账号在 **设置 → Agent 环境** 里选一次自己「我的文件」中的目录。授权后沙箱直接挂载该目录：
+默认工作区保存在应用私有数据目录。绑定飞牛个人文件夹的账号沿用所选目录。请为工具链缓存预留足够空间，备份时优先保留源文件和配置。
 
 | 子目录 | 内容 |
 | --- | --- |
 | `workspace/` | 代码、产物 |
-| `home/` | 助手 home，含 `.roundpen/skills` |
+| `home/` | 助手 home，含 `.roundpen/skills` 和 `.roundpen/dev` 工具缓存 |
 
-其他普通用户在文件管理里看不到这份目录。未授权时，工作区仍在下面的私有 `var/data` 里。
+在 Run 中点击 **Git** 选择仓库，然后打开 **开发环境** 准备工具。飞牛默认 `ROUNDPEN_DEV_MIRROR=cn`，可在 `var/roundpend.env` 改成 `official` 或 `offline` 并重启应用。详见[开发环境和下载源](../../docs/development-environments.md)。
 
 ### 数据目录（`var/`）
 
@@ -46,8 +44,8 @@
 
 ### 常见配置
 
-- **预览链接打不开**：把 `ROUNDPEN_PREVIEW_PUBLIC_URL` 改成 NAS 地址（**系统管理 → 通用**），默认是 `http://127.0.0.1:9527`。
-- **Agent 镜像拉不动**：默认 `ghcr.io/roundpenai/code-agent:0.1.0`，在 **系统管理 → 通用** 换成镜像源或本地 tag。
+- **预览链接打不开**：在 `var/roundpend.env` 把 `ROUNDPEN_PREVIEW_PUBLIC_URL` 改成 NAS 地址后重启，默认是 `http://127.0.0.1:9527`。
+- **Agent 镜像拉不动**：默认 `ghcr.io/roundpenai/code-agent:0.1.0`，在 `var/roundpend.env` 中设置 `ROUNDPEN_AGENT_IMAGE` 并重启，新容器使用该镜像。
 - **Browser 镜像拉不动**：默认 `ghcr.io/browserless/chrome:v2.56.7`，可在 `var/roundpend.env` 设 `ROUNDPEN_BROWSER_IMAGE`（例如内网镜像或 offline `docker load` 后的本地 tag）。离线包太大，`.fpk` 不内嵌 OCI 层。
 - **国内访问 ghcr.io 失败/很慢**：Docker 的 `registry-mirrors` **不会**加速 ghcr。Roundpen 会按序试 `ghcr.1ms.run` → `ghcr.nju.edu.cn` → DaoCloud；若官方能通但很慢，约 15s 后会与第一个镜像源并行竞速。可用 `ROUNDPEN_IMAGE_MIRRORS` / `ROUNDPEN_IMAGE_MIRROR_RACE_DELAY` 调整（`none` / `0` 分别关闭内置源与竞速）。
 - **Docker 权限**：包用户 `roundpen` 加入 `docker` 组（`config/privilege` → `join-groups`）；组名不同就按设备改。
@@ -78,7 +76,7 @@ PLATFORM=x86 make fpk        # 只打一种架构
 PLATFORM=arm make fpk
 ```
 
-产物：`dist/fnos/roundpen-<version>-fnos-<platform>.fpk`（附 `.sha256`）。构建机从 GitHub Releases 拉 pin 过的 pg0，缓存在 `~/.cache/roundpen/pg0/`；**装到 NAS 上不再访问 GitHub**。打 `v*` tag 时 [.github/workflows/fnos-fpk.yml](../../.github/workflows/fnos-fpk.yml) 也会出两种架构。
+产物：`dist/fnos/roundpen-<version>-fnos-<platform>.fpk`（附 `.sha256`）。构建机从 GitHub Releases 拉 pin 过的 pg0，缓存在 `~/.cache/roundpen/pg0/`；安装时无需再次下载 pg0。打 `v*` tag 时 [.github/workflows/fnos-fpk.yml](../../.github/workflows/fnos-fpk.yml) 也会出两种架构。
 
 可用 `NPM_REGISTRY` / `GOPROXY` / `PG0_VERSION` / `PG0_CACHE` 覆盖源与缓存。
 

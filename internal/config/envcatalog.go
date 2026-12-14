@@ -137,6 +137,12 @@ func EnvCatalog(cfg *Config) []EnvVar {
 			value:  func(c *Config) string { return c.DefaultImage },
 		},
 		{
+			Name: "ROUNDPEN_DEV_MIRROR", Group: "sandbox", Default: "official",
+			Hint:   "Development tools. cn tries domestic mirrors then upstream. official uses upstream. offline uses existing tools only.",
+			HintZh: "开发工具下载源。cn 优先使用国内镜像，失败后重试官方源。official 仅使用官方源。offline 仅复用本地工具。",
+			value:  func(c *Config) string { return c.DevMirror },
+		},
+		{
 			Name: "ROUNDPEN_AGENT_IMAGE", Group: "sandbox", Default: defaultAgentImage,
 			Hint:   "OCI image used to start Agent containers.",
 			HintZh: "启动 Agent 容器使用的 OCI 镜像。",

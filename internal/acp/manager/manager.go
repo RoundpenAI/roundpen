@@ -334,11 +334,12 @@ func (m *Manager) Start(ctx context.Context, sessionID, sandboxID string, provid
 			agentSlots = m.sys.AgentJobSlots
 		}
 		binder := &tools.AgentBinder{
-			Slots: agentSlots,
-			Exec:  m.sandboxes,
-			Files: m.sandboxes,
-			Fnos:  m.sys.FnosPaths,
-			Cwd:   strings.TrimSpace(opts.Project.Cwd),
+			ProjectTools: true,
+			Slots:        agentSlots,
+			Exec:         m.sandboxes,
+			Files:        m.sandboxes,
+			Fnos:         m.sys.FnosPaths,
+			Cwd:          strings.TrimSpace(opts.Project.Cwd),
 		}
 		if m.sys.HostFiles != nil {
 			binder.Host = m.sys.HostFiles(sessionID)
@@ -379,8 +380,8 @@ func (m *Manager) Start(ctx context.Context, sessionID, sandboxID string, provid
 				BaseURL:  searchCfg.BaseURL,
 				Model:    searchCfg.Model,
 			},
-			Google: &tools.GoogleBinder{API: m.sys.Google},
-			MCP:    m.mcpBinder(opts.Actor.Username, opts.Routine.RunKey != ""),
+			Google:   &tools.GoogleBinder{API: m.sys.Google},
+			MCP:      m.mcpBinder(opts.Actor.Username, opts.Routine.RunKey != ""),
 			Download: downloadBinder(m, userID, assistantID, sessionID, binder.Host),
 		})
 		var policyLookup func(context.Context) *policy.Profile
