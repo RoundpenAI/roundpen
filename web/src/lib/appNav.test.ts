@@ -18,8 +18,10 @@ describe('visiblePrimaryMenus', () => {
     const keys = visiblePrimaryMenus(false).map((m) => m.id)
     assert.deepEqual(keys, [
       'assistants',
-      'projects',
+      'history',
       'workspace',
+      'projects',
+      'feedback',
       'settings',
     ])
   })
@@ -28,8 +30,10 @@ describe('visiblePrimaryMenus', () => {
     const keys = visiblePrimaryMenus(true).map((m) => m.id)
     assert.deepEqual(keys, [
       'assistants',
-      'projects',
+      'history',
       'workspace',
+      'projects',
+      'feedback',
       'settings',
       'admin',
     ])

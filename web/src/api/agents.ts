@@ -30,6 +30,7 @@ export type AgentMessageMeta = {
   input?: unknown
   output?: unknown
   stopReason?: string
+  answerStart?: number
   durationMs?: number
   requestId?: string
   optionId?: string

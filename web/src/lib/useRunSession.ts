@@ -148,45 +148,6 @@ function formatUnknown(value: unknown): string {
   }
 }
 
-function appendThoughtMessage(
-  prev: AgentMessage[],
-  sessionId: string,
-  text: string,
-): AgentMessage[] {
-  for (let i = prev.length - 1; i >= 0; i--) {
-    const m = prev[i]
-    const typ = m.meta?.type || m.role
-    if (
-      m.role === 'user' ||
-      typ === 'agent_message' ||
-      (m.role === 'assistant' && typ !== 'thought' && typ !== 'reasoning')
-    ) {
-      break
-    }
-    if (typ === 'thought' || m.role === 'thought') {
-      const next = [...prev]
-      next[i] = {
-        ...m,
-        content: m.content + text,
-        meta: { ...m.meta, type: 'thought', status: 'in_progress' },
-      }
-      return next
-    }
-  }
-  return [
-    ...prev,
-    {
-      id: `thought-${Date.now()}`,
-      sessionId,
-      role: 'assistant',
-      content: text,
-      meta: { type: 'thought', status: 'in_progress' },
-      createdAt: nowIso(),
-    },
-  ]
-}
-
-
 /** Parse one SSE chunk buffer; returns leftover incomplete text. */
 function consumeSSE(chunk: string, onData: (json: string) => void): string {
   const parts = chunk.split('\n\n')
@@ -357,8 +318,11 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, o
           title?: string
           options?: { optionId: string; name: string; kind?: string }[]
           busy?: boolean
+          perm?: PermReq
         }
-        if (msg.type === 'hello') return
+        // 'done' already unlocked the composer. The subsequent Git metadata
+        // event must not make the session busy again or refresh over a new turn.
+        if (msg.type === 'hello' || (msg.type === 'event' && msg.event?.type === 'run_finished')) return
         version.current++
         if (!localTurn.current && !observing &&
           (msg.type === 'status' || msg.type === 'event' || msg.type === 'permission_request')) {
@@ -367,6 +331,10 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, o
         }
         if (msg.type === 'status') {
           if (msg.busy) setBusy(true)
+          if (msg.perm?.ticketId) {
+            setPerm(msg.perm)
+            setApprovalError(null)
+          }
           return
         }
         if (msg.type === 'event' && msg.event) {
@@ -387,7 +355,6 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, o
             })
             return
           }
-          if (e.type === 'run_finished') return
           if (e.type === 'agent_message' && e.text) {
             setMessages((prev) => {
               const last = prev[prev.length - 1]
@@ -413,10 +380,8 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, o
             })
             return
           }
-          if (e.type === 'agent_thought' && e.text) {
-            setMessages((prev) => appendThoughtMessage(prev, id, e.text ?? ''))
-            return
-          }
+          // Reasoning is neither an answer nor an activity log entry.
+          if (e.type === 'agent_thought') return
           if (e.type === 'permission') {
             if ((e.status || 'auto') === 'auto') return
             setMessages((prev) => [
@@ -532,6 +497,25 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, o
             void syncHistory(handle)
           }
         } else if (msg.type === 'error') {
+          // A tracked failure may arrive after done, even after a new prompt.
+          // Keep diagnostics on that run and leave the composer to done.
+          if (msg.runId && msg.runStatus) {
+            setMessages(prev => {
+              const start = prev.findIndex(m => m.role === 'user' && m.runId === msg.runId)
+              if (start < 0) return prev
+              const next = prev.findIndex((m, i) => i > start && m.role === 'user')
+              const end = next < 0 ? prev.length : next
+              if (prev.slice(start, end).some(m => m.meta?.type === 'error')) return prev
+              return [
+                ...prev.slice(0, start), { ...prev[start], runStatus: msg.runStatus },
+                ...prev.slice(start + 1, end),
+                { id: 'error-' + msg.runId, sessionId: id, role: 'event', content: msg.message || 'error',
+                  meta: { type: 'error' }, createdAt: nowIso() },
+                ...prev.slice(end),
+              ]
+            })
+            return
+          }
           setBusy(false)
           if (observing) void syncHistory(handle)
           observing = false

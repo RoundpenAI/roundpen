@@ -29,7 +29,7 @@ function DeliveryActions({ run }: { run: StoredRun }) {
   const t = useT()
   const navigate = useNavigate()
   const [open, setOpen] = useState(false)
-  const [message, setMessage] = useState(run.prompt.split('\n')[0].slice(0, 100))
+  const [message, setMessage] = useState((run.display || run.prompt).split('\n')[0].slice(0, 100))
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const [saved, setSaved] = useState(run)
@@ -95,42 +95,50 @@ function DeliveryActions({ run }: { run: StoredRun }) {
 export function RunDelivery({ id, stored }: { id: string; stored?: StoredRun }) {
   const t = useT()
   const [run, setRun] = useState(stored)
+  const [requested, setRequested] = useState(false)
   const [text, setText] = useState('')
   const [error, setError] = useState('')
   const [version, refresh] = useState(0)
   useEffect(() => {
+    if (run) return
     const controller = new AbortController()
     const { signal } = controller
-    const load = async () => {
-      try {
-        const data = stored ?? (await runsApi.get(id, signal)).run
-        if (signal.aborted) return
-        setRun(data)
-        if (data.patchBytes) {
-          const patch = await api<string>(runsApi.patchUrl(id), { signal })
-          if (!signal.aborted) setText(patch)
-        }
-        if (!signal.aborted) setError('')
-      } catch (err) {
-        if (!signal.aborted) setError(String(err))
-      }
-    }
-    void load()
+    runsApi.get(id, signal).then(data => {
+      if (signal.aborted) return
+      setRun(data.run)
+      setError('')
+    }).catch(err => { if (!signal.aborted) setError(String(err)) })
     return () => controller.abort()
-  }, [id, stored, version])
-  return <section className="run-report git-report">
-    <div className="run-report-bar">
-      <h2><IconBranch />Git Diff</h2>
-      {!!run?.patchBytes && <a className="rp-link" href={runsApi.patchUrl(id)} download>
-        <IconDownload />{t('run.downloadPatch')}
-      </a>}
-    </div>
-    <div className="run-evidence">
-      {run && <h3><code>{run.repository}</code>{run.git.base && <span>{run.git.target} · {run.git.base.slice(0, 8)}</span>}</h3>}
+  }, [id, run, version])
+  useEffect(() => {
+    if (!requested || !run?.patchBytes || run.git.issue) return
+    const controller = new AbortController()
+    const { signal } = controller
+    api<string>(runsApi.patchUrl(id), { signal }).then(patch => {
+      if (signal.aborted) return
+      setText(patch)
+      setError('')
+    }).catch(err => { if (!signal.aborted) setError(String(err)) })
+    return () => controller.abort()
+  }, [id, run, requested, version])
+  const issue = run?.git.issue || (run?.status === 'interrupted' && !run.patchBytes ? 'snapshot' : undefined)
+  return <details className="run-report git-report" onToggle={e => { if (e.currentTarget.open) setRequested(true) }}>
+    <summary className="run-report-bar">
+      <IconBranch /><span>Git Diff</span>
+      {error || issue ? <span className="exit-fail">{t('run.review')}</span> :
+        run && <span className="run-tally">{t(run.patchBytes ? 'run.gitChanged' : 'run.gitClean')}</span>}
+      <IconChevronRight />
+    </summary>
+    {requested && <div className="run-evidence">
+      {run && <h3><code>{run.repository}</code>{run.git.base && <span>{run.git.target} · {run.git.base.slice(0, 8)}</span>}
+        {!!run.patchBytes && <a className="rp-link" href={runsApi.patchUrl(id)} download>
+          <IconDownload />{t('run.downloadPatch')}
+        </a>}
+      </h3>}
       {error ? <p role="alert">{error}<button className="rp-link" onClick={() => refresh(v => v + 1)}>{t('run.retry')}</button></p> :
-        !run ? <Spin size="small" /> : run.git.issue ? <p className="run-warning">{t(`run.${run.git.issue}`)}</p> :
-          !run.patchBytes ? <p>{t(run.status === 'interrupted' ? 'run.snapshot' : 'run.unchanged')}</p> : !text ? <Spin size="small" /> :
+        !run ? <Spin size="small" /> : issue ? <p className="run-warning">{t(`run.${issue}`)}</p> :
+          !run.patchBytes ? <p>{t('run.unchanged')}</p> : !text ? <Spin size="small" /> :
             <><Patch text={text} /><DeliveryActions run={run} /></>}
-    </div>
-  </section>
+    </div>}
+  </details>
 }

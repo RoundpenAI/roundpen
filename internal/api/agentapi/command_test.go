@@ -60,6 +60,8 @@ type catalogSandboxes struct {
 	status sandbox.Status
 }
 
+func (f *catalogSandboxes) Touch(context.Context, string) error { return nil }
+
 func (f *catalogSandboxes) Get(context.Context, string) (*sandbox.Sandbox, error) {
 	return &sandbox.Sandbox{ID: "sb-agent", Status: f.status}, nil
 }
@@ -111,7 +113,7 @@ func TestCommandCatalogBuiltinsWithoutEnvironment(t *testing.T) {
 	h := &Handler{}
 	cat := h.commandCatalog(context.Background(), &agentsession.Session{ID: "s", UserID: "alice"})
 	got := catalogNames(cat)
-	want := []string{"clear", "help", "commit", "fix", "review", "summarize"}
+	want := []string{"clear", "help", "commit", "find-media", "fix", "on-this-day", "organize-files", "review", "summarize"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("catalog=%v want %v", got, want)
 	}
@@ -283,7 +285,7 @@ func TestListCommandsRoute(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	if len(body.Commands) != 6 {
+	if len(body.Commands) != 9 {
 		t.Fatalf("commands=%v", catalogNames(body.Commands))
 	}
 }

@@ -1,13 +1,14 @@
 import { useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import {
-  IconAlertCircle, IconBranch, IconCheckList,
-  IconChevronRight, IconClock, IconCode, IconFolder, IconHistory, IconPlay,
+  IconAlertCircle, IconArrowUp, IconBranch, IconCheckList,
+  IconChevronDown, IconChevronRight, IconClock, IconCode, IconFolder, IconHistory, IconPlay,
   IconPlus, IconSearch, IconShieldStroked, IconStop, IconTerminal, IconTickCircle,
 } from '@douyinfe/semi-icons'
+import { RunRepoPicker } from './RunRepoPicker'
 import { useT } from '../i18n'
 import { publicAsset } from '../lib/publicAsset'
-import type { Run, RunState } from '../lib/runs'
+import { runPrompt, type Run, type RunState } from '../lib/runs'
 
 function RunIntro({ welcome = false, shell = true }) {
   const t = useT()
@@ -62,7 +63,7 @@ function RunHistory({ runs }: { runs: Run[] }) {
   const t = useT()
   const [query, setQuery] = useState('')
   const [limit, setLimit] = useState(10)
-  const results = runs.filter(r => r.request.content.toLowerCase().includes(query.trim().toLowerCase())).reverse()
+  const results = runs.filter(r => runPrompt(r.request).toLowerCase().includes(query.trim().toLowerCase())).reverse()
   return (
     <section className="run-history">
       <div className="run-history-bar">
@@ -82,7 +83,7 @@ function RunHistory({ runs }: { runs: Run[] }) {
           {results.slice(0, limit).map(run => (
             <Link key={run.request.id} to={`?run=${run.number}`} className="run-row">
               <RunStatus state={run.state} />
-              <span className="rp-truncate" title={run.request.content}>{run.request.content}</span>
+              <span className="rp-truncate">{runPrompt(run.request).split('\n')[0]}</span>
               <span className="run-counts">
                 {run.files.size > 0 && <span>{t('run.fileCount', { n: run.files.size })}</span>}
                 {run.commands.length > 0 && t('run.commandCount', { n: run.commands.length })}
@@ -102,6 +103,7 @@ const starters = [
 ] as const
 
 type ComposerProps = {
+  sessionId: string
   draft: string
   change: (value: string) => void
   submit: (text: string) => void
@@ -120,6 +122,7 @@ type ComposerProps = {
 export function RunComposer(props: ComposerProps) {
   const { draft, change, submit, connected, auto, toggleAuto, busy, queued, cancel, runs, shell } = props
   const t = useT()
+  const location = useLocation()
   const input = useRef<HTMLTextAreaElement>(null)
   const locked = busy || queued
   const { repository, setRepository } = props
@@ -142,22 +145,18 @@ export function RunComposer(props: ComposerProps) {
             }
           }} />
         {repository !== null && (
-          <div className="run-repo">
-            <label><IconBranch />/workspace/<input aria-label={t('run.repo')} value={repository}
-              placeholder={t('run.repo')} disabled={locked} autoFocus onFocus={e => e.target.select()}
-              aria-invalid={!valid} onChange={e => setRepository(e.target.value)} /></label>
-            <small>{t(valid ? 'run.repoHint' : 'run.repoInvalid')}</small>
-          </div>
+          <RunRepoPicker sessionId={props.sessionId} value={repository} onChange={setRepository}
+            valid={valid} locked={locked} />
         )}
         <div className="run-composer-actions">
-          <Link to="/workspace" title={t('run.workspace')} aria-label={t('run.workspace')} className="rp-link run-path">
-            <IconFolder /><span>/workspace</span>
+          <Link to="/workspace" state={{ fromComposer: location.pathname + location.search }} title={t('run.workspace')} aria-label={t('run.workspace')} className="rp-link run-path">
+            <IconFolder />{runs && <span>/workspace</span>}
           </Link>
           {shell !== false && (
             <button className="rp-link run-track" title={t('run.track')} aria-label={t('run.track')}
               aria-pressed={repository !== null} disabled={locked}
-              onClick={() => setRepository(repository === null ? '.' : null)}>
-              <IconBranch />Git
+              onClick={() => setRepository(repository === null ? '' : null)}>
+              <IconBranch />Git{repository === null && <IconChevronDown size="small" />}
             </button>
           )}
           <button className="rp-link run-policy" title={hint} aria-pressed={auto} disabled={!connected || locked}
@@ -169,9 +168,9 @@ export function RunComposer(props: ComposerProps) {
               <IconStop />{t(queued ? 'run.dequeued' : 'run.pause')}
             </button>
           ) : (
-            <button className="rp-primary" title={t('run.shortcut')} disabled={!draft.trim() || !valid}
+            <button className="rp-primary" aria-label={t(runs ? 'run.start' : 'run.send')} title={t('run.shortcut')} disabled={!draft.trim() || !valid}
               aria-keyshortcuts="Control+Enter Meta+Enter" onClick={send}>
-              <IconPlay />{t('run.start')}
+              {runs ? <><IconPlay />{t('run.start')}</> : <><IconArrowUp />{t('run.send')}</>}
             </button>
           )}
         </div>

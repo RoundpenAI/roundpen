@@ -101,3 +101,63 @@ func TestHandlerNotifiesOnUpsertAndDelete(t *testing.T) {
 		t.Errorf("credential left behind: %+v (%v)", got, err)
 	}
 }
+
+type repoIdentities []Cred
+
+func (ids repoIdentities) CredsForUser(_ context.Context, user string) ([]Cred, error) {
+	if user != "alice" {
+		return nil, nil
+	}
+	return ids, nil
+}
+
+type repoTransport func(*http.Request) (*http.Response, error)
+
+func (f repoTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestRepositoryConnections(t *testing.T) {
+	ids := repoIdentities{
+		TokenCred(ProviderGitHub, "enterprise.example", "secret-gh"),
+		TokenCred(ProviderGitLab, "lab.example", "secret-gl"),
+		TokenCred(ProviderGeneric, "other.example", "secret-git"),
+		TokenCred(ProviderGitLab, "bad.example/path", "secret-bad"),
+	}
+	calls := 0
+	h := &Handler{Identities: ids, HTTP: &http.Client{Transport: repoTransport(func(req *http.Request) (*http.Response, error) {
+		calls++
+		if req.URL.Scheme != "https" || req.URL.Host != "lab.example" || req.URL.Path != "/api/v4/projects" ||
+			req.URL.Query().Get("membership") != "true" || req.Header.Get("Authorization") != "Bearer secret-gl" {
+			t.Fatal("request sent to wrong host or using wrong connection")
+		}
+		rec := httptest.NewRecorder()
+		rec.WriteString(`[{"path_with_namespace":"team/sub/repo","visibility":"private","name":"Pretty Name"},
+			{"path_with_namespace":"team/empty","empty_repo":true}]`)
+		return rec.Result(), nil
+	})}}
+	mux := http.NewServeMux()
+	h.Mount(mux)
+	get := func(user, url string) string {
+		t.Helper()
+		rec := serve(mux, requestAs(http.MethodGet, "/v1/me/"+url, "", user))
+		if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "private, no-store" || strings.Contains(rec.Body.String(), "secret") {
+			t.Fatalf("invalid response for %s", url)
+		}
+		return rec.Body.String()
+	}
+	if got := get("alice", "git-hosts"); !strings.Contains(got, "lab.example") || !strings.Contains(got, "enterprise.example") ||
+		strings.Contains(got, "other.example") || strings.Contains(got, "bad.example") {
+		t.Fatal(got)
+	}
+	for _, got := range []string{get("alice", "git-repos"), get("alice", "git-repos?host=unknown.example"), get("bob", "git-repos?host=lab.example")} {
+		if !strings.Contains(got, `"connected":false`) || calls != 0 {
+			t.Fatalf("used another host or user's connection: %s", got)
+		}
+	}
+	got := get("alice", "git-repos?host=lab.example")
+	if calls != 1 || !strings.Contains(got, "https://lab.example/team/sub/repo.git") || !strings.Contains(got, `"owner":"team/sub"`) || strings.Contains(got, "team/empty") {
+		t.Fatal(got)
+	}
+	if rec := serve(mux, httptest.NewRequest("GET", "/v1/me/git-hosts", nil)); rec.Code != http.StatusUnauthorized {
+		t.Fatal(rec.Code)
+	}
+}

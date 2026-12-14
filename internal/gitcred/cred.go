@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/RoundpenAI/roundpen/internal/settings"
+	"github.com/RoundpenAI/roundpen/internal/vcs"
 )
 
 const (
@@ -32,6 +33,31 @@ type Cred struct {
 	HasToken  bool      `json:"hasToken"`
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+// RepoHost contains only the information needed to group picker results.
+type RepoHost struct {
+	Host     string `json:"host"`
+	Provider string `json:"provider"`
+}
+
+func (c Cred) RepoHost() (RepoHost, bool) {
+	host := credKey(c.Host)
+	if !vcs.ValidRepoHost(host) || strings.TrimSpace(c.Token) == "" {
+		return RepoHost{}, false
+	}
+	provider := c.Provider
+	switch host {
+	case "github.com":
+		provider = ProviderGitHub
+	case "gitlab.com":
+		provider = ProviderGitLab
+	}
+	switch provider {
+	case ProviderGitHub, ProviderGitLab, ProviderGitea:
+		return RepoHost{host, provider}, true
+	}
+	return RepoHost{}, false
 }
 
 // TokenCred builds a credential from a token obtained by logging in (OAuth).

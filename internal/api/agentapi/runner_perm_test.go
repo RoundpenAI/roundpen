@@ -651,7 +651,7 @@ func TestRunnerAnswerResolvesTicket(t *testing.T) {
 		t.Fatal(err)
 	}
 	if gotAllowed.Status != assistticket.StatusResolved || gotAllowed.Resolution != assistticket.ResAllowOnce ||
-		gotAllowed.ResolutionNote != "allow" {
+		gotAllowed.ResolutionNote != "Allow once" {
 		t.Fatalf("allowed ticket = %+v", gotAllowed)
 	}
 	gotRejected, err := tickets.Get(r.ctx, rejected.ID)

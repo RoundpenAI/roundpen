@@ -1,5 +1,6 @@
 import type { AgentMessage, StoredRunStatus } from '../api'
-import { classifyTool, toolExitCode, toolFailed } from './toolStats.ts'
+import type { useT } from '../i18n'
+import { classifyTool, toolExitCode, toolFailed, type ToolBucket } from './toolStats.ts'
 
 export const approvalLabels = {
   allow: 'run.allow', allow_tool: 'run.allow_tool', allow_all: 'run.allow_all',
@@ -29,10 +30,13 @@ export type RunCommand = {
 export type Run = {
   number: number
   request: AgentMessage
-  events: AgentMessage[]
   state: RunState
   files: Map<string, FileOperation[]>
   commands: RunCommand[]
+  otherTools: { message: AgentMessage; kind: ToolBucket; failed: boolean }[]
+  decisions: AgentMessage[]
+  updates: string[]
+  pending?: ToolBucket
   failures: number
   reply?: string
   error?: string
@@ -46,6 +50,20 @@ function record(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' ? value as Record<string, unknown> : {}
 }
 
+// Only use display text for UI and drafts. A retry uses the server's original run ID.
+export function runPrompt(request: AgentMessage) {
+  return request.meta?.display?.trim() || request.content
+}
+
+export function activityCounts(run: Run, t: ReturnType<typeof useT>) {
+  return [
+    run.files.size ? t('run.fileCount', { n: run.files.size }) : '',
+    run.commands.length ? t('run.commandCount', { n: run.commands.length }) : '',
+    run.otherTools.length && !run.files.size && !run.commands.length
+      ? t('run.toolCalls', { n: run.otherTools.length }) : '',
+  ].filter(Boolean).join(' · ')
+}
+
 function addTool(run: Run, message: AgentMessage) {
   const { id, meta } = message
   const call = {
@@ -54,6 +72,8 @@ function addTool(run: Run, message: AgentMessage) {
   }
   const kind = classifyTool(call)
   const failed = toolFailed(call)
+  const pending = ['pending', 'in_progress', 'running'].includes(call.status)
+  if (pending) run.pending = kind
   if (failed) run.failures++
   const input = record(call.input)
   if (kind === 'command') {
@@ -63,29 +83,36 @@ function addTool(run: Run, message: AgentMessage) {
       command: text(input.command) ?? text(input.cmd) ?? call.title,
       workdir: text(input.workdir),
       exitCode: toolExitCode(call.output),
-      pending: ['pending', 'in_progress', 'running'].includes(call.status),
+      pending,
       failed,
       output: [text(out.stdout), text(out.stderr)].filter(Boolean).join('\n') || text(call.output) || '',
     })
+    return
   }
-  // Only completed file tools supply evidence of a write. Bash can also
-  // touch files, but its command text is not a reliable file inventory.
-  if (kind !== 'edit' || call.status !== 'completed' || failed) return
-  const path = text(input.file_path ?? input.path)?.replace(/^(?:\/workspace\/|\.\/)+/, '')
-  if (!path) return
+  // Record a tool once. Only confirmed edits with a path count as file writes.
+  const path = text(input.file_path ?? input.path ?? input.filePath ?? input.file)?.replace(/^(?:\/workspace\/|\.\/)+/, '')
+  if (kind !== 'edit' || call.status !== 'completed' || failed || !path) {
+    run.otherTools.push({ message, kind, failed })
+    return
+  }
   const changes = run.files.get(path) ?? []
   changes.push({
     id,
-    before: text(input.old_string),
-    after: text(input.new_string),
-    content: text(input.content),
+    before: text(input.old_string ?? input.oldString ?? input.old_str ?? input.oldText),
+    after: text(input.new_string ?? input.newString ?? input.new_str ?? input.newText),
+    content: text(input.content ?? input.contents ?? input.patch ?? input.diff ?? input.unified_diff),
     replaceAll: input.replace_all === true,
   })
   run.files.set(path, changes)
 }
 
-/** The server persists one user row per turn, and one final assistant or error row.
- * Number within this session only. Live user IDs are replaced on history reload. */
+function moveReplyToUpdates(run: Run) {
+  if (run.reply) run.updates.push(run.reply)
+  run.reply = undefined
+}
+
+/** Project only public assistant text into the answer. Never fall back to rendering
+ * arbitrary event content, even if an adapter labels it as an assistant row. */
 export function collectRuns(messages: AgentMessage[], live?: 'queued' | 'running' | 'approval'): Run[] {
   const runs: Run[] = []
   let run: Run | undefined
@@ -93,31 +120,56 @@ export function collectRuns(messages: AgentMessage[], live?: 'queued' | 'running
     const { role, meta, content } = message
     if (role === 'user') {
       run = {
-        number: message.runNumber ?? (runs.at(-1)?.number ?? 0) + 1, request: message, events: [], state: 'unknown',
-        files: new Map(), commands: [], failures: 0,
+        number: message.runNumber ?? (runs.at(-1)?.number ?? 0) + 1, request: message, state: 'unknown',
+        files: new Map(), commands: [], otherTools: [], decisions: [], updates: [], failures: 0,
       }
       runs.push(run)
       continue
     }
     if (!run) continue
-    run.events.push(message)
     if (role === 'tool' || meta?.type === 'tool_call') {
+      moveReplyToUpdates(run)
       addTool(run, message)
-    } else if (meta?.type === 'error') {
+      continue
+    }
+    if (meta?.type === 'error') {
+      moveReplyToUpdates(run)
       run.error = content
       run.state = 'failed'
-    } else if (meta?.stopReason || (role === 'assistant' && (!meta?.type || meta.type === 'assistant'))) {
-      if (meta?.stopReason === 'cancelled') {
-        run.state = 'cancelled'
-      } else {
-        const incomplete = meta?.stopReason && meta.stopReason !== 'end_turn'
-        run.state = run.failures || incomplete || !content || content === '(no response)' ? 'review' : 'finished'
+      continue
+    }
+    if (role === 'permission' || meta?.type === 'permission') {
+      if (meta?.outcome !== 'requested' && meta?.outcome !== 'auto') run.decisions.push(message)
+      continue
+    }
+    if (meta?.type !== 'end') {
+      if (role !== 'assistant' || meta?.toolId ||
+        (meta?.type && meta.type !== 'assistant' && meta.type !== 'agent_message')) continue
+      // Live activity and text arrive as separate rows. Persisted replies can
+      // carry the same boundary in Unicode code points for history and reload.
+      let answer = content
+      if (meta?.answerStart && meta.answerStart > 0) {
+        const chars = Array.from(content)
+        if (meta.answerStart <= chars.length) {
+          run.updates.push(chars.slice(0, meta.answerStart).join('').trim())
+          answer = chars.slice(meta.answerStart).join('')
+        }
       }
-      run.reply = content
+      if (answer.trim() && answer.trim() !== '(no response)') {
+        run.reply = run.reply ? run.reply + '\n\n' + answer : answer
+      }
+      if (meta?.type === 'agent_message' && !meta.stopReason) continue
+    }
+    if (meta?.stopReason === 'cancelled') {
+      run.state = 'cancelled'
+    } else {
+      const incomplete = meta?.stopReason && meta.stopReason !== 'end_turn'
+      run.state = run.failures || incomplete || !run.reply ? 'review' : 'finished'
     }
   }
   for (const item of runs) {
     if (item.request.runStatus) item.state = item.request.runStatus
+    if (item.state === 'finished' && (!item.reply || item.failures)) item.state = 'review'
   }
   if (run && live && ['unknown', 'running', 'approval'].includes(run.state)) run.state = live
   return runs

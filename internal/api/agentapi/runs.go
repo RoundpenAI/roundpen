@@ -12,9 +12,12 @@ import (
 
 	"github.com/RoundpenAI/roundpen/internal/api/auth"
 	"github.com/RoundpenAI/roundpen/internal/httpx"
+	"github.com/RoundpenAI/roundpen/internal/rungit"
 )
 
 func (h *Handler) mountRuns(mux *http.ServeMux) {
+	mux.HandleFunc("GET /v1/agent-sessions/{id}/repositories", h.repositories)
+	mux.HandleFunc("POST /v1/agent-sessions/{id}/repositories", h.cloneRepository)
 	mux.HandleFunc("GET /v1/runs", h.listRuns)
 	mux.HandleFunc("GET /v1/runs/{runID}", h.getRun)
 	mux.HandleFunc("GET /v1/runs/{runID}/patch", h.getPatch)
@@ -130,4 +133,52 @@ func (h *Handler) commitRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusCreated, run)
+}
+
+func (h *Handler) repositories(w http.ResponseWriter, r *http.Request) {
+	owner := runOwner(w, r)
+	if owner == "" {
+		return
+	}
+	repos, err := h.RunGit.Repositories(r.Context(), owner, r.PathValue("id"))
+	if err != nil {
+		repositoryError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"repos": repos})
+}
+
+func (h *Handler) cloneRepository(w http.ResponseWriter, r *http.Request) {
+	owner := runOwner(w, r)
+	if owner == "" {
+		return
+	}
+	var req struct {
+		Host     string `json:"host"`
+		FullName string `json:"fullName"`
+	}
+	typ, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if typ != "application/json" || json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048)).Decode(&req) != nil || req.Host == "" || req.FullName == "" {
+		httpx.WriteErr(w, http.StatusBadRequest, "invalid repository")
+		return
+	}
+	repo, err := h.RunGit.Clone(r.Context(), owner, r.PathValue("id"), req.Host, req.FullName)
+	if err != nil {
+		repositoryError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"path": repo})
+}
+
+func repositoryError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, rungit.ErrInvalid):
+		httpx.WriteErr(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, rungit.ErrAccess):
+		httpx.WriteErr(w, http.StatusForbidden, err.Error())
+	case errors.Is(err, rungit.ErrConflict):
+		httpx.WriteErr(w, http.StatusConflict, err.Error())
+	default:
+		httpx.WriteErr(w, http.StatusBadGateway, "could not prepare workspace repository")
+	}
 }

@@ -518,6 +518,20 @@ func (s *Service) gitCredentials(ctx context.Context, userID string) ([]gitcred.
 	return gitcred.MergeCreds(pats, idents), nil
 }
 
+// HasGitHost checks the same per-user connections used for sandbox injection.
+func (s *Service) HasGitHost(ctx context.Context, userID, host string) bool {
+	creds, err := s.gitCredentials(ctx, userID)
+	if err != nil {
+		return false
+	}
+	for _, c := range creds {
+		if source, ok := c.RepoHost(); ok && source.Host == host {
+			return true
+		}
+	}
+	return false
+}
+
 // ReinjectGit rewrites the git credential files of a running agent sandbox.
 // It never starts one: without a running sandbox the next EnsureAgent injects.
 func (s *Service) ReinjectGit(ctx context.Context, userID string) {

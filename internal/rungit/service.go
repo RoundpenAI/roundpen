@@ -26,7 +26,8 @@ type Service struct {
 	Exec interface {
 		Exec(context.Context, string, sandbox.ExecRequest) (*sandbox.ExecResult, error)
 	}
-	Policy policy.Loader
+	Policy    policy.Loader
+	Connected func(context.Context, string, string) bool
 }
 
 var (
@@ -99,25 +100,39 @@ changes() {
 `
 
 func (s *Service) execute(ctx context.Context, owner string, r *agentsession.Run, script string, args ...string) ([]byte, error) {
-	if s == nil || !ValidRepository(r.Repository) {
+	return s.workspace(ctx, owner, r.SessionID, r.Repository, "", setup+script, args...)
+}
+
+// Local discovery, snapshots and commits run offline. Only an explicit clone
+// may use the session's network permissions and a connected host.
+func (s *Service) workspace(ctx context.Context, owner, session, repo, remoteHost, script string, args ...string) ([]byte, error) {
+	if s == nil || !ValidRepository(repo) {
 		return nil, errors.New("invalid workspace repository")
 	}
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	timeout := 45 * time.Second
+	if remoteHost != "" {
+		timeout = 10 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout+15*time.Second)
 	defer cancel()
 	ctx = authz.WithActor(ctx, authz.Actor{Username: owner})
-	p, err := s.Policy(ctx, owner, r.SessionID)
-	if err != nil || p == nil || !p.Capabilities.Shell || !policy.CheckDirectory(p, path.Join("/workspace", r.Repository), "readwrite").Allowed {
-		return nil, errors.New("Git requires workspace shell access")
+	p, err := s.Policy(ctx, owner, session)
+	if err != nil || p == nil || !p.Capabilities.Shell || !policy.CheckDirectory(p, path.Join("/workspace", repo), "readwrite").Allowed {
+		return nil, ErrAccess
+	}
+	profile := *p
+	if remoteHost == "" {
+		profile.NetworkTier = policy.NetworkNone
+		profile.GitProxy = nil
+	} else if !policy.CheckNetwork(p, "https://"+remoteHost).Allowed || s.Connected == nil || !s.Connected(ctx, owner, remoteHost) {
+		return nil, ErrAccess
 	}
 	sb, err := s.Slots.EnsureAgent(ctx, owner)
 	if err != nil || sb == nil {
 		return nil, errors.New("agent workspace unavailable")
 	}
-	offline := *p
-	offline.NetworkTier = policy.NetworkNone
-	offline.GitProxy = nil
-	cmd := []string{"/usr/bin/env", "-i", "PATH=/usr/bin:/bin:/sbin", "LC_ALL=C", "/bin/sh", "-ec", setup + script, "roundpen", r.Repository}
-	res, err := s.Exec.Exec(policy.WithProfile(ctx, &offline), sb.ID, sandbox.ExecRequest{Cmd: append(cmd, args...), WorkDir: "/workspace", Timeout: 45 * time.Second})
+	cmd := []string{"/usr/bin/env", "-i", "PATH=/usr/bin:/bin:/sbin", "LC_ALL=C", "/bin/sh", "-ec", script, "roundpen", repo}
+	res, err := s.Exec.Exec(policy.WithProfile(ctx, &profile), sb.ID, sandbox.ExecRequest{Cmd: append(cmd, args...), WorkDir: "/workspace", Timeout: timeout})
 	if err != nil || res == nil || res.ExitCode != 0 {
 		return nil, errors.New("Git operation failed")
 	}

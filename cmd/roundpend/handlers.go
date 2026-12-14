@@ -28,10 +28,10 @@ import (
 	"github.com/RoundpenAI/roundpen/internal/authz"
 	"github.com/RoundpenAI/roundpen/internal/automode"
 	"github.com/RoundpenAI/roundpen/internal/browser"
-	"github.com/RoundpenAI/roundpen/internal/download"
 	"github.com/RoundpenAI/roundpen/internal/browsetask"
 	"github.com/RoundpenAI/roundpen/internal/config"
 	"github.com/RoundpenAI/roundpen/internal/connectors"
+	"github.com/RoundpenAI/roundpen/internal/download"
 	"github.com/RoundpenAI/roundpen/internal/fnosfile"
 	"github.com/RoundpenAI/roundpen/internal/gitcred"
 	"github.com/RoundpenAI/roundpen/internal/hostaccess"
@@ -652,9 +652,10 @@ func newAgentAPI(cfg *config.Config, db *storage.DB, logger *slog.Logger, agentS
 		LLMEnv:         llmEnvFor(items, publicURL),
 		UserVirtualKey: userVKey,
 		RunGit: &rungit.Service{
-			Slots:  envSvc,
-			Exec:   mgr,
-			Policy: runGitPolicy(agentStore, assistants),
+			Slots:     envSvc,
+			Exec:      mgr,
+			Policy:    runGitPolicy(agentStore, assistants),
+			Connected: envSvc.HasGitHost,
 		},
 	}
 	ticketStore := &assistticket.Store{DB: db.SQL}

@@ -49,12 +49,12 @@ func TestRunLifecycle(t *testing.T) {
 	if old.Number != 1 || old.Status != "finished" || old.FinishedAt == nil {
 		t.Fatal(old)
 	}
-	run, err := store.BeginRun(ctx, session, "Fix Bug", "app", "")
+	run, err := store.BeginRun(ctx, session, "Fix Bug", "app", "", map[string]string{"type": "user", "display": "/fix bug"})
 	check(err)
-	if run.Number != 2 {
+	if run.Number != 2 || run.Display != "/fix bug" || run.Prompt != "Fix Bug" {
 		t.Fatal(run)
 	}
-	if _, err = store.BeginRun(ctx, second, "concurrent", "", ""); !errors.Is(err, ErrRunBusy) {
+	if _, err = store.BeginRun(ctx, second, "concurrent", "", "", nil); !errors.Is(err, ErrRunBusy) {
 		t.Fatal(err)
 	}
 	check(store.Approval(ctx, run.ID, true))
@@ -77,7 +77,7 @@ func TestRunLifecycle(t *testing.T) {
 	if err = store.SaveCommit(ctx, run.ID, GitResult{Commit: "again"}); !errors.Is(err, ErrRunBusy) {
 		t.Fatal(err)
 	}
-	retry, err := store.BeginRun(ctx, session, "Fix Bug", "app", run.ID)
+	retry, err := store.BeginRun(ctx, session, "Fix Bug", "app", run.ID, nil)
 	check(err)
 	_, err = store.UpsertRunTool(ctx, session.ID, retry.ID, ToolMeta{ToolID: "a", Title: "Read", Status: "pending"})
 	check(err)
@@ -86,9 +86,9 @@ func TestRunLifecycle(t *testing.T) {
 	if len(rows) != 3 || rows[0].RunNumber != 2 || rows[0].RunStatus != "review" || rows[1].Content != "Bash" {
 		t.Fatal(rows)
 	}
-	list, err = store.Runs(ctx, name, "bug", "", retry.ID)
+	list, err = store.Runs(ctx, name, "/fix", "", retry.ID)
 	check(err)
-	if len(list) != 1 || list[0].Git.Commit != "abc" || list[0].PatchBytes != 5 {
+	if len(list) != 1 || list[0].Display != "/fix bug" || list[0].Git.Commit != "abc" || list[0].PatchBytes != 5 {
 		t.Fatal(list)
 	}
 	if _, err = store.GetRun(ctx, "another", run.ID); !errors.Is(err, sql.ErrNoRows) {

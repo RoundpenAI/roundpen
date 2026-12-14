@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { useRunDrafts } from '../lib/runDrafts'
 import { Banner, Button, Modal, Toast, Typography } from '@douyinfe/semi-ui-19'
 import { IconChevronDown, IconRefresh, IconUpload } from '@douyinfe/semi-icons'
 import { ApiError, meWorkspace, type DirEntry } from '../api'
@@ -30,6 +31,10 @@ type Clipboard = { mode: 'cut' | 'copy'; paths: string[] } | null
 export function WorkspacePage() {
   const t = useT()
   const [searchParams] = useSearchParams()
+  const drafts = useRunDrafts()
+  const navigate = useNavigate()
+  const fromComposer = useLocation().state?.fromComposer
+  const target = drafts.target?.url === fromComposer ? drafts.target : undefined
   const initialPath = (() => {
     const raw = (searchParams.get('path') ?? '').trim()
     if (!raw || raw === '/' || raw.includes('..')) return '.'
@@ -505,6 +510,11 @@ export function WorkspacePage() {
         </div>
         {selected.length > 0 && (
           <>
+            {target && !split && <Button onClick={() => {
+              const refs = selected.map(name => JSON.stringify('/workspace/' + absOf(name)))
+              drafts.save(target.id, [drafts.get(target.id).trimEnd(), ...refs].filter(Boolean).join('\n') + '\n')
+              navigate(target.url)
+            }}>{t('run.addToDraft')}</Button>}
             {fileAbsOfSelected(selected).length > 0 ? (
               <Button
                 type="primary"
