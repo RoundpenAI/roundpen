@@ -1,11 +1,12 @@
-import { expect, test, type Page, type WebSocketRoute } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { live, loginViaApi } from './helpers'
+import { installChatStreamMock, pushChatFrame, type ChatActionFrame } from './chatStreamMock'
 
 test.skip(live, 'Uses the local UI fixtures and a simulated agent stream')
 
-const session = '/a/assistant-1/s/session-1'
+const session = '/a/as-seed/s/sess-seed'
 const agent = {
-  id: 'assistant-1', name: '代码助手', bio: '', status: 'active',
+  id: 'as-seed', name: '代码助手', bio: '', status: 'active',
   kind: 'system', capabilities: { shell: true },
 }
 const rows = [
@@ -17,19 +18,21 @@ const rows = [
   { role: 'assistant', content: '请核对计数器测试', meta: { type: 'assistant', stopReason: 'end_turn' } },
   { role: 'user', content: '查找最新文档' },
   { role: 'assistant', content: '见 README', meta: { type: 'assistant', stopReason: 'end_turn' } },
-].map((row, i) => ({ id: 'msg-' + i, sessionId: 'session-1', createdAt: new Date().toISOString(), content: '', ...row }))
+].map((row, i) => ({ id: 'msg-' + i, sessionId: 'sess-seed', createdAt: new Date().toISOString(), content: '', ...row }))
 
-async function openRuns(page: Page, onConnect: (ws: WebSocketRoute) => void = () => {}) {
+async function openRuns(page: Page, onAction: (action: ChatActionFrame) => void = () => {}) {
   await loginViaApi(page)
   await page.route('**/v1/assistants', r => r.fulfill({ json: { assistants: [agent] } }))
-  await page.route('**/v1/agent-sessions/session-1/messages', r => r.fulfill({ json: { messages: rows } }))
-  await page.routeWebSocket('**/v1/agent-sessions/session-1/ws', onConnect)
+  await page.route('**/v1/assistants/as-seed/ensure-session', r => r.fulfill({ json: { sessionId: 'sess-seed' } }))
+  await page.route('**/v1/agent-sessions/sess-seed/messages', r => r.fulfill({ json: { messages: rows } }))
+  await installChatStreamMock(page, { initialFrames: [], onAction })
   await page.goto('/a')
-  await expect(page.getByText('已连接', { exact: true })).toBeVisible()
+  await expect(page.locator('.run-connection.open')).toBeAttached()
 }
 
 test('new accounts can create an assistant instead of waiting indefinitely', async ({ page }) => {
   await loginViaApi(page)
+  await page.route('**/v1/assistants', r => r.fulfill({ json: { assistants: [] } }))
   await page.goto('/a')
   await page.getByRole('link', { name: '新建助手' }).click()
   await expect(page.getByLabel('名称')).toBeVisible()
@@ -42,9 +45,15 @@ test('search and review a single run, including failed commands and file edits',
   await page.getByRole('link', { name: /需检查.*修复计数器/ }).click()
   await expect(page).toHaveURL(session + '?run=1')
   await expect(page.getByText('见 README')).toHaveCount(0)
+  await expect(page.getByText('请核对计数器测试')).toBeVisible()
+  await expect(page.getByText('1 次失败')).toBeVisible()
+  await expect(page.getByText('src/count.ts')).toHaveCount(0)
+  await page.getByText('执行记录', { exact: true }).click()
+  await expect(page.getByText('npm test')).toHaveCount(0)
+  await expect(page.getByText('assertion failed')).toHaveCount(0)
   await page.getByText('src/count.ts', { exact: true }).click()
   await expect(page.getByLabel('替换后')).toHaveText('let n = 1')
-  await expect(page.getByRole('link', { name: /下载工作区/ })).toHaveAttribute('href', '/v1/me/workspace/files/content?path=src%2Fcount.ts')
+  await expect(page.getByRole('link', { name: /下载工作区/ })).toHaveAttribute('href', '/v1/me/workspace/files/content?path=src%2Fcount.ts&download=1')
   await page.getByText('exit 1').click()
   await expect(page.getByText('assertion failed')).toBeVisible()
   await page.evaluate(() => {
@@ -56,12 +65,17 @@ test('search and review a single run, including failed commands and file edits',
       },
     })
   })
+  await page.getByRole('button', { name: '复制回答' }).click()
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('请核对计数器测试')
+  await page.getByRole('button', { name: '更多操作' }).click()
   await page.getByRole('button', { name: '复制摘要' }).click()
   await expect(page.getByText('已复制交付摘要')).toBeVisible()
   const summary = await page.evaluate(() => navigator.clipboard.readText())
-  expect(summary).toContain('src/count.ts')
-  expect(summary).toContain('npm test (exit 1)')
+  expect(summary).toContain('1 个文件 · 1 条命令')
+  expect(summary).toContain('1 次失败')
+  expect(summary).not.toMatch(/src\/count|npm test|assertion failed/)
   expect(summary).not.toContain('见 README')
+  await page.getByRole('button', { name: '更多操作' }).click()
   await page.getByRole('button', { name: '复用任务' }).click()
   await expect(page.getByLabel('任务描述')).toHaveValue('修复计数器')
   await page.getByRole('link', { name: '返回 Runs' }).click()
@@ -70,26 +84,18 @@ test('search and review a single run, including failed commands and file edits',
 })
 
 test('start, inspect and approve, check delivery, then draft a verification run', async ({ page }) => {
-  let client: WebSocketRoute
   const sent: string[] = []
   await page.route('**/v1/assist-tickets/ticket-1/resolve', async r => {
-    expect(r.request().postDataJSON()).toEqual({ resolution: 'allow_once', optionId: 'allow' })
+    expect(r.request().postDataJSON()).toEqual({ resolution: 'allow_once', note: 'Allow once' })
     await r.fulfill({ json: {} })
-    client.send(JSON.stringify({ type: 'permission_resolved', ticketId: 'ticket-1', message: 'allow' }))
-    client.send(JSON.stringify({ type: 'event', event: { type: 'tool_call_update', toolId: 'write-1', status: 'completed' } }))
-    client.send(JSON.stringify({ type: 'event', event: { type: 'agent_message', text: '已写入新文件' } }))
-    client.send(JSON.stringify({ type: 'done', stopReason: 'end_turn' }))
+    await pushChatFrame(page, { type: 'permission_resolved', ticketId: 'ticket-1', message: 'allow' })
+    await pushChatFrame(page, { type: 'event', event: { type: 'tool_call_update', toolId: 'write-1', status: 'completed' } })
+    await pushChatFrame(page, { type: 'event', event: { type: 'agent_message', text: '已写入新文件' } })
+    await pushChatFrame(page, { type: 'done', stopReason: 'end_turn' })
+    await pushChatFrame(page, { type: 'event', event: { type: 'run_finished' } })
   })
-  await openRuns(page, ws => {
-    client = ws
-    ws.onMessage(data => {
-      const frame = JSON.parse(String(data))
-      sent.push(frame.text)
-      const input = { file_path: 'new.ts', content: 'export default 1' }
-      ws.send(JSON.stringify({ type: 'event', event: { type: 'tool_call', toolId: 'write-1', title: 'Write', status: 'pending', input } }))
-      ws.send(JSON.stringify({ type: 'permission_request', ticketId: 'ticket-1', title: 'Write', event: input,
-        options: [{ optionId: 'allow', name: 'Allow once', kind: 'allow_once' }] }))
-    })
+  await openRuns(page, frame => {
+    if (frame.type === 'prompt') sent.push(frame.text!)
   })
   await page.getByRole('button', { name: '实现功能' }).click()
   await expect(page.getByLabel('任务描述')).toHaveValue(/实现以下功能/)
@@ -98,11 +104,25 @@ test('start, inspect and approve, check delivery, then draft a verification run'
   await page.getByRole('button', { name: '开始 Run' }).click()
   await expect(page).toHaveURL(session + '?run=3')
   await expect(page.getByRole('heading', { name: '写一个文件' })).toBeVisible()
+  const input = { file_path: 'new.ts', content: 'export default 1' }
+  await pushChatFrame(page, { type: 'event', event: { type: 'agent_thought', text: 'internal thought' } })
+  await pushChatFrame(page, { type: 'event', event: { type: 'tool_call', toolId: 'write-1', title: 'Write', status: 'pending', input } })
+  await expect(page.getByText('正在修改文件')).toBeVisible()
+  await expect(page.getByText('internal thought')).toHaveCount(0)
+  await expect(page.getByText('new.ts')).toHaveCount(0)
+  await pushChatFrame(page, { type: 'permission_request', ticketId: 'ticket-1', requestId: 'write-1', title: 'Write',
+    options: [{ optionId: 'allow', name: 'Allow once', kind: 'allow_once' }] })
   await expect(page.getByText('待审批', { exact: true })).toBeVisible()
+  await expect(page.getByText('new.ts', { exact: true })).toBeVisible()
+  await expect(page.getByText(/"file_path": "new.ts"/)).toBeHidden()
+  await page.getByText('查看完整参数').click()
   await expect(page.getByText(/"file_path": "new.ts"/)).toBeVisible()
   await expect(page.getByRole('link', { name: /下载工作区/ })).toHaveCount(0)
   await page.getByRole('button', { name: '允许一次', exact: true }).click()
   await expect(page.getByText('已结束', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '发送', exact: true })).toBeVisible()
+  await expect(page.getByText('new.ts')).toHaveCount(0)
+  await page.getByText('执行记录', { exact: true }).click()
   await page.getByText('new.ts', { exact: true }).click()
   await expect(page.getByLabel('写入内容')).toHaveText('export default 1')
   await page.getByRole('button', { name: '验证改动' }).click()
@@ -112,9 +132,9 @@ test('start, inspect and approve, check delivery, then draft a verification run'
 
 test('narrow view supports menu, keyboard submission and cancellation', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 740 })
-  await openRuns(page, ws => ws.onMessage(data => {
-    if (JSON.parse(String(data)).type === 'cancel') ws.send(JSON.stringify({ type: 'done', stopReason: 'cancelled' }))
-  }))
+  await openRuns(page, frame => {
+    if (frame.type === 'cancel') void pushChatFrame(page, { type: 'done', stopReason: 'cancelled' })
+  })
   await expect(page.getByRole('button', { name: '打开菜单' })).toBeVisible()
   expect(await page.locator('.run-scroll').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
   await page.getByLabel('任务描述').fill('检查工作区')
@@ -129,59 +149,54 @@ test('workspace can add a file to the current draft without sending it', async (
   await page.route('**/v1/me/workspace/files?*', route => route.fulfill({
     json: { entries: [{ name: 'hello world.ts', is_dir: false, size: 16 }] },
   }))
-  await openRuns(page, ws => ws.onMessage(data => { sent.push(data) }))
+  await openRuns(page, f => { if (f.type === 'prompt') sent.push(f) })
   await page.getByLabel('任务描述').fill('审查这个文件')
   await page.getByRole('link', { name: '打开共享工作区' }).click()
-  await page.getByRole('button', { name: '添加到 Run hello world.ts' }).click()
+  await page.getByRole('row').filter({ hasText: 'hello world.ts' }).locator('.semi-checkbox').click()
+  await page.getByRole('button', { name: '加入会话草稿' }).click()
   await expect(page).toHaveURL(session)
   await expect(page.getByLabel('任务描述')).toHaveValue('审查这个文件\n"/workspace/hello world.ts"\n')
   expect(sent).toEqual([])
 })
 
 test('reconnect recovers the final response without replaying a prompt', async ({ page }) => {
-  let connected = 0
   let prompts = 0
-  await openRuns(page, ws => {
-    connected++
-    ws.onMessage(async () => {
-      prompts++
-      if (connected !== 1) return
-      await page.route('**/v1/agent-sessions/session-1/messages', route => route.fulfill({
-        json: { messages: [...rows,
-          { ...rows[0], id: 'u3', content: '查看依赖' },
-          { ...rows[3], id: 'a3', content: '已检查依赖' },
-        ] },
-      }))
-      await ws.close()
-    })
+  await openRuns(page, frame => {
+    if (frame.type === 'prompt') prompts++
   })
   await page.getByLabel('任务描述').fill('查看依赖')
   await page.getByRole('button', { name: '开始 Run' }).click()
+  await expect.poll(() => prompts).toBe(1)
+  await page.route('**/v1/agent-sessions/sess-seed/messages', route => route.fulfill({
+    json: { messages: [...rows,
+      { ...rows[0], id: 'u3', content: '查看依赖' },
+      { ...rows[3], id: 'a3', content: '已检查依赖' },
+    ] },
+  }))
+  await page.evaluate(() => window.__rpSseClose?.())
   await expect(page.getByText('已检查依赖', { exact: true })).toBeVisible()
   expect(prompts).toBe(1)
 })
 
 test('a browser task hands off one prompt without replay on refresh', async ({ page }) => {
   const sent: string[] = []
-  await loginViaApi(page)
-  await page.routeWebSocket('**/v1/agent-sessions/session-1/ws', ws => {
-    ws.onMessage(data => {
-      sent.push(JSON.parse(String(data)).text)
-      ws.send(JSON.stringify({ type: 'event', event: { type: 'agent_message', text: '完成检查' } }))
-      ws.send(JSON.stringify({ type: 'done', stopReason: 'end_turn' }))
-    })
+  await openRuns(page, frame => {
+    if (frame.type === 'prompt') sent.push(frame.text!)
   })
   await page.goto('/workspace')
-  await page.evaluate(() => sessionStorage.setItem('roundpen.pendingPrompt.session-1', '检查首页'))
+  await page.evaluate(() => sessionStorage.setItem('roundpen.pendingPrompt.sess-seed', '检查首页'))
   await page.goto(session)
+  await expect.poll(() => sent).toEqual(['检查首页'])
+  await pushChatFrame(page, { type: 'event', event: { type: 'agent_message', text: '完成检查' } })
+  await pushChatFrame(page, { type: 'done', stopReason: 'end_turn' })
   await expect(page.getByText('完成检查', { exact: true })).toBeVisible()
   await page.reload()
-  await expect(page.getByText('已连接', { exact: true })).toBeVisible()
+  await expect(page.locator('.run-connection.open')).toBeAttached()
   expect(sent).toEqual(['检查首页'])
 })
 
 const stored = {
-  id: 'run-abc', number: 3, assistantId: agent.id, assistantName: agent.name, sessionId: 'session-1',
+  id: 'run-abc', number: 3, assistantId: agent.id, assistantName: agent.name, sessionId: 'sess-seed',
   prompt: '修复登录表单校验', repository: 'app', status: 'finished', patchBytes: 120,
   startedAt: '2026-01-09T04:00:00Z', finishedAt: '2026-01-09T04:01:00Z',
   git: { target: 'main', base: '1'.repeat(40), origin: 'https://github.com/example/app' },
@@ -198,15 +213,15 @@ async function mockRecord(page: Page) {
 
 test('select a repository, follow a stable ID, and retry with the original context', async ({ page }) => {
   await mockRecord(page)
-  const sent: { text: string; repository?: string; retryOf?: string }[] = []
-  await openRuns(page, ws => ws.onMessage(data => {
-    const frame = JSON.parse(String(data))
+  const sent: ChatActionFrame[] = []
+  await openRuns(page, async frame => {
+    if (frame.type !== 'prompt') return
     sent.push(frame)
     const runId = sent.length === 1 ? stored.id : 'run-def'
-    ws.send(JSON.stringify({ type: 'event', runId, event: { type: 'run_started', number: sent.length + 2, text: frame.text, repository: frame.repository } }))
-    ws.send(JSON.stringify({ type: 'event', runId, event: { type: 'agent_message', text: '完成校验和测试' } }))
-    ws.send(JSON.stringify({ type: 'done', runId, runStatus: 'finished', stopReason: 'end_turn' }))
-  }))
+    await pushChatFrame(page, { type: 'event', runId, event: { type: 'run_started', number: sent.length + 2, text: frame.text, repository: frame.repository } })
+    await pushChatFrame(page, { type: 'event', runId, event: { type: 'agent_message', text: '完成校验和测试' } })
+    await pushChatFrame(page, { type: 'done', runId, runStatus: 'finished', stopReason: 'end_turn' })
+  })
   await page.getByLabel('任务描述').fill(stored.prompt)
   await page.getByRole('button', { name: /跟踪本次/ }).click()
   const repo = page.getByLabel('Git 仓库相对路径')
@@ -215,9 +230,13 @@ test('select a repository, follow a stable ID, and retry with the original conte
   await repo.fill('app')
   await page.getByRole('button', { name: '开始 Run' }).click()
   await expect(page.getByRole('link', { name: 'Run #3' })).toHaveAttribute('href', '/runs/run-abc')
+  await expect(page.getByText('完成校验和测试')).toBeVisible()
+  await expect(page.getByText('+new', { exact: true })).toHaveCount(0)
+  await page.getByText('Git Diff', { exact: true }).click()
   await expect(page.getByText('+new', { exact: true })).toBeVisible()
   expect(sent[0]).toMatchObject({ text: stored.prompt, repository: 'app' })
   page.once('dialog', async d => { await d.accept() })
+  await page.getByRole('button', { name: '更多操作' }).click()
   await page.getByRole('button', { name: '重新运行' }).click()
   await expect(page).toHaveURL(session + '?run=4')
   await expect(page.getByRole('link', { name: 'Run #4' })).toBeVisible()
@@ -242,6 +261,9 @@ test('review a saved diff, confirm local delivery, and prepare a pull request wi
   await page.getByLabel('筛选状态').selectOption('finished')
   await expect(page.getByText(stored.prompt)).toBeVisible()
   await page.getByText(stored.prompt).click()
+  await expect(page.getByText('完成校验和测试')).toBeVisible()
+  await expect(page.getByText('+new', { exact: true })).toHaveCount(0)
+  await page.getByText('Git Diff', { exact: true }).click()
   await expect(page.getByText('+new', { exact: true })).toBeVisible()
   await expect(page.getByRole('link', { name: '下载补丁' })).toHaveAttribute('href', '/v1/runs/run-abc/patch')
   await page.getByRole('button', { name: '创建本地分支并提交' }).click()
@@ -258,14 +280,15 @@ test('review a saved diff, confirm local delivery, and prepare a pull request wi
   await expect(page.getByLabel('搜索任务、助手或仓库')).toHaveValue('app')
   await page.getByText(stored.prompt).click()
   await page.getByRole('link', { name: '回到会话' }).click()
+  await page.getByRole('button', { name: '更多操作' }).click()
   await expect(page.getByRole('button', { name: '重新运行' })).toBeVisible()
   await expect(page.getByRole('heading', { name: stored.prompt })).toBeVisible()
 })
 
 test('a rejected submission restores the draft without inventing a Run', async ({ page }) => {
-  await openRuns(page, ws => ws.onMessage(() => {
-    ws.send(JSON.stringify({ type: 'error', rejected: true, message: 'Workspace busy' }))
-  }))
+  await openRuns(page, frame => {
+    if (frame.type === 'prompt') void pushChatFrame(page, { type: 'error', rejected: true, message: 'Workspace busy' })
+  })
   await page.getByLabel('任务描述').fill('检查改动')
   await page.getByRole('button', { name: /跟踪本次/ }).click()
   await page.getByLabel('Git 仓库相对路径').fill('app')
@@ -275,4 +298,78 @@ test('a rejected submission restores the draft without inventing a Run', async (
   await expect(page.getByLabel('任务描述')).toHaveValue('检查改动')
   await expect(page.getByLabel('Git 仓库相对路径')).toHaveValue('app')
   await expect(page.locator('.run-row')).toHaveCount(2)
+})
+
+test('reading a plain answer never reveals internal messages, even from history', async ({ page }) => {
+  await openRuns(page)
+  await page.route('**/v1/agent-sessions/sess-seed/messages', r => r.fulfill({ json: { messages: [
+    { ...rows[0], content: 'expanded skill text', meta: { display: '/review 登录流程' } },
+    { ...rows[3], id: 'think', role: 'thought', content: 'internal scratch', meta: { type: 'thought' } },
+    { ...rows[3], id: 'sys', role: 'event', content: 'internal event', meta: { type: 'plan' } },
+    { ...rows[3], content: '结论很简单。' },
+  ] } }))
+  await page.goto(session + '?run=1')
+  await expect(page.getByRole('heading', { name: '/review 登录流程' })).toBeVisible()
+  await expect(page.getByText('结论很简单。')).toBeVisible()
+  await expect(page.locator('.run-detail')).not.toContainText(/internal|expanded skill|执行记录/)
+  await page.getByRole('button', { name: '更多操作' }).click()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('button', { name: '复用任务' })).toHaveCount(0)
+  await page.getByRole('link', { name: '返回 Runs' }).click()
+  await expect(page.getByText('/review 登录流程')).toBeVisible()
+  await expect(page.getByText('expanded skill text')).toHaveCount(0)
+})
+
+test('parallel activity stays collapsed and local to its turn on a narrow screen', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 760 })
+  await openRuns(page)
+  const text = '测试任务\n' + '示例'.repeat(100) + '结尾'
+  await page.getByLabel('任务描述').fill(text)
+  await page.getByLabel('任务描述').press('Control+Enter')
+  await expect(page.getByText('展开全文')).toBeVisible()
+  await expect(page.getByText(/结尾/).and(page.locator('h1'))).toHaveCount(0)
+  await page.getByText('展开全文').click()
+  await expect(page.locator('h1')).toHaveText(text)
+  await page.getByRole('button', { name: '收起', exact: false }).last().click()
+  for (const id of ['one', 'two']) {
+    await pushChatFrame(page, { type: 'event', event: { type: 'tool_call', title: 'Bash', toolId: id,
+      status: 'in_progress', input: { command: 'private command ' + id } } })
+  }
+  await expect(page.getByText('正在执行命令')).toBeVisible()
+  await expect(page.getByText('2 条命令')).toBeVisible()
+  await expect(page.getByText(/private command/)).toHaveCount(0)
+  await page.getByText('执行记录', { exact: true }).click()
+  await page.getByText('命令 1', { exact: true }).click()
+  await expect(page.getByText('private command one')).toBeVisible()
+  await expect(page.getByText('private command two')).toHaveCount(0)
+  await pushChatFrame(page, { type: 'event', event: { type: 'tool_call_update', toolId: 'one',
+    status: 'completed', output: { stdout: 'ok', exitCode: 0 } } })
+  await expect(page.getByText('private command one')).toBeVisible()
+  expect(await page.locator('.run-scroll').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await page.getByRole('link', { name: '返回 Runs' }).click()
+  await page.getByText('查找最新文档').click()
+  await expect(page.getByText('见 README')).toBeVisible()
+  await expect(page.getByText(/private command/)).toHaveCount(0)
+  await page.getByText('查看当前 Run').click()
+  await expect(page.getByText('2 条命令')).toBeVisible()
+  await expect(page.getByText(/private command/)).toHaveCount(0)
+})
+
+test('late errors stay behind the failed run disclosure when switching runs', async ({ page }) => {
+  await openRuns(page)
+  await page.getByLabel('任务描述').fill('检查依赖')
+  await page.getByLabel('任务描述').press('Control+Enter')
+  const runId = 'failed-run'
+  await pushChatFrame(page, { type: 'event', runId, event: { type: 'run_started', number: 3, text: '检查依赖' } })
+  await pushChatFrame(page, { type: 'done', runId, runStatus: 'failed', stopReason: 'end_turn' })
+  await pushChatFrame(page, { type: 'event', event: { type: 'run_finished', id: runId } })
+  await pushChatFrame(page, { type: 'error', runId, runStatus: 'failed', message: 'internal diagnostic' })
+  await expect(page.locator('.run-byline')).toContainText('失败')
+  await expect(page.getByText('internal diagnostic')).not.toBeVisible()
+  await page.getByText('查看错误详情').click()
+  await expect(page.getByText('internal diagnostic')).toBeVisible()
+  await page.getByRole('link', { name: '返回 Runs' }).click()
+  await page.getByText('查找最新文档').click()
+  await expect(page.getByText('见 README')).toBeVisible()
+  await expect(page.getByText('internal diagnostic')).toHaveCount(0)
 })

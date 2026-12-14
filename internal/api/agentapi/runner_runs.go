@@ -32,7 +32,7 @@ func (r *runner) clearActiveRun() {
 }
 
 // beginTrackedRun creates a persistent Run (and its user message) for a prompt.
-func (r *runner) beginTrackedRun(ctx context.Context, text, repo, retryOf string) (*agentsession.Run, error) {
+func (r *runner) beginTrackedRun(ctx context.Context, text, repo, retryOf string, meta any) (*agentsession.Run, error) {
 	if r.handler == nil || r.handler.Store == nil || r.session == nil {
 		return nil, errors.New("session store unavailable")
 	}
@@ -47,10 +47,17 @@ func (r *runner) beginTrackedRun(ctx context.Context, text, repo, retryOf string
 			return nil, err
 		}
 		text, repo = prev.Prompt, prev.Repository
+		if prev.Display != "" {
+			meta = map[string]any{"type": "user", "display": prev.Display}
+		}
 	}
-	run, err := r.handler.Store.BeginRun(ctx, r.session, text, repo, retryOf)
+	run, err := r.handler.Store.BeginRun(ctx, r.session, text, repo, retryOf, meta)
 	if err != nil {
 		return nil, err
+	}
+	visible := run.Display
+	if visible == "" {
+		visible = run.Prompt
 	}
 	r.setActiveRun(run)
 	r.broadcast(streamOut{
@@ -59,7 +66,7 @@ func (r *runner) beginTrackedRun(ctx context.Context, text, repo, retryOf string
 			"type":       "run_started",
 			"id":         run.ID,
 			"number":     run.Number,
-			"text":       run.Prompt,
+			"text":       visible,
 			"repository": run.Repository,
 			"startedAt":  run.StartedAt,
 			"retryOf":    run.RetryOf,

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	acp "github.com/coder/acp-go-sdk"
 
@@ -117,9 +118,10 @@ type runner struct {
 	pending      []pendingItem // queued prompts while a turn is in progress
 	queueVer     uint64        // monotonic queue-snapshot version (frame ordering)
 
-	reply   strings.Builder
-	thought strings.Builder
-	thinkAt time.Time
+	reply       strings.Builder
+	answerStart int // byte offset after the last tool boundary in reply
+	thought     strings.Builder
+	thinkAt     time.Time
 
 	perms map[string]*permWait
 
@@ -307,6 +309,12 @@ func (r *runner) onEvent(ev acpclient.Event) {
 		r.thought.WriteString(ev.Text)
 		r.mu.Unlock()
 	case "tool_call", "tool_call_update":
+		// Late updates to a running tool must not split an answer in progress.
+		if ev.Type == "tool_call" {
+			r.mu.Lock()
+			r.answerStart = r.reply.Len()
+			r.mu.Unlock()
+		}
 		_, _ = r.handler.Store.UpsertRunTool(r.ctx, r.session.ID, r.activeRunID(), agentsession.ToolMeta{
 			Type:   "tool_call",
 			ToolID: ev.ToolID,
@@ -397,7 +405,7 @@ func (r *runner) startUserTurn(text string, meta any, clientMsgID, repository, r
 	}
 	r.mu.Unlock()
 
-	run, err := r.beginTrackedRun(r.ctx, text, repository, retryOf)
+	run, err := r.beginTrackedRun(r.ctx, text, repository, retryOf, meta)
 	if err != nil {
 		msg := err.Error()
 		if errors.Is(err, agentsession.ErrRunBusy) {
@@ -406,18 +414,9 @@ func (r *runner) startUserTurn(text string, meta any, clientMsgID, repository, r
 		r.broadcast(streamOut{Type: "error", Message: msg})
 		return
 	}
-	r.applyRunUserMeta(run.ID, meta)
 	r.mu.Lock()
 	r.beginTurnLocked(run.Prompt)
 	r.mu.Unlock()
-}
-
-func (r *runner) applyRunUserMeta(runID string, meta any) {
-	if runID == "" || meta == nil || r.handler == nil || r.handler.Store == nil {
-		return
-	}
-	// BeginRun inserts {"type":"user"}; overlay slash-command / clientMsgId fields.
-	_ = r.handler.Store.SetMessageMeta(r.ctx, runID, meta)
 }
 
 // steer injects a user message into the running turn, falling back to the
@@ -479,6 +478,7 @@ func (r *runner) unqueue(messageID string, c *streamClient) {
 func (r *runner) beginTurnLocked(text string) {
 	r.busy = true
 	r.reply.Reset()
+	r.answerStart = 0
 	r.thought.Reset()
 	r.thinkAt = time.Time{}
 	go r.runTurn(text)
@@ -505,13 +505,14 @@ func (r *runner) promptAndWait(ctx context.Context, text string) error {
 		return fmt.Errorf("session busy")
 	}
 	r.mu.Unlock()
-	run, err := r.beginTrackedRun(ctx, text, "", "")
+	run, err := r.beginTrackedRun(ctx, text, "", "", nil)
 	if err != nil {
 		return err
 	}
 	r.mu.Lock()
 	r.busy = true
 	r.reply.Reset()
+	r.answerStart = 0
 	r.thought.Reset()
 	r.thinkAt = time.Time{}
 	r.mu.Unlock()
@@ -538,7 +539,7 @@ func (r *runner) executeTurn(ctx context.Context, text string) error {
 		if err := r.handler.RunGit.Before(ctx, r.session.UserID, run); err != nil {
 			msg := err.Error()
 			r.persist(agentsession.RoleEvent, msg, map[string]string{"type": "error"})
-			r.broadcast(streamOut{Type: "error", Message: msg})
+			r.broadcast(streamOut{Type: "error", Message: msg, RunID: runID, RunStatus: "failed"})
 			r.finishTrackedRun(ctx, "failed", "")
 			return err
 		}
@@ -561,20 +562,14 @@ func (r *runner) executeTurn(ctx context.Context, text string) error {
 			status = "interrupted"
 		}
 		r.finishTrackedRun(ctx, status, "")
-		r.broadcast(streamOut{Type: "error", Message: msg, RunStatus: status})
+		r.broadcast(streamOut{Type: "error", Message: msg, RunID: runID, RunStatus: status})
 		return err
 	}
 	r.flushThought()
 	r.mu.Lock()
-	assistant := strings.TrimSpace(r.reply.String())
+	assistant, meta := assistantReply(r.reply.String(), r.answerStart, string(stop))
 	r.mu.Unlock()
-	if assistant == "" {
-		assistant = "(no response)"
-	}
-	r.persist(agentsession.RoleAssistant, assistant, map[string]string{
-		"type":       "assistant",
-		"stopReason": string(stop),
-	})
+	r.persist(agentsession.RoleAssistant, assistant, meta)
 	r.notifyTurnDone()
 	status := "finished"
 	if string(stop) == "cancelled" || string(stop) == "refusal" {
@@ -584,12 +579,30 @@ func (r *runner) executeTurn(ctx context.Context, text string) error {
 	return nil
 }
 
+// Keep the full reply for model replay and older clients. Mark the start of
+// the post-tool answer in code points so web history can fold progress text.
+func assistantReply(raw string, start int, stop string) (string, map[string]any) {
+	meta := map[string]any{"type": "assistant", "stopReason": stop}
+	reply := strings.TrimSpace(raw)
+	if reply == "" {
+		return "(no response)", meta
+	}
+	if start > 0 && start <= len(raw) {
+		answer := strings.TrimSpace(raw[start:])
+		if answer != reply {
+			meta["answerStart"] = utf8.RuneCountInString(reply[:len(reply)-len(answer)])
+		}
+	}
+	return reply, meta
+}
+
 // finishTurn clears busy state and optionally starts a queued turn. A pending
 // /clear takes the turn slot instead: the runner stays busy across the reset
 // and reset() calls back here once the fresh runtime is up.
 func (r *runner) finishTurn() {
 	r.mu.Lock()
 	r.reply.Reset()
+	r.answerStart = 0
 	r.thought.Reset()
 	r.thinkAt = time.Time{}
 	if r.clearPending {
@@ -608,13 +621,12 @@ func (r *runner) finishTurn() {
 	}
 	r.mu.Unlock()
 	if haveNext {
-		run, err := r.beginTrackedRun(r.ctx, next.Text, next.Repository, next.RetryOf)
+		run, err := r.beginTrackedRun(r.ctx, next.Text, next.Repository, next.RetryOf, next.Meta)
 		if err != nil {
 			r.broadcast(streamOut{Type: "error", Message: err.Error()})
 			r.broadcast(r.snapshot())
 			return
 		}
-		r.applyRunUserMeta(run.ID, next.Meta)
 		r.mu.Lock()
 		r.beginTurnLocked(run.Prompt)
 		r.mu.Unlock()

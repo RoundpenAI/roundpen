@@ -17,6 +17,7 @@ export type StoredRun = {
   assistantName: string
   number: number
   prompt: string
+  display?: string
   status: StoredRunStatus
   startedAt: string
   finishedAt?: string

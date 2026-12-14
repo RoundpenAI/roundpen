@@ -27,6 +27,7 @@ type Run struct {
 	AssistantName string     `json:"assistantName"`
 	Number        int        `json:"number"`
 	Prompt        string     `json:"prompt"`
+	Display       string     `json:"display,omitempty"`
 	Status        string     `json:"status"`
 	RetryOf       string     `json:"retryOf,omitempty"`
 	Repository    string     `json:"repository,omitempty"`
@@ -48,7 +49,14 @@ var ErrRunBusy = errors.New("a Run is already using this workspace")
 
 // Serialize admission, not execution. Ordinary turns can still run concurrently
 // across sessions, but a tracked diff must not mix two assistants' changes.
-func (s *Store) BeginRun(ctx context.Context, sess *Session, prompt, repo, retry string) (*Run, error) {
+func (s *Store) BeginRun(ctx context.Context, sess *Session, prompt, repo, retry string, meta any) (*Run, error) {
+	if meta == nil {
+		meta = map[string]string{"type": "user"}
+	}
+	raw, err := json.Marshal(meta)
+	if err != nil {
+		return nil, err
+	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -74,8 +82,11 @@ func (s *Store) BeginRun(ctx context.Context, sess *Session, prompt, repo, retry
  RETURNING ordinal,started_at`, run.ID, sess.ID, repo, retry).Scan(&run.Number, &run.StartedAt); err != nil {
 		return nil, err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO agent_messages (id,session_id,role,content,meta,created_at,run_id)
- VALUES ($1,$2,'user',$3,'{"type":"user"}',$4,$1)`, run.ID, sess.ID, prompt, run.StartedAt); err != nil {
+	// Publish the display text atomically with the expanded prompt. A session
+	// reloading during startup must never briefly show the skill instructions.
+	if err = tx.QueryRowContext(ctx, `INSERT INTO agent_messages (id,session_id,role,content,meta,created_at,run_id)
+ VALUES ($1,$2,'user',$3,$4,$5,$1) RETURNING COALESCE(meta->>'display','')`,
+		run.ID, sess.ID, prompt, raw, run.StartedAt).Scan(&run.Display); err != nil {
 		return nil, err
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE agent_sessions SET updated_at=$2 WHERE id=$1`, sess.ID, run.StartedAt); err != nil {
@@ -147,7 +158,7 @@ $backfill$`)
 	return err
 }
 
-const runQuery = `SELECT r.id,r.session_id,COALESCE(s.assistant_id,''),COALESCE(a.name,''),r.ordinal,m.content,
+const runQuery = `SELECT r.id,r.session_id,COALESCE(s.assistant_id,''),COALESCE(a.name,''),r.ordinal,m.content,COALESCE(m.meta->>'display',''),
  r.status,COALESCE(r.retry_of,''),r.repository,r.git,COALESCE(octet_length(r.patch),0),r.started_at,r.finished_at
  FROM agent_runs r JOIN agent_sessions s ON s.id=r.session_id
  LEFT JOIN assistants a ON a.id=s.assistant_id AND a.user_id=s.user_id
@@ -156,7 +167,7 @@ const runQuery = `SELECT r.id,r.session_id,COALESCE(s.assistant_id,''),COALESCE(
 func scanRun(row interface{ Scan(...any) error }) (*Run, error) {
 	var r Run
 	var raw []byte
-	if err := row.Scan(&r.ID, &r.SessionID, &r.AssistantID, &r.AssistantName, &r.Number, &r.Prompt, &r.Status, &r.RetryOf, &r.Repository, &raw, &r.PatchBytes, &r.StartedAt, &r.FinishedAt); err != nil {
+	if err := row.Scan(&r.ID, &r.SessionID, &r.AssistantID, &r.AssistantName, &r.Number, &r.Prompt, &r.Display, &r.Status, &r.RetryOf, &r.Repository, &raw, &r.PatchBytes, &r.StartedAt, &r.FinishedAt); err != nil {
 		return nil, err
 	}
 	return &r, json.Unmarshal(raw, &r.Git)
@@ -168,7 +179,7 @@ func (s *Store) GetRun(ctx context.Context, owner, id string) (*Run, error) {
 
 func (s *Store) Runs(ctx context.Context, owner, query, status, before string) ([]*Run, error) {
 	rows, err := s.DB.QueryContext(ctx, runQuery+`
- AND ($2='' OR strpos(lower(m.content),lower($2))>0 OR strpos(lower(a.name),lower($2))>0 OR strpos(lower(r.repository),lower($2))>0)
+ AND ($2='' OR strpos(lower(COALESCE(NULLIF(m.meta->>'display',''),m.content)),lower($2))>0 OR strpos(lower(a.name),lower($2))>0 OR strpos(lower(r.repository),lower($2))>0)
  AND ($3='' OR r.status=$3)
  AND ($4='' OR (r.started_at,r.id)<(SELECT b.started_at,b.id FROM agent_runs b JOIN agent_sessions bs ON bs.id=b.session_id WHERE b.id=$4 AND bs.user_id=$1))
  ORDER BY r.started_at DESC,r.id DESC LIMIT 31`, owner, query, status, before)
@@ -201,18 +212,6 @@ func (s *Store) SaveRunGit(ctx context.Context, id string, git GitResult) error 
 		return err
 	}
 	_, err = s.DB.ExecContext(ctx, `UPDATE agent_runs SET git=$2 WHERE id=$1 AND status IN ('running','approval')`, id, raw)
-	return err
-}
-
-func (s *Store) SetMessageMeta(ctx context.Context, id string, meta any) error {
-	if meta == nil {
-		return nil
-	}
-	raw, err := json.Marshal(meta)
-	if err != nil {
-		return err
-	}
-	_, err = s.DB.ExecContext(ctx, `UPDATE agent_messages SET meta=$2 WHERE id=$1`, id, raw)
 	return err
 }
 

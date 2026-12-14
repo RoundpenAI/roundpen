@@ -49,3 +49,58 @@ test('persisted ordinals and crash state survive truncation of session history',
   ], 'queued')
   assert.deepEqual(items.map(r => [r.number, r.state]), [[36, 'interrupted'], [37, 'queued']])
 })
+
+test('only public answer text reaches the reply for a live or stored run', () => {
+  const intro = '先查一下 🔍'
+  const answer = '这里是结论。'
+  const tool = row('tool', { title: 'Read', status: 'completed' }, 'file contents')
+  const internal = [
+    row('assistant', { type: 'thought' }, 'thought'),
+    row('assistant', { type: 'reasoning' }, 'reasoning'),
+    row('event', { type: 'plan' }, 'plan'),
+    row('assistant', { type: 'event' }, 'diagnostic'),
+    row('permission', { type: 'permission', outcome: 'requested' }),
+    row('permission', { type: 'permission', outcome: 'auto' }),
+  ]
+  const [live] = collectRuns([
+    row('user'), ...internal, row('assistant', { type: 'agent_message' }, intro),
+    tool, row('assistant', { type: 'agent_message' }, answer),
+  ], 'running')
+  const [stored] = collectRuns([
+    row('user'), ...internal, tool,
+    row('assistant', { type: 'assistant', answerStart: Array.from(intro).length }, intro + answer),
+  ])
+  for (const item of [live, stored]) {
+    assert.equal(item.reply, answer)
+    assert.deepEqual(item.updates, [intro])
+    assert.equal(item.otherTools.length, 1)
+    assert.equal(item.decisions.length, 0)
+  }
+  assert.equal(live.state, 'running')
+  assert.equal(stored.state, 'finished')
+  assert.equal(collectRuns([row('user'), tool, row('assistant', {}, intro + answer)])[0].reply, intro + answer)
+})
+
+test('missing or failed answers preserve the failure signal without showing placeholders', () => {
+  const [empty] = collectRuns([
+    { ...row('user'), runStatus: 'finished' },
+    row('assistant', { type: 'assistant' }, '(no response)'),
+  ])
+  assert.equal(empty.state, 'review')
+  assert.equal(empty.reply, undefined)
+  const [progress] = collectRuns([
+    { ...row('user'), runStatus: 'finished' },
+    row('assistant', { type: 'assistant', answerStart: 3 }, '检查中'),
+  ])
+  assert.equal(progress.state, 'review')
+  assert.equal(progress.reply, undefined)
+  assert.deepEqual(progress.updates, ['检查中'])
+  const [failed] = collectRuns([
+    row('user'), row('assistant', { type: 'agent_message' }, 'partial'),
+    row('event', { type: 'error' }, 'upstream error'),
+  ])
+  assert.equal(failed.state, 'failed')
+  assert.equal(failed.error, 'upstream error')
+  assert.equal(failed.reply, undefined)
+  assert.deepEqual(failed.updates, ['partial'])
+})

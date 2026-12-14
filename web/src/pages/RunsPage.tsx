@@ -96,7 +96,7 @@ function History() {
         {data.runs.map(r => (
           <Link key={r.id} to={`/runs/${r.id}?${params}`} className="run-row">
             <RunStatus state={r.status} />
-            <span className="rp-truncate">{r.prompt.split('\n')[0]}
+            <span className="rp-truncate">{(r.display || r.prompt).split('\n')[0]}
               <small className="rp-truncate">{r.assistantName || t('nav.agents')} · #{r.number}
                 {r.repository && <>　<IconBranch /> {r.repository}</>}
               </small>

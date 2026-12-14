@@ -1,14 +1,14 @@
 import { lazy, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { Banner, Spin } from '@douyinfe/semi-ui-19'
-import { IconChevronRight, IconDesktop, IconSetting, IconShield } from '@douyinfe/semi-icons'
+import { IconArrowLeft, IconChevronRight, IconDesktop, IconSetting, IconShield } from '@douyinfe/semi-icons'
 import { runsApi } from '../api'
 import { AgentBrowserPanel } from '../components/AgentBrowserPanel'
 import { useAssistantLayout } from '../components/AssistantLayout'
 import { RunComposer, RunStatus } from '../components/RunHome'
 import { useT } from '../i18n'
 import { useRunDrafts } from '../lib/runDrafts'
-import { approvalLabels, collectRuns, type Run } from '../lib/runs'
+import { approvalLabels, collectRuns, runPrompt, type Run } from '../lib/runs'
 import { useRunSession } from '../lib/useRunSession'
 import { wsStatusLabel } from '../lib/sessionWsUi'
 
@@ -114,7 +114,7 @@ function Session({ id }: { id: string }) {
   }
   const retry = () => {
     if (!run?.request.runId || busy || queued || !window.confirm(t('run.retryConfirm'))) return
-    live.submit(run.request.content, { repository: run.request.repository, retryOf: run.request.runId })
+    live.submit(runPrompt(run.request), { repository: run.request.repository, retryOf: run.request.runId })
     setParams({ run: String((current?.number ?? 0) + 1) })
   }
   const composer = (
@@ -130,12 +130,24 @@ function Session({ id }: { id: string }) {
   const connection = wsStatusLabel(live.wsStatus, live.wsDetail)
   const connectionKey = live.wsDetail || live.wsStatus === 'error' ? 'run.wsClosed'
     : wsOpen ? 'run.wsConnected' : 'run.wsConnecting'
-  const approvalPreview = approvalInputPreview(perm?.input)
+  // The SSE request identifies the pending call. Its input may only be
+  // available on the preceding tool event, including after a reconnect.
+  const start = perm ? messages.findLastIndex(m => m.role === 'user') : -1
+  const call = perm?.requestId && messages.findLast((m, i) =>
+    i > start && m.role === 'tool' && m.meta?.toolId === perm.requestId)
+  const approvalPreview = approvalInputPreview(perm?.input ?? (call && call.meta?.input))
   return (
     <div className="chat-thread">
       <header className="run-header">
-        <Link to=".">Runs</Link><IconChevronRight />
-        <span className="rp-truncate">{assistant?.name || session?.title || t('nav.agents')}</span>
+        {run ? <>
+          <Link to="." className="run-back" aria-label={t('run.back')}><IconArrowLeft />Runs</Link>
+          <IconChevronRight />
+          {run.request.runId ? <Link className="run-record" to={'/runs/' + run.request.runId}>Run #{run.number}</Link>
+            : <span className="rp-truncate">Run #{run.number}</span>}
+        </> : <>
+          <Link to=".">Runs</Link><IconChevronRight />
+          <span className="rp-truncate">{assistant?.name || session?.title || t('nav.agents')}</span>
+        </>}
         <span className={'run-connection ' + live.wsStatus} title={connection} aria-label={t(connectionKey)}>
           {wsOpen ? <span className="rp-sr-only">{t(connectionKey)}</span> : t(connectionKey)}
         </span>
@@ -149,7 +161,7 @@ function Session({ id }: { id: string }) {
           </Link>
         )}
       </header>
-      {error && run?.error !== error && <div role="alert"><Banner type="danger" description={error} /></div>}
+      {error && current?.error !== error && <div role="alert"><Banner type="danger" description={error} /></div>}
       {messages.length >= 2000 && <p className="run-quiet-note">{t('run.historyLimit')}</p>}
       <div className={showBrowser ? 'chat-browser-split is-open' : 'chat-browser-split'}>
         <div className="chat-pane">
@@ -164,18 +176,19 @@ function Session({ id }: { id: string }) {
                 <p role="alert" className="run-warning">{t('run.missing')}</p>)}
               {run ? (
                 <Suspense fallback={<div className="rp-loading"><Spin /></div>}>
-                  <RunDetail retry={!busy && !queued ? retry : undefined} key={run.number} run={run} latest={current === run} fill={fill} shell={assistant?.capabilities?.shell} />
+                  <RunDetail retry={!busy && !queued ? retry : undefined} key={run.number} run={run} assistantName={assistant?.name} latest={current === run} fill={fill} shell={assistant?.capabilities?.shell} />
                 </Suspense>
               ) : composer}
             </div>
           </div>
           {perm ? (
-            <section className="run-approval" aria-live="polite">
+            <section key={perm.ticketId} className="run-approval" aria-live="polite">
               <div className="run-width">
                 <h2><IconShield />{perm.title || t('run.reviewPrompt')}</h2>
+                {approvalPreview?.summary && <pre className="run-target">{approvalPreview.summary}</pre>}
                 {approvalPreview && (
                   <details className="run-approval-detail">
-                    <summary>{approvalPreview.summary}</summary>
+                    <summary>{t('run.params')}</summary>
                     <pre>{approvalPreview.body}</pre>
                   </details>
                 )}
@@ -219,13 +232,12 @@ function approvalInputPreview(input: unknown): { summary: string; body: string }
   if (!body.trim()) return null
   if (input && typeof input === 'object' && !Array.isArray(input)) {
     const o = input as Record<string, unknown>
-    for (const key of ['command', 'path', 'file_path', 'filePath', 'url', 'query'] as const) {
+    for (const key of ['command', 'cmd', 'path', 'file_path', 'filePath', 'url', 'query'] as const) {
       const value = o[key]
       if (typeof value === 'string' && value.trim()) {
         return { summary: value.trim(), body }
       }
     }
   }
-  const line = body.trim().split('\n')[0]
-  return { summary: line.length > 96 ? line.slice(0, 96) + '…' : line, body }
+  return { summary: '', body }
 }

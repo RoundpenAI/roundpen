@@ -31,4 +31,4 @@ service_port          = 9527
 checkport             = true
 ctl_stop              = true
 disable_authorization_path = false
-changelog             = 会话页减噪：顶栏更干净、审批区去掉冗长说明，交付记录可折叠，文字间距更疏朗。
+changelog             = 会话优先展示提问和回答，执行记录与 Git 差异按需展开，审批和失败状态保持可见。复制回答时不再附带执行日志。
