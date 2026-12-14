@@ -17,11 +17,13 @@ type Store interface {
 	Count(ctx context.Context) (int, error)
 	List(ctx context.Context, kind Kind) ([]Item, error)
 	Get(ctx context.Context, kind Kind, id string) (Item, error)
+	Insert(ctx context.Context, it Item) error
 	Upsert(ctx context.Context, it Item) error
 	Delete(ctx context.Context, kind Kind, id string) error
 	Reorder(ctx context.Context, kind Kind, ids []string) error
 	ListBindings(ctx context.Context) ([]Binding, error)
 	SetBinding(ctx context.Context, b Binding) error
+	SetBindings(ctx context.Context, bindings []Binding) error
 	DeleteBinding(ctx context.Context, scope, slot string) error
 	BindingSlotsForItem(ctx context.Context, kind Kind, id string) ([]string, error)
 }
@@ -85,6 +87,14 @@ func (s *PgStore) Get(ctx context.Context, kind Kind, id string) (Item, error) {
 
 // Upsert inserts or replaces an item.
 func (s *PgStore) Upsert(ctx context.Context, it Item) error {
+	return s.writeItem(ctx, it, false)
+}
+
+func (s *PgStore) Insert(ctx context.Context, it Item) error {
+	return s.writeItem(ctx, it, true)
+}
+
+func (s *PgStore) writeItem(ctx context.Context, it Item, create bool) error {
 	config, err := marshalJSON(it.Config)
 	if err != nil {
 		return err
@@ -93,19 +103,34 @@ func (s *PgStore) Upsert(ctx context.Context, it Item) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.sql.ExecContext(ctx, `
+	query := `
 		INSERT INTO setting_items (kind, id, name, description, enabled, position, config, secrets, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())
-		ON CONFLICT (kind, id) DO UPDATE SET
+		ON CONFLICT (kind, id) DO `
+	if create {
+		query += "NOTHING"
+	} else {
+		query += `UPDATE SET
 			name=EXCLUDED.name,
 			description=EXCLUDED.description,
 			enabled=EXCLUDED.enabled,
 			position=EXCLUDED.position,
 			config=EXCLUDED.config,
 			secrets=EXCLUDED.secrets,
-			updated_at=now()`,
+			updated_at=now()`
+	}
+	res, err := s.sql.ExecContext(ctx, query,
 		string(it.Kind), it.ID, it.Name, it.Description, it.Enabled, it.Position, config, secrets,
 	)
+	if err == nil && create {
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return ErrItemExists
+		}
+	}
 	return err
 }
 
@@ -174,11 +199,34 @@ func (s *PgStore) ListBindings(ctx context.Context) ([]Binding, error) {
 
 // SetBinding upserts the item a slot resolves to for one scope.
 func (s *PgStore) SetBinding(ctx context.Context, b Binding) error {
+	return writeBinding(ctx, s.sql, b)
+}
+
+func (s *PgStore) SetBindings(ctx context.Context, bindings []Binding) error {
+	if len(bindings) == 1 {
+		return s.SetBinding(ctx, bindings[0])
+	}
+	tx, err := s.sql.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, b := range bindings {
+		if err := writeBinding(ctx, tx, b); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func writeBinding(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, b Binding) error {
 	params, err := marshalJSON(b.Params)
 	if err != nil {
 		return err
 	}
-	_, err = s.sql.ExecContext(ctx, `
+	_, err = db.ExecContext(ctx, `
 		INSERT INTO setting_bindings (scope, slot, kind, item_id, params, updated_at)
 		VALUES ($1, $2, $3, $4, $5, now())
 		ON CONFLICT (scope, slot) DO UPDATE SET

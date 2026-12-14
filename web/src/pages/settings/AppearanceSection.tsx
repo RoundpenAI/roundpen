@@ -1,32 +1,31 @@
-import { Typography } from '@douyinfe/semi-ui-19'
+import { useUiPreference } from '../../components/SemiAppProvider'
 import { useT } from '../../i18n'
-import { UiChromeStrip } from '../../components/UiChromeStrip'
-import { sectionGap } from './constants'
 
-/** Personal settings: locale + theme, linked to the global uiPreference strip. */
 export function AppearanceSection() {
   const t = useT()
+  const { preference, setLocale, setTheme } = useUiPreference()
   return (
-    <div style={sectionGap}>
-      <div>
-        <Typography.Title heading={4} style={{ margin: 0 }}>
-          {t('settings.appearance.title')}
-        </Typography.Title>
-        <Typography.Text type="tertiary">
-          {t('settings.appearance.hint')}
-        </Typography.Text>
-      </div>
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 12,
-          flexWrap: 'wrap',
-        }}
-      >
-        <Typography.Text>{t('settings.appearance.controls')}</Typography.Text>
-        <UiChromeStrip showFeedback={false} />
-      </div>
+    <div className="settings-stack">
+      <label className="settings-field">
+        {t('nav.language')}
+        <select
+          value={preference.locale}
+          onChange={(e) => setLocale(e.target.value === 'en' ? 'en' : 'zh_CN')}
+        >
+          <option value="zh_CN">简体中文</option>
+          <option value="en">English</option>
+        </select>
+      </label>
+      <label className="settings-field">
+        {t('settings.theme')}
+        <select
+          value={preference.theme}
+          onChange={(e) => setTheme(e.target.value === 'dark' ? 'dark' : 'light')}
+        >
+          <option value="light">{t('settings.light')}</option>
+          <option value="dark">{t('settings.dark')}</option>
+        </select>
+      </label>
     </div>
   )
 }

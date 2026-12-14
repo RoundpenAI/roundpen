@@ -1,100 +1,77 @@
 # Roundpen
 
-[中文](README.zh-CN.md)
+[简体中文](README.zh-CN.md) · [Docker Compose](deploy/compose/README.md) · [fnOS](deploy/fnos/README.md) · [Releases](https://github.com/RoundpenAI/roundpen/releases)
 
-**Always-on AI assistants on your NAS or small server.** Install once; assistants chat, work in Docker sandboxes, browse the web, track issues, and wake on a schedule — without you holding a chat open. One Go binary (`roundpend`) with an embedded Web console; ships via [Docker Compose](deploy/compose/README.md) or [fnOS](deploy/fnos/README.md).
+Roundpen is a self-hosted AI workspace for a NAS or server. Pick a Git repository, give an assistant a task, then review the diff, commands and test results in your browser. Schedule recurring work such as a weekly project summary or a follow-up on open issues.
 
-Your data and secrets stay where you install it. Bring your own LLM keys when you want; a built-in free model is available out of the box so you can start talking immediately.
+> In a repository with a Go backend and a Node.js frontend, prepare only `web/` and ask
+>
+> “Fix the horizontal scrolling on the sign-in page. Keep the changes in the frontend, add a narrow-screen regression test and show me how to verify the fix.”
 
-## What you get today
+## Get started
 
-- **Assistants** — multiple personas with their own chats, skills, and capability grants
-- **Isolated Agent + Browser** — code and shell in a Docker agent sandbox; browsing via a managed browser (or your own CDP endpoint)
-- **Projects** — bind a repo, run a coordinator, and spin worker agents for larger jobs
-- **Issues & standing routines** — one-off work items plus recurring jobs that run without you watching the chat
-- **Home / NAS scene pack** — photo / files / media assistants with directory grants and download backends
-- **LLM gateway** — built-in FREE tier on install; OpenAI / Anthropic–compatible upstreams when you need more
-- **Web console** — day-to-day UI embedded in `roundpend`
-- **Connectors** — Git / OAuth, MCP, IM channels, web search, and more from Settings
+### Docker Compose
 
-## Quick start
-
-### Docker Compose (recommended)
-
-No local Node or Go required — the console is baked into the image:
+Install Docker with Compose. Run these commands from the root of a fresh checkout. If you already have a `.env` file, keep it and make sure it defines `POSTGRES_PASSWORD`.
 
 ```bash
 cp .env.compose.example .env
 echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)" >> .env
 docker compose up -d --build
-# Open http://127.0.0.1:9527
-# Initial admin password: docker compose logs roundpend | head
+docker compose exec roundpend cat /data/bootstrap-admin-credentials.txt
 ```
 
-Details: [deploy/compose/README.md](deploy/compose/README.md).
+Once the service starts, open [http://127.0.0.1:9527](http://127.0.0.1:9527). Sign in as `admin` using the initial password from the credentials file. Compose builds the web console into `roundpend` and starts PostgreSQL. The control plane uses the host Docker socket to manage development and browser containers. Limit administrative access to trusted users.
 
-### fnOS (飞牛)
+### fnOS
 
-Install the `.fpk` package — see [deploy/fnos/README.md](deploy/fnos/README.md). After fnOS login you can use the built-in free model; when the quota runs out, add your own key under **System admin → LLM gateway**.
+Download the `fnos-x86.fpk` or `fnos-arm.fpk` package for your device from [Releases](https://github.com/RoundpenAI/roundpen/releases). Install **AI助手** through the fnOS App Center and open it from the desktop to use your current fnOS account. fnOS administrators can manage shared services. Code execution and the managed browser require Docker. The first image downloads may take a few minutes.
 
-### Local development
+Direct access on port `9527` uses a separate `admin` account. The generated initial password is in `var/data/bootstrap-admin-credentials.txt` under the app data directory. See the [fnOS installation guide](deploy/fnos/README.md).
+
+## From a repository to a reviewed change
+
+1. **Describe the outcome.** Create or select an assistant with coding enabled. Write the task and acceptance criteria in the Run composer.
+2. **Choose a repository.** Click **Git** to search your workspace and connected GitHub, GitLab or Gitea accounts. Reuse an existing checkout or clone a remote repository. Add connections in **Personal settings → Connected apps** and return to your draft.
+3. **Prepare the tools you need.** Open **Development environment** to inspect requirements, source files and available space. Select the relevant folders and click **Prepare selected**. Minimal images prompt for a one-time setup. Skip this step for a code review.
+4. **Run and review.** Click **Start run**. Review the answer, command output and Git diff. The diff includes new, unignored files. Avoid concurrent edits to the repository during a Run. You can confirm a local branch commit and draft a pull request. You control when to push or publish it.
+
+### On-demand development environments
+
+| Tools | Common inputs |
+| --- | --- |
+| Python | `.python-version`, `pyproject.toml`, `uv.lock`, `requirements.txt` |
+| Node.js with npm, pnpm or Yarn | `.nvmrc`, `.node-version`, `package.json`, lockfiles |
+| Go | `go` and `toolchain` in `go.work` or `go.mod` |
+| Rust | `rust-toolchain.toml`, `rust-toolchain`, `Cargo.toml`, `Cargo.lock` |
+
+Choose a language manually for a Git project without a recognized manifest. Inspection reads declarations and checks installed tools. Setup installs the selected toolchains and creates Python virtual environments outside the repository. Dependency commands are suggestions for a separate task, where normal permissions apply to project scripts. New development containers share a persistent cache per user. Older containers display a notice if their cache is temporary.
+
+fnOS tries mirrors in China first. Other installations default to upstream sources. Set `ROUNDPEN_DEV_MIRROR` to `cn`, `official` or `offline` and restart the service. When network access is disabled, setup can only reuse local tools. `ROUNDPEN_IMAGE_MIRRORS` controls container image pulls separately. See [download sources and limits](docs/development-environments.md).
+
+## Everyday use
+
+| Goal | Where to go |
+| --- | --- |
+| Inspect a failed attempt and retry it | Run history and details |
+| Add a workspace file to a task | Files → Add to draft |
+| Schedule reports and follow up on work | Assistant routines, issues and projects |
+| Connect a Git host, work app or MCP service | Personal settings → Connected apps |
+| Pick your preferred model and tools | Personal settings → Models & tools |
+| Manage models, web search, browsers and proxies | Administration |
+
+The built-in FREE cloud model has a limited trial allowance. Configure an OpenAI- or Anthropic-compatible provider in **Administration → Model services** to use your own service. Your deployment stores workspaces and Run history. External models, search engines, connected apps and download providers receive requests when used. Limit file, shell and network permissions to what each task needs.
+
+## Develop Roundpen
 
 ```bash
-make setup && make dev
-# API :19001 · Vite console http://127.0.0.1:19000/
+make setup
+make dev-check
+make dev
 ```
 
-Environment variables: [.env.example](.env.example) / [.env.compose.example](.env.compose.example).
+The [development console](http://127.0.0.1:19000) connects to the API on port `19001`. Run `make test` for Go tests or `make build` to build `roundpend` with the embedded web console.
 
-## After install
+[Configuration](.env.example) · [Project layout](docs/architecture/project-layout.md) · [Workspaces](docs/workspace-layout.md) · [Browsers](docs/architecture/browser-env.md) · [Permissions](docs/security.md) · [Authentication](docs/auth.md) · [Connectors](docs/connectors.md) · [Skills](docs/skills.md)
 
-| You want to… | Go to |
-| --- | --- |
-| Chat / create assistants | Console `/a` |
-| Free model / your API keys | **System admin → LLM gateway** |
-| Change the Agent image | **System admin → General** (or `ROUNDPEN_AGENT_IMAGE`) |
-| Personal Git / linked accounts | **Settings** |
-| Issues / standing routines / projects | `/issues`, assistant detail, `/projects` |
-
-Agent and Browser both run in Docker. First use pulls:
-
-- Agent: `ghcr.io/roundpenai/code-agent:0.1.0` (`ROUNDPEN_AGENT_IMAGE` or `docker load`)
-- Browser: `ghcr.io/browserless/chrome:v2.56.7` (`ROUNDPEN_BROWSER_IMAGE`; prefetched on install/start when possible)
-
-If `ghcr.io` is unreachable, Roundpen tries domestic mirror registries (`ROUNDPEN_IMAGE_MIRRORS`) and retags on success. Offline / air-gapped installs can `docker load` — no Dockerfile required on the host.
-
-## Binary
-
-| Command | Role |
-| --- | --- |
-| `roundpend` | Control plane (embeds the Web UI) |
-
-Loads `.env` from the **current working directory**; real environment variables win. Under systemd, use `EnvironmentFile=`.
-
-## Where we're headed
-
-Roundpen is a durable **personal / home-server AI workbench**:
-
-- Standing routines and proactive digests that keep working while the console is closed
-- Deeper home / NAS integration (directory grants, scene-pack assistants, local downloaders)
-- Longer, segmented runs and stronger project coordination when jobs need more than one chat turn
-- Longer-term: optional desktop / phone VM slots (QEMU) for agents that need a full GUI
-
-The north star stays the same: **capable assistants that live on infrastructure you control**, not a cloud you rent by the minute.
-
-## Docs
-
-| Doc | About |
-| --- | --- |
-| [docs/architecture/project-layout.md](docs/architecture/project-layout.md) | Repository layout |
-| [docs/architecture/browser-env.md](docs/architecture/browser-env.md) | Browser sources (managed / LAN / cloud / host Chrome) |
-| [docs/workspace-layout.md](docs/workspace-layout.md) | Workspace directories |
-| [docs/security.md](docs/security.md) | Isolation and policy |
-| [docs/auth.md](docs/auth.md) | Login and OAuth |
-| [docs/free-llm-token.md](docs/free-llm-token.md) | Built-in FREE model identity and rate limits |
-| [docs/connectors.md](docs/connectors.md) / [docs/mcp-connectors.md](docs/mcp-connectors.md) | Google / MCP connectors |
-| [docs/skills.md](docs/skills.md) | Reusable skill workflows |
-
-## License
-
-Apache License 2.0 — see [LICENSE](LICENSE).
+Licensed under [Apache License 2.0](LICENSE).

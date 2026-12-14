@@ -32,15 +32,7 @@ export function PersonalSettingsPage() {
   }
 
   return (
-    <div
-      style={{
-        padding: '16px 12px 24px',
-        maxWidth: 768,
-        margin: '0 auto',
-        width: '100%',
-        boxSizing: 'border-box',
-      }}
-    >
+    <div className="settings-page">
       {section === 'profile' && <ProfilePanel />}
 
       {section === 'appearance' && <AppearanceSection />}

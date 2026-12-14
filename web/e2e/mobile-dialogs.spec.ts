@@ -34,7 +34,7 @@ test('setting item editor fits a phone screen', async ({ page }) => {
   await page.setViewportSize(PHONE)
   await page.goto('/admin/settings/proxy')
 
-  await page.getByRole('button', { name: '新增条目' }).click()
+  await page.getByRole('button', { name: '添加网络代理' }).click()
   await expect(page.getByText('socks5h，可带 user:pass', { exact: false })).toBeVisible()
   await expectDialogFitsPhone(page)
 })

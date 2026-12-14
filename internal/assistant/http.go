@@ -84,6 +84,10 @@ func (h *Handler) suggestedPrompts(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	if r.URL.Query().Get("configuredOnly") == "true" {
+		httpx.WriteJSON(w, http.StatusOK, h.Suggest.Configured(a.Kind))
+		return
+	}
 	httpx.WriteJSON(w, http.StatusOK, h.Suggest.Suggest(r.Context(), suggestInput(a), sessionID))
 }
 

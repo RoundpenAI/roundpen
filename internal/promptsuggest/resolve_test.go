@@ -27,6 +27,21 @@ func TestFromConfigKindThenGlobal(t *testing.T) {
 	}
 }
 
+func TestConfiguredStarters(t *testing.T) {
+	s := &Service{}
+	empty := s.Configured("user")
+	if empty.Source != SourceNone || empty.Prompts == nil || len(empty.Prompts) != 0 {
+		t.Fatalf("want an empty list for built-in starters, got %#v", empty)
+	}
+	s.Settings = func() settings.SuggestedPrompts {
+		return settings.SuggestedPrompts{Global: []string{" first ", "first", "second"}}
+	}
+	got := s.Configured("user")
+	if got.Source != SourceConfig || len(got.Prompts) != 2 || got.Prompts[0] != "first" || got.Prompts[1] != "second" {
+		t.Fatalf("configured = %#v", got)
+	}
+}
+
 func TestParsePrompts(t *testing.T) {
 	list, err := parsePrompts(`["你好", "帮我整理文件", "看看最近任务"]`)
 	if err != nil {

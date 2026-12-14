@@ -1,6 +1,6 @@
 import { lazy, Suspense } from 'react'
 import { Spin } from '@douyinfe/semi-ui-19'
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { createBrowserRouter, createRoutesFromElements, Navigate, Route, RouterProvider } from 'react-router-dom'
 import { appBasePath } from './api'
 import { RequireAdminRoute, RequireAuth } from './auth'
 import { AppShell } from './components/AppShell'
@@ -63,6 +63,76 @@ const RoutineDetailPage = lazy(() =>
   })),
 )
 
+const router = createBrowserRouter(createRoutesFromElements(
+  <>
+    <Route path="/login" element={<LoginPage />} />
+    <Route path="/" element={<Navigate to="/a" replace />} />
+    <Route
+      element={
+        <RequireAuth>
+          <AssistantLayout>
+            <AppShell />
+          </AssistantLayout>
+        </RequireAuth>
+      }
+    >
+      <Route path="/a">
+        <Route index element={<AssistantsIndexRedirect />} />
+        <Route path="new" element={<AssistantCreatePage />} />
+        <Route path=":assistantId" element={<AssistantDetailPage />} />
+        <Route
+          path=":assistantId/routines/:key"
+          element={<RoutineDetailPage />}
+        />
+        <Route
+          path=":assistantId/chat"
+          element={<AssistantChatRedirect />}
+        />
+        <Route path=":assistantId/s/:id" element={<ChatSessionPage />} />
+      </Route>
+      <Route path="/settings" element={<SettingsLayout area="personal" />}>
+        <Route path=":section" element={<PersonalSettingsPage />} />
+      </Route>
+      <Route
+        path="/admin/settings"
+        element={
+          <RequireAdminRoute>
+            <SettingsLayout area="admin" />
+          </RequireAdminRoute>
+        }
+      >
+        <Route path=":section" element={<AdminSettingsPage />} />
+      </Route>
+      <Route path="/runs/:runId?" element={<RunsPage />} />
+      <Route path="/workspace" element={<WorkspacePage />} />
+      <Route path="/feedback" element={<FeedbackPage />} />
+      <Route path="/projects" element={<ProjectsPage />} />
+      <Route path="/projects/:key" element={<ProjectDetailPage />} />
+      <Route path="/issues" element={<Navigate to="/projects" replace />} />
+      <Route path="/issues/:key" element={<IssueDetailPage />} />
+    </Route>
+    <Route path="/chats" element={<Navigate to="/a" replace />} />
+    <Route path="/chats/*" element={<Navigate to="/a" replace />} />
+    <Route
+      path="/browser"
+      element={
+        <RequireAuth>
+          <BrowserPage />
+        </RequireAuth>
+      }
+    />
+    <Route
+      path="/s/:id"
+      element={
+        <RequireAuth>
+          <WorkbenchPage />
+        </RequireAuth>
+      }
+    />
+    <Route path="*" element={<Navigate to="/a" replace />} />
+  </>,
+), { basename: appBasePath() || '/' })
+
 export default function App() {
   return (
     <Suspense
@@ -72,77 +142,7 @@ export default function App() {
         </div>
       }
     >
-      <BrowserRouter basename={appBasePath() || '/'}>
-        <Routes>
-          <Route path="/login" element={<LoginPage />} />
-          <Route path="/" element={<Navigate to="/a" replace />} />
-          <Route
-            element={
-              <RequireAuth>
-                <AssistantLayout>
-                  <AppShell />
-                </AssistantLayout>
-              </RequireAuth>
-            }
-          >
-            <Route path="/a">
-              <Route index element={<AssistantsIndexRedirect />} />
-              <Route path="new" element={<AssistantCreatePage />} />
-              <Route path=":assistantId" element={<AssistantDetailPage />} />
-              <Route
-                path=":assistantId/routines/:key"
-                element={<RoutineDetailPage />}
-              />
-              <Route
-                path=":assistantId/chat"
-                element={<AssistantChatRedirect />}
-              />
-              <Route path=":assistantId/s/:id" element={<ChatSessionPage />} />
-            </Route>
-            <Route path="/settings" element={<SettingsLayout area="personal" />}>
-              <Route index element={<Navigate to="accounts" replace />} />
-              <Route path=":section" element={<PersonalSettingsPage />} />
-            </Route>
-            <Route
-              path="/admin/settings"
-              element={
-                <RequireAdminRoute>
-                  <SettingsLayout area="admin" />
-                </RequireAdminRoute>
-              }
-            >
-              <Route index element={<Navigate to="llmgw" replace />} />
-              <Route path=":section" element={<AdminSettingsPage />} />
-            </Route>
-            <Route path="/runs/:runId?" element={<RunsPage />} />
-            <Route path="/workspace" element={<WorkspacePage />} />
-            <Route path="/feedback" element={<FeedbackPage />} />
-            <Route path="/projects" element={<ProjectsPage />} />
-            <Route path="/projects/:key" element={<ProjectDetailPage />} />
-            <Route path="/issues" element={<Navigate to="/projects" replace />} />
-            <Route path="/issues/:key" element={<IssueDetailPage />} />
-          </Route>
-          <Route path="/chats" element={<Navigate to="/a" replace />} />
-          <Route path="/chats/*" element={<Navigate to="/a" replace />} />
-          <Route
-            path="/browser"
-            element={
-              <RequireAuth>
-                <BrowserPage />
-              </RequireAuth>
-            }
-          />
-          <Route
-            path="/s/:id"
-            element={
-              <RequireAuth>
-                <WorkbenchPage />
-              </RequireAuth>
-            }
-          />
-          <Route path="*" element={<Navigate to="/a" replace />} />
-        </Routes>
-      </BrowserRouter>
+      <RouterProvider router={router} />
     </Suspense>
   )
 }

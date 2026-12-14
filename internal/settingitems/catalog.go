@@ -121,10 +121,21 @@ func (c *Catalog) Item(ctx context.Context, kind Kind, id string) (Item, error) 
 	return c.store.Get(ctx, kind, id)
 }
 
+var ErrItemExists = errors.New("item ID already exists")
+
+// Create never replaces an existing connection, even on concurrent requests.
+func (c *Catalog) Create(ctx context.Context, it Item) (Item, error) {
+	return c.save(ctx, it, true)
+}
+
 // Save validates and persists an item, then reloads the snapshot. Secrets
 // submitted masked or empty keep their stored values; for a new item the
 // position defaults to the end of its kind.
 func (c *Catalog) Save(ctx context.Context, it Item) (Item, error) {
+	return c.save(ctx, it, false)
+}
+
+func (c *Catalog) save(ctx context.Context, it Item, create bool) (Item, error) {
 	def, ok := c.reg.Kind(it.Kind)
 	if !ok {
 		return Item{}, fmt.Errorf("%w: %q", ErrKindUnknown, it.Kind)
@@ -135,6 +146,9 @@ func (c *Catalog) Save(ctx context.Context, it Item) (Item, error) {
 	prev, err := c.store.Get(ctx, it.Kind, it.ID)
 	switch {
 	case err == nil:
+		if create {
+			return Item{}, ErrItemExists
+		}
 	case errors.Is(err, storage.ErrNotFound):
 		it.Position = c.nextPosition(it.Kind)
 	default:
@@ -144,7 +158,11 @@ func (c *Catalog) Save(ctx context.Context, it Item) (Item, error) {
 	if err := ValidateItem(def, it); err != nil {
 		return Item{}, err
 	}
-	if err := c.store.Upsert(ctx, it); err != nil {
+	write := c.store.Upsert
+	if create {
+		write = c.store.Insert
+	}
+	if err := write(ctx, it); err != nil {
 		return Item{}, err
 	}
 	if err := c.Reload(ctx); err != nil {
@@ -202,6 +220,23 @@ func (c *Catalog) Reorder(ctx context.Context, kind Kind, ids []string) error {
 
 // SetBinding validates and persists a slot selection.
 func (c *Catalog) SetBinding(ctx context.Context, b Binding) error {
+	return c.SetBindings(ctx, []Binding{b})
+}
+
+// SetBindings validates the entire change before committing and publishing it once.
+func (c *Catalog) SetBindings(ctx context.Context, bindings []Binding) error {
+	for i := range bindings {
+		if err := c.prepareBinding(ctx, &bindings[i]); err != nil {
+			return err
+		}
+	}
+	if err := c.store.SetBindings(ctx, bindings); err != nil {
+		return err
+	}
+	return c.Reload(ctx)
+}
+
+func (c *Catalog) prepareBinding(ctx context.Context, b *Binding) error {
 	def, ok := c.reg.Slot(b.Slot)
 	if !ok {
 		return fmt.Errorf("%w: %q", ErrSlotUnknown, b.Slot)
@@ -232,10 +267,7 @@ func (c *Catalog) SetBinding(ctx context.Context, b Binding) error {
 	}
 	b.Kind = def.Kind
 	b.Params = pickParams(def, b.Params)
-	if err := c.store.SetBinding(ctx, b); err != nil {
-		return err
-	}
-	return c.Reload(ctx)
+	return nil
 }
 
 // DeleteBinding clears a slot selection for one scope.

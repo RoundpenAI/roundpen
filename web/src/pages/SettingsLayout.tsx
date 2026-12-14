@@ -1,5 +1,6 @@
-import { Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { Button, Layout, Typography } from '@douyinfe/semi-ui-19'
+import { useEffect, useRef, useState } from 'react'
+import { Link, Navigate, Outlet, useLocation } from 'react-router-dom'
+import { IconChevronLeft, IconChevronRight } from '@douyinfe/semi-icons'
 import { useT } from '../i18n'
 import { isFnOSApp } from '../api/client'
 import {
@@ -9,131 +10,81 @@ import {
   type SettingsArea,
 } from '../lib/appNav'
 import { isPushSupported } from '../lib/pushSupport'
-
-const { Sider, Content } = Layout
+import './settings/settings.css'
 
 export function SettingsLayout({ area }: { area: SettingsArea }) {
   const t = useT()
   const location = useLocation()
-  const navigate = useNavigate()
   const { basePath, titleKey, groups, sections: allSections, resolve } = SETTINGS_AREAS[area]
-  const personalVisibility = {
-    pushSupported: isPushSupported(),
-    allowPassword: !isFnOSApp(),
-  }
-  const sections =
-    area === 'personal'
-      ? visiblePersonalSettingsSections(personalVisibility)
-      : allSections
-  const rawSection = location.pathname.slice(basePath.length).replace(/^\//, '')
-  const active =
-    area === 'personal'
-      ? resolvePersonalSection(rawSection, personalVisibility)
-      : resolve(rawSection)
+  const visibility = { pushSupported: isPushSupported(), allowPassword: !isFnOSApp() }
+  const sections = area === 'personal' ? visiblePersonalSettingsSections(visibility) : allSections
+  const raw = location.pathname.slice(basePath.length).replace(/^\//, '')
+  const active = area === 'personal' ? resolvePersonalSection(raw, visibility) : resolve(raw)
+  const current = sections.find((s) => s.key === active)
+  const [media] = useState(() => window.matchMedia('(max-width: 1023px)'))
+  const [narrow, setNarrow] = useState(media.matches)
+  const directory = useRef<HTMLElement>(null)
+  const scroll = useRef(0)
+  useEffect(() => {
+    const resize = () => setNarrow(media.matches)
+    media.addEventListener('change', resize)
+    return () => media.removeEventListener('change', resize)
+  }, [media])
+  useEffect(() => {
+    if (directory.current) directory.current.scrollTop = scroll.current
+  }, [raw, narrow])
 
+  if (!raw && !narrow) return <Navigate to={basePath + '/' + active + location.search} replace />
   return (
-    <div
-      style={{
-        height: '100%',
-        display: 'flex',
-        flexDirection: 'column',
-        background: 'var(--semi-color-bg-0)',
-      }}
-    >
-      <div
-        className="rp-settings-tabs-mobile"
-        style={{
-          display: 'none',
-          gap: 4,
-          overflowX: 'auto',
-          padding: 8,
-          flex: '0 0 auto',
-          background: 'var(--semi-color-bg-1)',
-          borderBottom: '1px solid var(--semi-color-border)',
-        }}
-      >
-        {sections.map((s) => (
-          <Button
-            key={s.key}
-            size="small"
-            theme={active === s.key ? 'light' : 'borderless'}
-            type={active === s.key ? 'primary' : 'tertiary'}
-            style={{ flex: '0 0 auto' }}
-            onClick={() => navigate(`${basePath}/${s.key}`)}
-          >
-            {t(s.labelKey)}
-          </Button>
-        ))}
-      </div>
-      <Layout style={{ flex: 1, minHeight: 0 }}>
-        <Sider
-          className="rp-settings-sider-desktop"
-          style={{
-            width: 220,
-            minWidth: 220,
-            maxWidth: 220,
-            background: 'var(--semi-color-bg-1)',
-            borderRight: '1px solid var(--semi-color-border)',
-            padding: 8,
+    <div className="settings-frame">
+      {(!narrow || !raw) && (
+        <nav
+          className="settings-directory"
+          ref={directory}
+          aria-label={t(titleKey)}
+          onScroll={(e) => {
+            scroll.current = e.currentTarget.scrollTop
           }}
         >
-          <Typography.Text
-            type="tertiary"
-            size="small"
-            style={{ display: 'block', padding: '8px 8px 4px' }}
-          >
-            {t(titleKey)}
-          </Typography.Text>
-          {groups.map((g) => (
-            <div key={g.key}>
-              <Typography.Text
-                type="quaternary"
-                size="small"
-                style={{ display: 'block', padding: '12px 8px 4px' }}
-              >
-                {t(g.labelKey)}
-              </Typography.Text>
-              {sections
-                .filter((s) => s.group === g.key)
-                .map((s) => (
-                  <Button
+          <h2>{t(titleKey)}</h2>
+          {groups.map((g) => {
+            const entries = sections.filter((s) => s.group === g.key)
+            if (!entries.length) return null
+            return (
+              <section key={g.key}>
+                <h3>{t(g.labelKey)}</h3>
+                {entries.map((s) => (
+                  <Link
                     key={s.key}
-                    theme={active === s.key ? 'light' : 'borderless'}
-                    type={active === s.key ? 'primary' : 'tertiary'}
-                    style={{
-                      justifyContent: 'flex-start',
-                      width: '100%',
-                      marginBottom: 2,
-                    }}
-                    onClick={() => navigate(`${basePath}/${s.key}`)}
+                    to={basePath + '/' + s.key}
+                    aria-current={raw && active === s.key ? 'page' : undefined}
                   >
                     {t(s.labelKey)}
-                  </Button>
+                    {narrow && <IconChevronRight />}
+                  </Link>
                 ))}
-            </div>
-          ))}
-        </Sider>
-        <Content
-          style={{
-            minWidth: 0,
-            minHeight: 0,
-            overflow: 'auto',
-            flex: 1,
-          }}
-        >
-          <Outlet />
-        </Content>
-      </Layout>
-      <style>{`
-        @media (min-width: 768px) {
-          .rp-settings-sider-desktop { display: block !important; }
-          .rp-settings-tabs-mobile { display: none !important; }
-        }
-        @media (max-width: 767px) {
-          .rp-settings-sider-desktop { display: none !important; }
-          .rp-settings-tabs-mobile { display: flex !important; }
-        }
-      `}</style>
+              </section>
+            )
+          })}
+        </nav>
+      )}
+      {raw && (
+        <div className="settings-detail">
+          <header className="settings-heading">
+            {narrow ? (
+              <Link to={basePath} replace>
+                <IconChevronLeft />
+                {t(titleKey)}
+              </Link>
+            ) : null}
+            <h1>{current && t(current.labelKey)}</h1>
+            <span>{t(area === 'personal' ? 'settings.personalScope' : 'settings.adminScope')}</span>
+          </header>
+          <main className="settings-scroll" key={raw}>
+            <Outlet />
+          </main>
+        </div>
+      )}
     </div>
   )
 }

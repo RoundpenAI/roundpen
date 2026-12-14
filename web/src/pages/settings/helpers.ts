@@ -1,5 +1,5 @@
 import { templateDisplayName } from '../../api'
-import type { AppSettings, Template } from '../../api'
+import type { AppSettings, SuggestedPrompts, Template } from '../../api'
 import type { MessageKey } from '../../i18n'
 
 export type Translate = (key: MessageKey, vars?: Record<string, string | number>) => string
@@ -10,6 +10,21 @@ export type SectionBase = {
   t: Translate
   form: AppSettings
   patch: (partial: Partial<AppSettings>) => void
+}
+
+export function cleanPrompts(raw: SuggestedPrompts = {}): SuggestedPrompts {
+  const clean = (lines?: string[]) => (lines ?? []).map(s => s.trim()).filter(Boolean)
+  return {
+    global: clean(raw.global),
+    byKind: Object.fromEntries(
+      Object.entries(raw.byKind ?? {}).map(([key, lines]) => [key, clean(lines)]),
+    ),
+  }
+}
+
+export function overPromptLimit(raw?: SuggestedPrompts) {
+  const prompts = cleanPrompts(raw)
+  return [prompts.global, ...Object.values(prompts.byKind ?? {})].some(lines => (lines?.length ?? 0) > 5)
 }
 
 export function optionsWithCurrentValue(

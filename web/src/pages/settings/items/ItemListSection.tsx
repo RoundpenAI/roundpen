@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Banner, Button, Modal, Tag, Typography } from '@douyinfe/semi-ui-19'
+import { Banner, Button, Dropdown, Modal, Tag, Typography } from '@douyinfe/semi-ui-19'
 import {
+  ApiError,
   llmgwVendors,
   settingItems,
   type ItemKind,
@@ -22,7 +23,7 @@ export type ItemEditorRenderProps = {
   t: Translate
   item: SettingItem | null
   existingIds: string[]
-  onSave: (item: SettingItem) => Promise<void>
+  onSave: (item: SettingItem, create: boolean) => Promise<void>
   onClose: () => void
 }
 
@@ -95,7 +96,9 @@ export function ItemListSection({
   // Keep the latest callback without putting it in load()'s deps — an inline
   // parent handler would otherwise re-fetch forever.
   const onItemsChangeRef = useRef(onItemsChange)
-  onItemsChangeRef.current = onItemsChange
+  useEffect(() => {
+    onItemsChangeRef.current = onItemsChange
+  }, [onItemsChange])
 
   const load = useCallback(async () => {
     setError(null)
@@ -105,7 +108,7 @@ export function ItemListSection({
         settingItems.list(kind),
         kind === 'llm' ? llmgwVendors().catch(() => [] as LlmgwVendor[]) : Promise.resolve([]),
         defaultSlot
-          ? settingItems.bindings().catch(() => ({ bindings: [], slots: [], kinds: [] }))
+          ? settingItems.bindings()
           : Promise.resolve({ bindings: [], slots: [], kinds: [] }),
       ])
       setVendors(vendorList ?? [])
@@ -158,10 +161,17 @@ export function ItemListSection({
     setEditing(blank(seed))
   }
 
-  async function save(item: SettingItem) {
+  async function save(item: SettingItem, create: boolean) {
     setError(null)
     setNotice(null)
-    await settingItems.save(item)
+    try {
+      if (create) await settingItems.create(item)
+      else await settingItems.save(item)
+    } catch (e) {
+      if (create && e instanceof ApiError && e.status === 409)
+        throw new Error(t('settings.duplicateId'))
+      throw e
+    }
     setNotice(t('settings.items.saved'))
     await load()
   }
@@ -177,13 +187,13 @@ export function ItemListSection({
           ? item.config.defaultModel.trim()
           : ''
       const params = model ? { model } : undefined
-      const slots = [defaultSlot, ...alsoBindSlots]
-      for (const slot of slots) {
-        await settingItems.setBinding(slot, item.id, params)
-      }
+      await settingItems.setBinding(defaultSlot, item.id, params, alsoBindSlots)
       setDefaultItemId(item.id)
       setNotice(t('settings.items.defaultSet'))
     } catch (e) {
+      // The request may have committed even if the client lost the response.
+      setDefaultItemId('')
+      await load()
       setError(e instanceof Error ? e.message : t('settings.items.defaultFailed'))
     } finally {
       setBusy(false)
@@ -226,25 +236,37 @@ export function ItemListSection({
 
   if (loading) return <Loading tip={t('settings.loadingSystem')} />
   if (!def) {
-    return <Banner type="warning" description={t('settings.items.unknownKind')} />
+    return (
+      <div className="settings-stack">
+        <Banner
+          type="warning"
+          closeIcon={null}
+          description={error || t('settings.items.unknownKind')}
+        />
+        <Button onClick={() => void load()}>{t('settings.retry')}</Button>
+      </div>
+    )
   }
-
-  const effectiveDefault =
-    defaultItemId ||
-    (items.filter((i) => i.enabled).length === 1
-      ? items.find((i) => i.enabled)?.id ?? ''
-      : '')
 
   return (
     <div style={sectionGap}>
       <Typography.Text type="tertiary">{t(introKey)}</Typography.Text>
+      <div>
+        {renderAdd ? (
+          renderAdd(openCreate)
+        ) : (
+          <Button theme="solid" onClick={() => openCreate()}>
+            {t(`settings.add.${kind}`)}
+          </Button>
+        )}
+      </div>
       {error && <Banner type="danger" description={error} />}
       {notice && <Banner type="success" description={notice} />}
       {items.length === 0 && (
         <Typography.Text type="tertiary">{t('settings.items.empty')}</Typography.Text>
       )}
       {items.map((item) => {
-        const isDefault = Boolean(effectiveDefault) && item.id === effectiveDefault
+        const isDefault = item.id === defaultItemId
         return (
           <div key={item.id} role="group" aria-label={item.name || item.id} style={rowStyle}>
             <div style={rowInfoStyle}>
@@ -272,13 +294,15 @@ export function ItemListSection({
                 )}
                 {renderItemTags?.(item, { isDefault })}
               </div>
-              {kind === 'llm' && typeof item.config.defaultModel === 'string' && item.config.defaultModel && (
-                <Typography.Text type="tertiary" size="small">
-                  {item.config.vendor && item.config.vendor !== 'custom'
-                    ? `${String(item.config.vendor)} · ${item.config.defaultModel}`
-                    : item.config.defaultModel}
-                </Typography.Text>
-              )}
+              {kind === 'llm' &&
+                typeof item.config.defaultModel === 'string' &&
+                item.config.defaultModel && (
+                  <Typography.Text type="tertiary" size="small">
+                    {item.config.vendor && item.config.vendor !== 'custom'
+                      ? `${String(item.config.vendor)} · ${item.config.defaultModel}`
+                      : item.config.defaultModel}
+                  </Typography.Text>
+                )}
               {item.description && (
                 <Typography.Text type="tertiary" size="small">
                   {item.description}
@@ -292,7 +316,14 @@ export function ItemListSection({
                   size="small"
                   theme="borderless"
                   loading={busy}
-                  onClick={() => void setDefault(item)}
+                  onClick={() => {
+                    if (
+                      !alsoBindSlots.length ||
+                      window.confirm(t('settings.confirmModel', { name: item.name || item.id }))
+                    ) {
+                      void setDefault(item)
+                    }
+                  }}
                 >
                   {t('settings.items.setDefault')}
                 </Button>
@@ -300,28 +331,33 @@ export function ItemListSection({
               <Button size="small" theme="borderless" onClick={() => setEditing(item)}>
                 {t('settings.items.edit')}
               </Button>
-              <Button
-                size="small"
-                type="danger"
-                theme="borderless"
-                loading={busy}
-                onClick={() => void remove(item)}
+              <Dropdown
+                trigger="click"
+                position="bottomRight"
+                render={
+                  <Dropdown.Menu>
+                    <Dropdown.Item
+                      type="danger"
+                      onClick={() => {
+                        if (
+                          window.confirm(t('settings.removeNamed', { name: item.name || item.id }))
+                        )
+                          void remove(item)
+                      }}
+                    >
+                      {t('settings.items.remove')}
+                    </Dropdown.Item>
+                  </Dropdown.Menu>
+                }
               >
-                {t('settings.items.remove')}
-              </Button>
+                <Button size="small" type="tertiary" theme="borderless" disabled={busy}>
+                  {t('settings.more')}
+                </Button>
+              </Dropdown>
             </div>
           </div>
         )
       })}
-      <div>
-        {renderAdd ? (
-          renderAdd(openCreate)
-        ) : (
-          <Button theme="solid" onClick={() => openCreate()}>
-            {t('settings.items.add')}
-          </Button>
-        )}
-      </div>
       {noteKey && (
         <Typography.Text type="tertiary" size="small">
           {t(noteKey)}
@@ -337,7 +373,10 @@ export function ItemListSection({
           item: editing,
           existingIds: items.map((i) => i.id),
           onSave: save,
-          onClose: () => setEditing(null),
+          onClose: () => {
+            setEditing(null)
+            void load()
+          },
         })
       ) : (
         <ItemEditorModal
@@ -347,6 +386,7 @@ export function ItemListSection({
           vendors={vendors}
           t={t}
           item={editing}
+          existingIds={items.map((i) => i.id)}
           onSave={save}
           onClose={() => setEditing(null)}
         />

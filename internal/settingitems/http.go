@@ -91,7 +91,7 @@ func (h *Handler) adminCreate(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErr(w, http.StatusBadRequest, "invalid body")
 		return
 	}
-	saved, err := h.Cat.Save(r.Context(), it)
+	saved, err := h.Cat.Create(r.Context(), it)
 	if err != nil {
 		writeSaveErr(w, r, err)
 		return
@@ -210,6 +210,7 @@ func (h *Handler) adminClearBinding(w http.ResponseWriter, r *http.Request) {
 
 type userBindingEntry struct {
 	bindingEntry
+	SystemItemID    string         `json:"systemItemId,omitempty"`
 	EffectiveItemID string         `json:"effectiveItemId,omitempty"`
 	EffectiveParams map[string]any `json:"effectiveParams,omitempty"`
 	Source          string         `json:"source,omitempty"`
@@ -231,6 +232,9 @@ func (h *Handler) userBindings(w http.ResponseWriter, r *http.Request) {
 		entry := userBindingEntry{bindingEntry: bindingEntry{Slot: def.Key, Kind: def.Kind}}
 		if b, ok := snap.Binding(UserScope(user.Username), def.Key); ok {
 			entry.ItemID, entry.Params = b.ItemID, b.Params
+		}
+		if res := snap.Resolve(def.Key, ""); res.OK {
+			entry.SystemItemID = res.Item.ID
 		}
 		if res := snap.Resolve(def.Key, user.Username); res.OK {
 			entry.EffectiveItemID = res.Item.ID
@@ -304,8 +308,9 @@ func (h *Handler) applyBinding(w http.ResponseWriter, r *http.Request, scope, us
 		return
 	}
 	var body struct {
-		ItemID string         `json:"itemId"`
-		Params map[string]any `json:"params"`
+		AlsoBind []string       `json:"alsoBind,omitempty"`
+		ItemID   string         `json:"itemId"`
+		Params   map[string]any `json:"params"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
 		httpx.WriteErr(w, http.StatusBadRequest, "invalid body")
@@ -313,6 +318,10 @@ func (h *Handler) applyBinding(w http.ResponseWriter, r *http.Request, scope, us
 	}
 	prev, hadPrev := h.Cat.Snapshot().Binding(scope, slot)
 	binding := Binding{Scope: scope, Slot: slot, ItemID: strings.TrimSpace(body.ItemID), Params: body.Params}
+	if len(body.AlsoBind) > 0 && (scope != GlobalScope || binding.ItemID == "" || len(body.AlsoBind) > len(h.Cat.Registry().Slots())) {
+		httpx.WriteErr(w, http.StatusBadRequest, "invalid additional bindings")
+		return
+	}
 	switch {
 	case binding.ItemID == "":
 		if err := h.Cat.DeleteBinding(r.Context(), scope, slot); err != nil {
@@ -320,7 +329,18 @@ func (h *Handler) applyBinding(w http.ResponseWriter, r *http.Request, scope, us
 			return
 		}
 	default:
-		if err := h.Cat.SetBinding(r.Context(), binding); err != nil {
+		bindings := []Binding{binding}
+		for _, key := range body.AlsoBind {
+			other, ok := h.Cat.Registry().Slot(key)
+			if !ok || other.Kind != def.Kind {
+				httpx.WriteErr(w, http.StatusBadRequest, "incompatible additional binding")
+				return
+			}
+			next := binding
+			next.Slot = key
+			bindings = append(bindings, next)
+		}
+		if err := h.Cat.SetBindings(r.Context(), bindings); err != nil {
 			writeSaveErr(w, r, err)
 			return
 		}
@@ -375,6 +395,7 @@ func decodeItem(r *http.Request) (Item, error) {
 // answers with its message instead of an internal error.
 var saveErrors = map[error]int{
 	ErrInvalid:          http.StatusBadRequest,
+	ErrItemExists:       http.StatusConflict,
 	ErrKindUnknown:      http.StatusBadRequest,
 	ErrSlotUnknown:      http.StatusBadRequest,
 	storage.ErrNotFound: http.StatusBadRequest,

@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react'
+import { assistantsApi } from '../api'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import {
   IconAlertCircle, IconArrowUp, IconBranch, IconCheckList,
@@ -103,6 +104,7 @@ const starters = [
 ] as const
 
 type ComposerProps = {
+  assistantId?: string
   sessionId: string
   draft: string
   change: (value: string) => void
@@ -124,13 +126,25 @@ export function RunComposer(props: ComposerProps) {
   const t = useT()
   const location = useLocation()
   const input = useRef<HTMLTextAreaElement>(null)
+  const [startersFor, setStartersFor] = useState<{ id: string; prompts: string[] }>()
+  const homeAssistant = runs ? props.assistantId : undefined
+  const prompts = startersFor && startersFor.id === homeAssistant ? startersFor.prompts : []
+  useEffect(() => {
+    if (!homeAssistant) return
+    const controller = new AbortController()
+    void assistantsApi.configuredPrompts(homeAssistant, controller.signal).then(result => {
+      if (!controller.signal.aborted) setStartersFor({ id: homeAssistant, prompts: result.prompts ?? [] })
+    }).catch(() => { /* The built-in shortcuts remain available. */ })
+    return () => controller.abort()
+  }, [homeAssistant])
+  const [preparing, setPreparing] = useState(false)
   const locked = busy || queued
   const { repository, setRepository } = props
   const valid = repository === null || (
     /^[\p{L}\p{N}_./ -]{1,240}$/u.test(repository.trim()) &&
     (repository.trim() === '.' || !repository.trim().split('/').some(part => ['', '.', '..', '.git', '.roundpen'].includes(part.toLowerCase())))
   )
-  const send = () => { if (!locked && valid && draft.trim()) submit(draft.trim()) }
+  const send = () => { if (!locked && !preparing && valid && draft.trim()) submit(draft.trim()) }
   const hint = t(auto ? 'run.autoHint' : 'run.manualHint')
   return (
     <>
@@ -146,7 +160,7 @@ export function RunComposer(props: ComposerProps) {
           }} />
         {repository !== null && (
           <RunRepoPicker sessionId={props.sessionId} value={repository} onChange={setRepository}
-            valid={valid} locked={locked} />
+            valid={valid} locked={locked || preparing} onPreparing={setPreparing} />
         )}
         <div className="run-composer-actions">
           <Link to="/workspace" state={{ fromComposer: location.pathname + location.search }} title={t('run.workspace')} aria-label={t('run.workspace')} className="rp-link run-path">
@@ -154,7 +168,7 @@ export function RunComposer(props: ComposerProps) {
           </Link>
           {shell !== false && (
             <button className="rp-link run-track" title={t('run.track')} aria-label={t('run.track')}
-              aria-pressed={repository !== null} disabled={locked}
+              aria-pressed={repository !== null} disabled={locked || preparing}
               onClick={() => setRepository(repository === null ? '' : null)}>
               <IconBranch />Git{repository === null && <IconChevronDown size="small" />}
             </button>
@@ -168,7 +182,7 @@ export function RunComposer(props: ComposerProps) {
               <IconStop />{t(queued ? 'run.dequeued' : 'run.pause')}
             </button>
           ) : (
-            <button className="rp-primary" aria-label={t(runs ? 'run.start' : 'run.send')} title={t('run.shortcut')} disabled={!draft.trim() || !valid}
+            <button className="rp-primary" aria-label={t(runs ? 'run.start' : 'run.send')} title={t('run.shortcut')} disabled={preparing || !draft.trim() || !valid}
               aria-keyshortcuts="Control+Enter Meta+Enter" onClick={send}>
               {runs ? <><IconPlay />{t('run.start')}</> : <><IconArrowUp />{t('run.send')}</>}
             </button>
@@ -181,7 +195,16 @@ export function RunComposer(props: ComposerProps) {
         <p className="run-help is-dock">{t('run.autoScope')}</p>
       ) : null}
       {runs && <>
-        {shell !== false && <div className="run-starters">
+        {prompts.length > 0 ? (
+          <div className="run-starters configured">
+            {prompts.map(prompt => (
+              <button key={prompt} title={prompt} onClick={() => {
+                change([draft.trimEnd(), prompt].filter(Boolean).join('\n'))
+                input.current?.focus()
+              }}>{prompt}</button>
+            ))}
+          </div>
+        ) : shell !== false && <div className="run-starters">
           {starters.map(([key, Icon]) => (
             <button key={key} title={t(`run.${key}Task`)} onClick={() => {
               const instruction = t(`run.${key}Task`)

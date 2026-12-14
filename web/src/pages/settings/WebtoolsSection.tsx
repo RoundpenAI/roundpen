@@ -114,7 +114,7 @@ export function WebtoolsSection({ isAdmin, loading, t }: SectionBase) {
   if (loading) return <Loading tip={t('settings.loadingSystem')} />
 
   return (
-    <div style={{ ...sectionGap, paddingTop: 16 }}>
+    <div style={sectionGap}>
       {detecting ? (
         <Typography.Text type="tertiary" size="small">
           {t('settings.webtools.detecting')}

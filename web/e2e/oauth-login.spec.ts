@@ -31,11 +31,11 @@ test('connected apps binds, re-authorizes and unbinds oauth', async ({ page }) =
   await resetSmoke(page)
   await page.goto('/settings/apps')
 
-  await expect(page.getByText('连接应用').first()).toBeVisible()
+  await expect(page.getByRole('heading', { name: '连接应用' }).first()).toBeVisible()
   const row = page.getByTestId('app-installed-oauth-gitea-git-eaxi-com')
   await expect(row).toContainText('Gitea')
   await expect(row).toContainText('octocat')
-  await expect(row.getByRole('button', { name: '已添加' })).toBeDisabled()
+  await expect(row.getByRole('button', { name: '管理' })).toBeEnabled()
 
   // Detail sheet: re-authorize
   await row.click()
@@ -47,7 +47,7 @@ test('connected apps binds, re-authorizes and unbinds oauth', async ({ page }) =
 
   await page.goto('/settings/apps')
   await row.click()
-  await page.getByRole('dialog').getByRole('button', { name: '卸载' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '断开连接' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'confirm' }).click()
 
   await expect(page.getByText('已断开连接。')).toBeVisible()
@@ -56,7 +56,7 @@ test('connected apps binds, re-authorizes and unbinds oauth', async ({ page }) =
   // Gitea is added via host + PAT (not admin-pinned OAuth).
   const available = page.getByTestId('app-available-git-gitea')
   await expect(available).toBeVisible()
-  await available.getByRole('button', { name: '添加' }).click()
+  await available.getByRole('button', { name: '连接' }).click()
   const addDialog = page.getByRole('dialog')
   await expect(addDialog.getByText(/头像 → 设置 → 应用/)).toBeVisible()
   await expect(addDialog.getByPlaceholder('git.example.com')).toBeVisible()
@@ -77,7 +77,7 @@ test('connected apps keeps oauth entry when its provider is disabled', async ({
   await row.click()
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByRole('button', { name: '重新授权' })).toHaveCount(0)
-  await dialog.getByRole('button', { name: '卸载' }).click()
+  await dialog.getByRole('button', { name: '断开连接' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'confirm' }).click()
   await expect(page.getByText('已断开连接。')).toBeVisible()
   await expect(page.getByTestId('app-installed-oauth-gitea-git-eaxi-com')).toHaveCount(0)

@@ -87,16 +87,18 @@ func SeedFree(ctx context.Context, cat *settingitems.Catalog, env FreeEnv) error
 	if _, err := cat.Save(ctx, it); err != nil {
 		return fmt.Errorf("llmgw: seed free item: %w", err)
 	}
+	var defaults []settingitems.Binding
 	for _, slot := range []string{settingitems.SlotLLMDefault, settingitems.SlotLLMSysAgent} {
-		if err := cat.SetBinding(ctx, settingitems.Binding{
+		defaults = append(defaults, settingitems.Binding{
 			Scope:  settingitems.GlobalScope,
 			Slot:   slot,
 			Kind:   settingitems.KindLLM,
 			ItemID: FreeItemID,
 			Params: map[string]any{"model": env.Model},
-		}); err != nil {
-			return fmt.Errorf("llmgw: bind %s: %w", slot, err)
-		}
+		})
+	}
+	if err := cat.SetBindings(ctx, defaults); err != nil {
+		return fmt.Errorf("llmgw: bind free defaults: %w", err)
 	}
 	return nil
 }

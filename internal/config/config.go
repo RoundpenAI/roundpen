@@ -31,6 +31,7 @@ type Config struct {
 	DefaultAgentTemplate      string         // agent slot template name (default code-agent)
 	AgentImage                string         // default agent OCI image ref
 	BrowserImage              string         // default browser OCI image
+	DevMirror                 string         // toolchain downloads: official, cn (mirror first), offline
 	ImageMirrors              string         // ROUNDPEN_IMAGE_MIRRORS: comma templates, or none/off
 	ImageMirrorRaceDelay      *time.Duration // nil=default 15s; 0=disable race; ROUNDPEN_IMAGE_MIRROR_RACE_DELAY
 	DefaultTTL                time.Duration
@@ -74,6 +75,7 @@ func Load() (*Config, error) {
 		DefaultAgentTemplate:      getenv("ROUNDPEN_DEFAULT_AGENT_TEMPLATE", "code-agent"),
 		AgentImage:                getenv("ROUNDPEN_AGENT_IMAGE", defaultAgentImage),
 		BrowserImage:              getenv("ROUNDPEN_BROWSER_IMAGE", "ghcr.io/browserless/chrome:v2.56.7"),
+		DevMirror:                 strings.ToLower(strings.TrimSpace(getenv("ROUNDPEN_DEV_MIRROR", "official"))),
 		ImageMirrors:              strings.TrimSpace(os.Getenv("ROUNDPEN_IMAGE_MIRRORS")),
 		DefaultTTL:                30 * time.Minute,
 		LogLevel:                  slog.LevelInfo,
@@ -138,6 +140,9 @@ func Load() (*Config, error) {
 	}
 	if cfg.DefaultAgentTemplate == "" || cfg.DefaultAgentTemplate == "agent-claude" || cfg.DefaultAgentTemplate == "host" {
 		cfg.DefaultAgentTemplate = "code-agent"
+	}
+	if cfg.DevMirror != "cn" && cfg.DevMirror != "offline" {
+		cfg.DevMirror = "official"
 	}
 	cfg.DefaultImage = CoerceDefaultImage(cfg.DefaultImage, cfg.AgentImage)
 	if cfg.DatabaseURL == "" {

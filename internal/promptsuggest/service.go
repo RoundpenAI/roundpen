@@ -46,13 +46,22 @@ type Result struct {
 	Source  string   `json:"source"`
 }
 
+// Configured returns administrator-defined starters without invoking a model.
+func (s *Service) Configured(kind string) Result {
+	prompts := clampPrompts(FromConfig(s.settings(), kind))
+	if len(prompts) == 0 {
+		return Result{Prompts: []string{}, Source: SourceNone}
+	}
+	return Result{Prompts: prompts, Source: SourceConfig}
+}
+
 // Suggest returns prompts for an assistant, optionally using session context for LLM.
 func (s *Service) Suggest(ctx context.Context, a AssistantInput, sessionID string) Result {
 	if strings.TrimSpace(a.ID) == "" && strings.TrimSpace(a.Name) == "" {
 		return Result{Prompts: []string{}, Source: SourceNone}
 	}
-	if configured := clampPrompts(FromConfig(s.settings(), a.Kind)); len(configured) > 0 {
-		return Result{Prompts: configured, Source: SourceConfig}
+	if configured := s.Configured(a.Kind); configured.Source == SourceConfig {
+		return configured
 	}
 	if s.LLM == nil {
 		return Result{Prompts: []string{}, Source: SourceNone}

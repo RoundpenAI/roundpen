@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/RoundpenAI/roundpen/internal/api/auth"
+	"github.com/RoundpenAI/roundpen/internal/devenv"
 	"github.com/RoundpenAI/roundpen/internal/httpx"
 	"github.com/RoundpenAI/roundpen/internal/rungit"
 )
@@ -18,6 +19,8 @@ import (
 func (h *Handler) mountRuns(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/agent-sessions/{id}/repositories", h.repositories)
 	mux.HandleFunc("POST /v1/agent-sessions/{id}/repositories", h.cloneRepository)
+	mux.HandleFunc("GET /v1/agent-sessions/{id}/development", h.development)
+	mux.HandleFunc("POST /v1/agent-sessions/{id}/development", h.development)
 	mux.HandleFunc("GET /v1/runs", h.listRuns)
 	mux.HandleFunc("GET /v1/runs/{runID}", h.getRun)
 	mux.HandleFunc("GET /v1/runs/{runID}/patch", h.getPatch)
@@ -168,6 +171,35 @@ func (h *Handler) cloneRepository(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"path": repo})
+}
+
+func (h *Handler) development(w http.ResponseWriter, r *http.Request) {
+	owner := runOwner(w, r)
+	if owner == "" {
+		return
+	}
+	req := devenv.Request{}
+	prepare := r.Method == http.MethodPost
+	if prepare {
+		typ, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if typ != "application/json" || json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384)).Decode(&req) != nil {
+			httpx.WriteErr(w, http.StatusBadRequest, "invalid environment request")
+			return
+		}
+	} else {
+		req.Repository = r.URL.Query().Get("repository")
+		req.Template = r.URL.Query().Get("template")
+	}
+	result, err := h.RunGit.Development(r.Context(), owner, r.PathValue("id"), req, prepare)
+	if err != nil {
+		if errors.Is(err, devenv.ErrUnavailable) {
+			httpx.WriteErr(w, http.StatusBadGateway, err.Error())
+		} else {
+			repositoryError(w, err)
+		}
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, result)
 }
 
 func repositoryError(w http.ResponseWriter, err error) {

@@ -164,6 +164,21 @@ func main() {
 		log.Fatal(err)
 	}
 	(&settingitems.Handler{Cat: itemsCat, Envs: envs}).Mount(mux)
+	mux.HandleFunc("GET /v1/admin/settings/env", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, map[string]any{"vars": config.EnvCatalog(nil)})
+	})
+	mux.HandleFunc("GET /v1/llmgw/vendors", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, llmgw.Vendors())
+	})
+	mux.HandleFunc("GET /v1/me/oauth/providers", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, map[string]any{"providers": providers.list()})
+	})
+	mux.HandleFunc("GET /v1/me/git-credentials", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, map[string]any{"credentials": []any{}})
+	})
+	mux.HandleFunc("GET /v1/me/connectors", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, map[string]any{"connectors": []any{}})
+	})
 	mux.HandleFunc("GET /v1/ready", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"status":"ready"}`))

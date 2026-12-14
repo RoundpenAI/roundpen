@@ -639,3 +639,54 @@ body[theme-mode=dark] {
   .run-followups { flex-wrap: wrap; }
   .git-diff pre { font-size: 12px; }
 }
+
+.run-starters.configured { display: flex; flex-wrap: wrap; }
+.run-starters.configured :is(button, span) {
+  flex: 0 1 auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 14px;
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+
+/* Per-repository development tools, also available from the compact Run dock. */
+.run-repo .dev-open { margin-top: 6px; padding: 4px 0; color: var(--accent); font-size: 13px; }
+.dev-dialog {
+  width: min(520px, calc(100vw - 24px)); max-width: none; box-sizing: border-box;
+  max-height: min(740px, 90dvh); padding: 0; margin: auto; color: var(--ink); background: var(--panel);
+  border-radius: 14px; border: 1px solid var(--line); box-shadow: 0 12px 56px #0002;
+  font-size: 14px; line-height: 1.5; text-align: left; white-space: normal;
+}
+.dev-dialog[open] { display: flex; flex-direction: column; }
+.dev-dialog::backdrop { background: rgb(10 16 30 / 40%); }
+.dev-dialog header, .dev-dialog footer {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  padding: 10px 16px; flex-wrap: wrap; border-bottom: 1px solid var(--line);
+}
+.dev-dialog header strong { font-size: 16px; }
+.dev-dialog footer { border-bottom: none; border-top: 1px solid var(--line); }
+.dev-dialog footer span { font-size: 12px; color: var(--accent); }
+.dev-body { overflow-y: auto; overscroll-behavior: contain; padding: 14px 16px; overflow-wrap: anywhere; }
+.dev-body p { margin: 6px 0; color: var(--muted); font-size: 13px; }
+.dev-body .dev-repository { font: 13px var(--mono); color: var(--ink); margin-top: 0; }
+.dev-body section { padding: 10px 12px; margin: 12px 0; background: var(--inset); border-radius: 10px; }
+.dev-body select { padding: 8px; margin: 8px 0; background: var(--panel); color: var(--ink); border: 1px solid var(--outline); border-radius: 6px; }
+.run-repo .dev-body label { display: flex; align-items: center; gap: 8px; min-height: 32px; color: var(--ink); font: inherit; font-weight: 600; }
+.run-repo .dev-body input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.dev-tool { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; margin: 8px 0; font-size: 13px; }
+.dev-tool > div { flex: 1 1 155px; min-width: 0; }
+.dev-tool small { font: 12px var(--mono); }
+.dev-tool span { color: var(--muted); }
+.dev-tool span[data-status=ready] { color: var(--accent); }
+.dev-body [role=alert], .dev-tool span[data-status=conflict] { color: var(--bad); }
+.dev-tool p { flex-basis: 100%; margin: 0; }
+@media (max-width: 440px) {
+  .dev-dialog footer { padding: 10px; }
+  .dev-dialog footer span:not(:empty) { order: 1; flex-basis: 100%; text-align: center; }
+  .dev-dialog .rp-primary { padding-inline: 12px; }
+  .dev-dialog .rp-icon, .dev-dialog button { min-height: 40px; }
+}

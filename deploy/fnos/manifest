@@ -2,23 +2,15 @@ appname               = roundpen
 version               = 0.1.0
 display_name          = AI助手
 desc                  = """
-<p><b>飞牛上的 AI 工作台</b></p>
-<p>多助手对话、写代码、浏览网页——数据留在 NAS，用飞牛账号打开即用。</p>
-<p><font color="#0F766E"><b>开箱即用</b></font><br/>
-装好即可对话，内置免费模型会自动启用，每台设备累计 <b>100 次会话体验</b>，不用先填 Key。<br/>
-额度用尽或需要更强模型时，到 <b>系统管理 → LLM 网关</b> 接自己的 OpenAI / Anthropic 兼容上游。</p>
-<p><font color="#0F766E"><b>登录说明</b></font><br/>
-桌面入口用当前飞牛账号打开（管理员即应用管理员），无需单独密码。<br/>
-控制台直连（端口 9527 / API / 移动端）账号为 <b>admin</b>，初始密码仅写在 NAS 本机 <code>data/bootstrap-admin-credentials.txt</code>（0600），不会出现在商店说明或登录页。</p>
-<p><font color="#0F766E"><b>能做什么</b></font></p>
-<p>
-· <b>多助手</b>：各自设定与会话，按场景分开用<br/>
-· <b>写代码</b>：Agent 在 Docker 沙箱里改文件、跑命令<br/>
-· <b>浏览网页</b>：托管浏览器环境，适合查资料、操作页面<br/>
-· <b>飞牛直通</b>：桌面入口走统一网关，当前登录用户自动映射；飞牛管理员即应用管理员
-</p>
-<p><font color="#0F766E"><b>适合谁</b></font><br/>
-想把 AI 助手跑在自己 NAS 上、数据不出内网的人。Agent / Browser 依赖宿主 Docker，首次用到会拉镜像。</p>
+<p><b>在飞牛上交给 AI 一项工作，回来检查结果。</b></p>
+<p>用浏览器打开 Roundpen，让助手查资料、整理已授权的文件、修改代码，或把每周汇总项目进度这样的重复工作设为常驻任务。</p>
+<p><b>从选仓库到检查改动</b><br/>
+在 Run 中选择工作区已有的 Git 仓库，或连接 GitHub、GitLab、Gitea。按目录检查 Python、Node.js、Go 和 Rust 版本，按需准备工具，默认优先使用国内镜像。任务完成后可以查看文件差异、执行命令和测试结果，再决定是否提交到本地分支。</p>
+<p><b>按需连接服务</b><br/>
+在「个人设置」中连接应用、选择常用模型和工具。内置云端模型提供有限体验额度，管理员也可以在「系统管理 → 模型服务」接入自己的 OpenAI 或 Anthropic 兼容服务。使用外部服务时，相关请求会发送到对应服务。</p>
+<p><b>安装与登录</b><br/>
+飞牛桌面入口使用当前账号，飞牛管理员可管理全局设置。代码执行和托管浏览器依赖 Docker，首次使用需等待镜像下载。<br/>
+通过端口 9527 直连时，使用独立账号 <b>admin</b>。首次生成的密码保存在应用数据目录的 <code>data/bootstrap-admin-credentials.txt</code> 文件中。</p>
 """
 platform              = x86
 source                = thirdparty
@@ -31,4 +23,4 @@ service_port          = 9527
 checkport             = true
 ctl_stop              = true
 disable_authorization_path = false
-changelog             = 开始 Run 时可搜索并选择工作区、GitHub、GitLab 和 Gitea 仓库。已有本地副本可直接使用，尚未连接时可从选择器前往配置。
+changelog             = 在 Run 中选择 Git 仓库后，可按目录检查并准备 Python、Node.js、Go 和 Rust 工具链。飞牛默认优先使用国内镜像，已下载的工具可以离线复用。

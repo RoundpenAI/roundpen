@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react'
-import { Button, Dropdown } from '@douyinfe/semi-ui-19'
+import { Banner, Button, Dropdown } from '@douyinfe/semi-ui-19'
 import { Loading } from '../../components/Loading'
 import { setupApi, type SettingItem } from '../../api'
 import { ItemListSection } from './items/ItemListSection'
@@ -18,14 +18,19 @@ const PRESET_VENDORS = [
 // agent / sysagent slots automatically. Relay is always on; body logging is
 // env-only (ROUNDPEN_LLMGW_LOG_BODY_MAX_BYTES).
 export function LlmgwSection({ isAdmin, loading, t }: SectionBase) {
+  const [open, setOpen] = useState(false)
+  const [freeError, setFreeError] = useState(false)
   const [freeBusy, setFreeBusy] = useState(false)
   const [listKey, setListKey] = useState(0)
 
   const enableFree = useCallback(async () => {
     setFreeBusy(true)
+    setFreeError(false)
     try {
       await setupApi.enableFreeLlm()
       setListKey((k) => k + 1)
+    } catch {
+      setFreeError(true)
     } finally {
       setFreeBusy(false)
     }
@@ -35,7 +40,10 @@ export function LlmgwSection({ isAdmin, loading, t }: SectionBase) {
   if (loading) return <Loading tip={t('settings.loadingSystem')} />
 
   return (
-    <div style={{ ...sectionGap, paddingTop: 16 }}>
+    <div style={sectionGap}>
+      {freeError && (
+        <Banner type="danger" description={t('settings.items.defaultFailed')} closeIcon={null} />
+      )}
       <ItemListSection
         key={listKey}
         kind="llm"
@@ -48,19 +56,25 @@ export function LlmgwSection({ isAdmin, loading, t }: SectionBase) {
         renderAdd={(openCreate) => (
           <Dropdown
             trigger="click"
+            visible={open}
+            onVisibleChange={setOpen}
             position="bottomLeft"
             render={
               <Dropdown.Menu>
                 <Dropdown.Item
                   disabled={freeBusy}
-                  onClick={() => void enableFree()}
+                  onClick={() => {
+                    setOpen(false)
+                    if (window.confirm(t('settings.confirmFree'))) void enableFree()
+                  }}
                 >
                   FREE
                 </Dropdown.Item>
                 {PRESET_VENDORS.map((v) => (
                   <Dropdown.Item
                     key={v.id}
-                    onClick={() =>
+                    onClick={() => {
+                      setOpen(false)
                       openCreate({
                         // Leave id empty so the editor treats this as create;
                         // ItemEditorModal fills id/name from the vendor preset.
@@ -70,7 +84,7 @@ export function LlmgwSection({ isAdmin, loading, t }: SectionBase) {
                             ? { vendor: 'custom', protocol: 'openai' }
                             : { vendor: v.id },
                       } satisfies Partial<SettingItem>)
-                    }
+                    }}
                   >
                     {v.name}
                   </Dropdown.Item>
@@ -78,7 +92,7 @@ export function LlmgwSection({ isAdmin, loading, t }: SectionBase) {
               </Dropdown.Menu>
             }
           >
-            <Button theme="solid">{t('settings.items.add')}</Button>
+            <Button theme="solid">{t('settings.add.llm')}</Button>
           </Dropdown>
         )}
       />

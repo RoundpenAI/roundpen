@@ -175,6 +175,11 @@ func (s *Service) createWorkspace(ctx context.Context, req CreateRequest) (id, w
 	if err != nil {
 		return "", "", false, "", fmt.Errorf("workspace: %w", err)
 	}
+	// Private Agent and Agent-job slots share the home that the workspace
+	// backend already allocated. Don't mount home on disposable sandboxes.
+	if slot := req.Metadata["slot"]; !ephemeral && (slot == "agent" || slot == "agent-job") && info.HomePath != "" {
+		req.Metadata["homeHost"] = info.HomePath
+	}
 	hostPath = info.HostPath
 	if abs, absErr := filepath.Abs(hostPath); absErr == nil {
 		hostPath = abs

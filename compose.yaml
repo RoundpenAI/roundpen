@@ -7,8 +7,8 @@
 #   open http://127.0.0.1:9527
 #
 # POSTGRES_PASSWORD is required: compose refuses to start without it, so no
-# deploy ever ships a shared default DB password. First boot logs print the
-# admin password and API key once.
+# deploy ever ships a shared default DB password. Read the initial password from
+# /data/bootstrap-admin-credentials.txt inside the roundpend container.
 
 services:
   postgres:
@@ -44,6 +44,7 @@ services:
       ROUNDPEN_HTTP_ADDR: ":9527"
       DATABASE_URL: "postgres://roundpen:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required; set a strong value in .env}@postgres:5432/roundpen?sslmode=disable"
       ROUNDPEN_BACKEND: "${ROUNDPEN_BACKEND:-docker}"
+      ROUNDPEN_DEV_MIRROR: "${ROUNDPEN_DEV_MIRROR:-official}"
       ROUNDPEN_AGENT_IMAGE: "${ROUNDPEN_AGENT_IMAGE:-ghcr.io/roundpenai/code-agent:0.1.0}"
       ROUNDPEN_DEFAULT_IMAGE: "${ROUNDPEN_DEFAULT_IMAGE:-ghcr.io/roundpenai/code-agent:0.1.0}"
       ROUNDPEN_BROWSER_IMAGE: "${ROUNDPEN_BROWSER_IMAGE:-ghcr.io/browserless/chrome:v2.56.7}"

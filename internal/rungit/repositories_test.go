@@ -58,18 +58,36 @@ func TestDiscoverWorkspaceRepositories(t *testing.T) {
 	}
 }
 
-type cloneWorkspace struct{ testWorkspace }
+type cloneWorkspace struct {
+	testWorkspace
+	remote string
+	from   string
+}
 
 func (w cloneWorkspace) Exec(ctx context.Context, id string, req sandbox.ExecRequest) (*sandbox.ExecResult, error) {
-	if policy.FromContext(ctx).NetworkTier != policy.NetworkDevSites || req.Cmd[len(req.Cmd)-1] != "https://gitlab.com/team/sub/app.git" {
+	if policy.FromContext(ctx).NetworkTier != policy.NetworkDevSites || req.Cmd[len(req.Cmd)-1] != w.remote {
 		w.t.Fatal("unexpected clone command or network permissions")
 	}
-	// Existing destinations never require a network request.
+	// For a fresh checkout, substitute a local fixture only after the service
+	// has authorized the exact HTTPS destination. Existing paths need no fetch.
+	if w.from != "" {
+		script := strings.Replace(cloneScript, "GIT_ALLOW_PROTOCOL=https", "GIT_ALLOW_PROTOCOL=file", 1)
+		script = strings.Replace(script, "git -c core.hooksPath", `git -c "url.file://$3.insteadOf=$url" -c core.hooksPath`, 1)
+		if runtime.GOOS == "darwin" {
+			script = strings.Replace(script, "mv -nT", "mv -n", 1)
+		}
+		i := slices.Index(req.Cmd, cloneScript)
+		if i < 0 {
+			w.t.Fatal("missing clone script")
+		}
+		req.Cmd[i] = script
+		req.Cmd = append(req.Cmd, w.from)
+	}
 	return w.testWorkspace.Exec(policy.WithProfile(ctx, &policy.Profile{NetworkTier: policy.NetworkNone}), id, req)
 }
 
 func TestCloneReusesOnlyMatchingDestinations(t *testing.T) {
-	w := cloneWorkspace{testWorkspace{t.TempDir(), t}}
+	w := cloneWorkspace{testWorkspace: testWorkspace{t.TempDir(), t}, remote: "https://gitlab.com/team/sub/app.git"}
 	p := &policy.Profile{Capabilities: policy.Caps{Shell: true}, NetworkTier: policy.NetworkDevSites}
 	s := &Service{Slots: w, Exec: w, Policy: func(context.Context, string, string) (*policy.Profile, error) { return p, nil },
 		Connected: func(_ context.Context, user, host string) bool { return user == "user" && host == "gitlab.com" }}
@@ -108,28 +126,45 @@ func TestCloneReusesOnlyMatchingDestinations(t *testing.T) {
 	}
 }
 
-// Exercise staging, checkout and discovery against a real local Git fixture.
-// The production script permits HTTPS only and the Ubuntu guest has GNU mv.
 func TestCloneAndDiscover(t *testing.T) {
-	from := t.TempDir()
-	makeRepo(t, from, "https://github.com/example/base.git")
-	w := testWorkspace{t.TempDir(), t}
-	remote := "https://gitlab.com/group/sub/app.git"
-	script := strings.Replace(cloneScript, "GIT_ALLOW_PROTOCOL=https", "GIT_ALLOW_PROTOCOL=file", 1)
-	script = strings.Replace(script, "git -c core.hooksPath", `git -c "url.file://$3.insteadOf=$url" -c core.hooksPath`, 1)
-	if runtime.GOOS == "darwin" {
-		script = strings.Replace(script, "mv -nT", "mv -n", 1)
+	const host = "git.example.test:8443"
+	const name = "group/sub/app"
+	const dest = "repos/git.example.test_8443/" + name
+	w := cloneWorkspace{testWorkspace{t.TempDir(), t}, "https://" + host + "/" + name + ".git", t.TempDir()}
+	makeRepo(t, w.from, "https://github.com/example/base.git")
+	p := &policy.Profile{Capabilities: policy.Caps{Shell: true}, NetworkTier: policy.NetworkDevSites}
+	connected := true
+	svc := &Service{Slots: w, Exec: w,
+		Policy: func(context.Context, string, string) (*policy.Profile, error) { return p, nil },
+		Connected: func(_ context.Context, user, h string) bool {
+			return connected && user == "user" && h == host
+		},
 	}
-	const dest = "repos/gitlab.com/group/sub/app"
-	svc := &Service{Slots: w, Exec: w, Policy: func(context.Context, string, string) (*policy.Profile, error) {
-		return &policy.Profile{Capabilities: policy.Caps{Shell: true}}, nil
-	}}
-	out, err := svc.workspace(t.Context(), "user", "session", dest, "", script, remote, from)
-	if err != nil || strings.TrimSpace(string(out)) != remote {
-		t.Fatalf("clone: %v %q", err, out)
+	denied := func(user, h string) {
+		t.Helper()
+		if _, err := svc.Clone(t.Context(), user, "session", h, name); !errors.Is(err, ErrAccess) {
+			t.Fatalf("expected clone denied for %s on %s, got %v", user, h, err)
+		}
 	}
+	denied("other", host)
+	denied("user", "git.example.test")
+	denied("user", "sub."+host)
+	p.NetworkTier = policy.NetworkAll
+	denied("user", "other.example.test")
+	p.NetworkTier = policy.NetworkNone
+	denied("user", host)
+	p.NetworkTier = policy.NetworkDevSites
+	if got, err := svc.Clone(t.Context(), "user", "session", host, name); err != nil || got != dest {
+		t.Fatalf("clone: %v %q", err, got)
+	}
+	connected = false
+	denied("user", host)
+	if policy.CheckNetwork(p, "https://"+host).Allowed {
+		t.Fatal("clone changed the session's network permissions")
+	}
+	svc.Exec = w.testWorkspace
 	repos, err := svc.Repositories(t.Context(), "user", "session")
-	if err != nil || len(repos) != 1 || repos[0].Path != dest || repos[0].Origin != "https://gitlab.com/group/sub/app" {
+	if err != nil || len(repos) != 1 || repos[0].Path != dest || repos[0].Origin != "https://"+host+"/"+name {
 		t.Fatalf("after clone: %+v, %v", repos, err)
 	}
 }

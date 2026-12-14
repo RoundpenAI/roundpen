@@ -7,7 +7,7 @@ test('mcp settings connects an API key server and manages the connection', async
   await resetSmoke(page)
   await page.goto('/settings/apps')
 
-  await expect(page.getByText('连接应用')).toBeVisible()
+  await expect(page.getByRole('heading', { name: '连接应用' })).toBeVisible()
   await expect(page.getByTestId('mcp-server-notion')).toBeVisible()
   await expect(page.getByTestId('mcp-server-exa')).toBeVisible()
   await expect(page.getByTestId('mcp-server-linear')).toBeVisible()
@@ -23,11 +23,11 @@ test('mcp settings connects an API key server and manages the connection', async
   const conn = page.getByTestId('mcp-conn-exa')
   await expect(conn).toBeVisible()
   await expect(conn).toContainText('2 个工具')
-  await expect(conn.getByRole('button', { name: '已添加' })).toBeDisabled()
+  await expect(conn.getByRole('button', { name: '管理' })).toBeEnabled()
 
   await conn.click()
   const installed = page.getByRole('dialog')
-  await installed.getByRole('button', { name: '卸载' }).click()
+  await installed.getByRole('button', { name: '断开连接' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'confirm' }).click()
   await expect(page.getByText('已断开连接。')).toBeVisible()
   await expect(page.getByTestId('mcp-conn-exa')).toHaveCount(0)
@@ -74,7 +74,7 @@ test('mcp oauth connect round-trips to the settings banner', async ({ page }) =>
   await page.goto('/settings/apps')
 
   const notion = page.getByTestId('mcp-server-notion')
-  await notion.getByRole('button', { name: '添加' }).click()
+  await notion.getByRole('button', { name: '连接' }).click()
   // Add on OAuth MCP opens authorize immediately
   await page.waitForURL(/mcpResult=linked/)
   await expect(page.getByText('应用已连接。')).toBeVisible()
