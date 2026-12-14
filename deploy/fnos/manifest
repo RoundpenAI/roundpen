@@ -31,4 +31,4 @@ service_port          = 9527
 checkport             = true
 ctl_stop              = true
 disable_authorization_path = false
-changelog             = 品牌切到 Runs 标识（播放钮 + 任务堆叠图）：登录页与应用图标统一强调「开始 Run」的感觉。
+changelog             = 会话页减噪：顶栏更干净、审批区去掉冗长说明，交付记录可折叠，文字间距更疏朗。

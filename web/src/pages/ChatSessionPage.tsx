@@ -128,26 +128,29 @@ function Session({ id }: { id: string }) {
       }} />
   )
   const connection = wsStatusLabel(live.wsStatus, live.wsDetail)
+  const connectionKey = live.wsDetail || live.wsStatus === 'error' ? 'run.wsClosed'
+    : wsOpen ? 'run.wsConnected' : 'run.wsConnecting'
+  const approvalPreview = approvalInputPreview(perm?.input)
   return (
     <div className="chat-thread">
       <header className="run-header">
         <Link to=".">Runs</Link><IconChevronRight />
         <span className="rp-truncate">{assistant?.name || session?.title || t('nav.agents')}</span>
-        <span className={'run-connection ' + live.wsStatus} title={connection}>{t(
-          live.wsDetail || live.wsStatus === 'error' ? 'run.wsClosed' : wsOpen ? 'run.wsConnected' : 'run.wsConnecting',
-        )}</span>
-        <button className="rp-link" onClick={() => setShowBrowser(!showBrowser)}
+        <span className={'run-connection ' + live.wsStatus} title={connection} aria-label={t(connectionKey)}>
+          {wsOpen ? <span className="rp-sr-only">{t(connectionKey)}</span> : t(connectionKey)}
+        </span>
+        <button type="button" className="rp-icon" onClick={() => setShowBrowser(!showBrowser)}
           aria-label={t('run.browser')} aria-pressed={showBrowser} title={t('run.browser')}>
-          <IconDesktop /><span>{t('run.browser')}</span>
+          <IconDesktop />
         </button>
         {session?.assistantId && (
-          <Link className="rp-link" to={`/a/${session.assistantId}`} title={t('run.agent')} aria-label={t('run.agent')}>
-            <IconSetting /><span>{t('run.agent')}</span>
+          <Link className="rp-icon" to={`/a/${session.assistantId}`} title={t('run.agent')} aria-label={t('run.agent')}>
+            <IconSetting />
           </Link>
         )}
       </header>
       {error && run?.error !== error && <div role="alert"><Banner type="danger" description={error} /></div>}
-      {messages.length >= 2000 && <Banner type="warning" description={t('run.historyLimit')} />}
+      {messages.length >= 2000 && <p className="run-quiet-note">{t('run.historyLimit')}</p>}
       <div className={showBrowser ? 'chat-browser-split is-open' : 'chat-browser-split'}>
         <div className="chat-pane">
           {state && current?.state === state && current !== run && (
@@ -169,8 +172,13 @@ function Session({ id }: { id: string }) {
           {perm ? (
             <section className="run-approval" aria-live="polite">
               <div className="run-width">
-                <h2><IconShield />{t('run.reviewPrompt')} · {perm.title}</h2>
-                {perm.input != null && <pre>{JSON.stringify(perm.input, null, 2)}</pre>}
+                <h2><IconShield />{perm.title || t('run.reviewPrompt')}</h2>
+                {approvalPreview && (
+                  <details className="run-approval-detail">
+                    <summary>{approvalPreview.summary}</summary>
+                    <pre>{approvalPreview.body}</pre>
+                  </details>
+                )}
                 {live.approvalError && <p role="alert">{live.approvalError}</p>}
                 <div className="run-options">
                   {perm.options.map(o => {
@@ -178,13 +186,13 @@ function Session({ id }: { id: string }) {
                       ? approvalLabels[o.optionId as keyof typeof approvalLabels] : null
                     return (
                       <button key={o.optionId} className={o.kind === 'allow_once' ? 'rp-primary' : 'rp-link'}
-                        disabled={!wsOpen || live.deciding === perm.ticketId} onClick={() => void live.answerPerm(o)}>
+                        disabled={!wsOpen || live.deciding === perm.ticketId} onClick={() => void live.answerPerm(o)}
+                        title={o.kind !== 'allow_once' ? t('run.scope') : undefined}>
                         {key ? t(key) : o.name || o.optionId}
                       </button>
                     )
                   })}
                 </div>
-                <small>{t('run.scope')} · #{perm.ticketId.slice(0, 8)}</small>
               </div>
             </section>
           ) : run && (
@@ -201,4 +209,23 @@ function Session({ id }: { id: string }) {
       </div>
     </div>
   )
+}
+
+function approvalInputPreview(input: unknown): { summary: string; body: string } | null {
+  if (input == null) return null
+  const body = typeof input === 'string'
+    ? input
+    : (() => { try { return JSON.stringify(input, null, 2) } catch { return String(input) } })()
+  if (!body.trim()) return null
+  if (input && typeof input === 'object' && !Array.isArray(input)) {
+    const o = input as Record<string, unknown>
+    for (const key of ['command', 'path', 'file_path', 'filePath', 'url', 'query'] as const) {
+      const value = o[key]
+      if (typeof value === 'string' && value.trim()) {
+        return { summary: value.trim(), body }
+      }
+    }
+  }
+  const line = body.trim().split('\n')[0]
+  return { summary: line.length > 96 ? line.slice(0, 96) + '…' : line, body }
 }

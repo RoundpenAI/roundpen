@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { AIChatDialogue, Spin, Toast } from '@douyinfe/semi-ui-19'
 import {
@@ -38,54 +38,83 @@ function Report({ run }: { run: Run }) {
     }
   }
   const active = run.state === 'running' || run.state === 'approval' || run.state === 'queued'
+  const hasFiles = run.files.size > 0
+  const hasCommands = run.commands.length > 0
+  const empty = !hasFiles && !hasCommands
+  const [open, setOpen] = useState(hasFiles || hasCommands || run.failures > 0)
   return (
-    <section className="run-report">
-      <div className="run-report-bar">
-        <h2>{t('run.summary')}</h2>
-        <Link className="rp-link" to="/workspace"><IconFolder />{t('nav.workspace')}</Link>
-        {!active && <button className="rp-link" onClick={copy}><IconCopy />{t('run.copy')}</button>}
-      </div>
+    <details className="run-report" open={open} onToggle={e => setOpen(e.currentTarget.open)}>
+      <summary className="run-report-bar">
+        <h2>{t('run.summary')}
+          {(hasFiles || hasCommands) && (
+            <span>{[
+              hasFiles ? t('run.fileCount', { n: run.files.size }) : '',
+              hasCommands ? t('run.commandCount', { n: run.commands.length }) : '',
+            ].filter(Boolean).join(' · ')}</span>
+          )}
+        </h2>
+        <Link className="rp-link" to="/workspace" onClick={e => e.stopPropagation()}>
+          <IconFolder />{t('nav.workspace')}
+        </Link>
+        {!active && (
+          <button type="button" className="rp-link" onClick={e => { e.preventDefault(); e.stopPropagation(); void copy() }}>
+            <IconCopy />{t('run.copy')}
+          </button>
+        )}
+      </summary>
       {run.failures > 0 && <p className="run-warning">{t('run.failureCount', { n: run.failures })}</p>}
       <div className="run-evidence">
-        <h3>{t('run.edits')}<span>{run.files.size}</span></h3>
-        {!run.files.size && <p>{t('run.noWrites')}</p>}
-        {Array.from(run.files, ([path, edits]) => (
-          <div className="run-file" key={path}>
-            <details>
-              <summary><IconChevronRight /><IconFile /><code>{path}</code></summary>
-              {edits.map(edit => (
-                <div key={edit.id} className="run-preview">
-                  {edit.replaceAll && <small>{t('run.all')}</small>}
-                  {edit.before != null && <pre aria-label={t('run.old')} className="before">{edit.before}</pre>}
-                  {edit.after != null && <pre aria-label={t('run.new')} className="after">{edit.after}</pre>}
-                  {edit.content != null && <pre aria-label={t('run.write')}>{edit.content}</pre>}
-                </div>
-              ))}
-            </details>
-            <a className="rp-icon" href={meWorkspace.downloadUrl(path)} download
-              title={t('run.download')} aria-label={t('run.download') + ' ' + path}><IconDownload /></a>
-          </div>
-        ))}
-        <h3>{t('run.commands')}<span>{run.commands.length}</span></h3>
-        {!run.commands.length && <p>{t('run.noCommands')}</p>}
-        {run.commands.map(cmd => (
-          <details key={cmd.id} className="run-command">
-            <summary>
-              <IconChevronRight /><IconTerminal /><code>{cmd.command}</code>
-              <span className={cmd.failed ? 'exit-fail' : cmd.exitCode === 0 ? 'exit-ok' : undefined}>
-                {cmd.exitCode != null ? `exit ${cmd.exitCode}` : cmd.failed ? t('run.failed') :
-                  cmd.pending && active ? t('run.running') : t('run.unknown')}
-              </span>
-            </summary>
-            <div className="run-preview">
-              {cmd.workdir && <code>{cmd.workdir}</code>}
-              <pre>{cmd.output || t('run.noOutput')}</pre>
-            </div>
-          </details>
-        ))}
-        <small>{t(run.request.repository ? 'run.trackedEvidence' : 'run.evidence')}</small>
+        {empty ? (
+          <p className="run-empty-line">{t('run.noWrites')}</p>
+        ) : (
+          <>
+            {hasFiles && (
+              <>
+                <h3>{t('run.edits')}<span>{run.files.size}</span></h3>
+                {Array.from(run.files, ([path, edits]) => (
+                  <div className="run-file" key={path}>
+                    <details>
+                      <summary><IconChevronRight /><IconFile /><code>{path}</code></summary>
+                      {edits.map(edit => (
+                        <div key={edit.id} className="run-preview">
+                          {edit.replaceAll && <small>{t('run.all')}</small>}
+                          {edit.before != null && <pre aria-label={t('run.old')} className="before">{edit.before}</pre>}
+                          {edit.after != null && <pre aria-label={t('run.new')} className="after">{edit.after}</pre>}
+                          {edit.content != null && <pre aria-label={t('run.write')}>{edit.content}</pre>}
+                        </div>
+                      ))}
+                    </details>
+                    <a className="rp-icon" href={meWorkspace.downloadUrl(path)} download
+                      title={t('run.download')} aria-label={t('run.download') + ' ' + path}><IconDownload /></a>
+                  </div>
+                ))}
+              </>
+            )}
+            {hasCommands && (
+              <>
+                <h3>{t('run.commands')}<span>{run.commands.length}</span></h3>
+                {run.commands.map(cmd => (
+                  <details key={cmd.id} className="run-command">
+                    <summary>
+                      <IconChevronRight /><IconTerminal /><code>{cmd.command}</code>
+                      <span className={cmd.failed ? 'exit-fail' : cmd.exitCode === 0 ? 'exit-ok' : undefined}>
+                        {cmd.exitCode != null ? `exit ${cmd.exitCode}` : cmd.failed ? t('run.failed') :
+                          cmd.pending && active ? t('run.running') : t('run.unknown')}
+                      </span>
+                    </summary>
+                    <div className="run-preview">
+                      {cmd.workdir && <code>{cmd.workdir}</code>}
+                      <pre>{cmd.output || t('run.noOutput')}</pre>
+                    </div>
+                  </details>
+                ))}
+              </>
+            )}
+            <small>{t(run.request.repository ? 'run.trackedEvidence' : 'run.evidence')}</small>
+          </>
+        )}
       </div>
-    </section>
+    </details>
   )
 }
 
@@ -129,20 +158,20 @@ export function RunDetail({ run, latest, fill, shell, retry, stored, back }: Det
         </div>
       </div>
       <div className="run-meta">
+        <RunStatus state={run.state} />
         {stored ? <span>{stored.assistantName} · #{run.number}</span> : run.request.runId
-          ? <Link to={'/runs/' + run.request.runId}>Run #{run.number} ↗</Link> : <span>Run #{run.number}</span>}
+          ? <Link to={'/runs/' + run.request.runId}>#{run.number}</Link> : <span>#{run.number}</span>}
         {stored?.retryOf && <Link to={'/runs/' + stored.retryOf}>{t('run.original')}</Link>}
-        <RunStatus state={run.state} /><RunTime iso={stored?.startedAt || run.request.createdAt} />
+        <RunTime iso={stored?.startedAt || run.request.createdAt} />
       </div>
       <h1 className="run-goal">{title}</h1>
-      {body.length > 0 && <details className="run-prompt" open={body.length <= 4 && run.request.content.length <= 600}>
+      {body.length > 0 && <details className="run-prompt" open={body.length <= 3 && run.request.content.length <= 400}>
         <summary>{t('run.prompt')}</summary><p>{body.join('\n')}</p>
       </details>}
       {run.request.repository && run.request.runId && !active && (
         <RunDelivery key={run.request.runId} id={run.request.runId} stored={stored} />
       )}
       {chats.length > 0 && <div className="run-activity">
-        <h2>{t('run.log')}</h2>
         <AIChatDialogue align="leftRight" mode="bubble" chats={chats}
           roleConfig={roleConfig} dialogueRenderConfig={renderConfig} />
       </div>}

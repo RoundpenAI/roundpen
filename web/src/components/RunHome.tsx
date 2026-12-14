@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
-  IconAlertCircle, IconArrowUpRight, IconBranch, IconCheckList,
+  IconAlertCircle, IconBranch, IconCheckList,
   IconChevronRight, IconClock, IconCode, IconFolder, IconHistory, IconPlay,
   IconPlus, IconSearch, IconShieldStroked, IconStop, IconTerminal, IconTickCircle,
 } from '@douyinfe/semi-icons'
@@ -176,9 +176,11 @@ export function RunComposer(props: ComposerProps) {
           )}
         </div>
       </div>
-      <div className="run-help">
-        <small>{t(auto ? 'run.autoScope' : 'run.context')}</small><small>{t('run.help')}</small>
-      </div>
+      {runs ? (
+        <p className="run-help">{t(auto ? 'run.autoScope' : 'run.help')}</p>
+      ) : auto ? (
+        <p className="run-help is-dock">{t('run.autoScope')}</p>
+      ) : null}
       {runs && <>
         {shell !== false && <div className="run-starters">
           {starters.map(([key, Icon]) => (
@@ -188,7 +190,7 @@ export function RunComposer(props: ComposerProps) {
               change(text ? text + '\n' + instruction : instruction + '\n')
               input.current?.focus()
             }}>
-              <Icon />{t(`run.${key}`)}<IconArrowUpRight />
+              <Icon />{t(`run.${key}`)}
             </button>
           ))}
         </div>}
