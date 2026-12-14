@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -85,33 +86,44 @@ func setBusy(r *runner, v bool) {
 
 // TestRunnerBusyPromptQueuesAndDrains: prompts sent while busy queue in order
 // and run one after another, with the queue shrinking at each hand-off.
+// BeginRun (and the user message row) happens on dequeue, not enqueue.
 func TestRunnerBusyPromptQueuesAndDrains(t *testing.T) {
 	llm := queueLLM(t)
 	r, _ := queueTestRunner(t, llm.URL)
 
 	setBusy(r, true)
-	r.prompt("first", "c-1")
-	r.prompt("second", "c-2")
+	r.prompt("first", "c-1", "", "")
+	r.prompt("second", "c-2", "", "")
 
 	got := r.pendingSnapshot()
 	if len(got) != 2 || got[0].Text != "first" || got[0].ClientMsgID != "c-1" || got[1].Text != "second" {
 		t.Fatalf("queue: %+v", got)
 	}
-	if got[0].ID == "" || got[1].ID == "" {
-		t.Fatalf("queued items must carry their persisted row id: %+v", got)
+	if got[0].ID == "" || got[1].ID == "" || !strings.HasPrefix(got[0].ID, "q-") {
+		t.Fatalf("queued items must carry queue handles: %+v", got)
 	}
-	rows := r.testRows(t)
-	if len(rows) != 2 || rows[0].Role != agentsession.RoleUser || rows[0].Content != "first" {
-		t.Fatalf("queued rows persist before running: %+v", rows)
+	if rows := r.testRows(t); len(rows) != 0 {
+		t.Fatalf("queued prompts must not persist until BeginRun: %+v", rows)
 	}
 
-	// The in-flight turn ends: the runner must pick the first item up.
+	// The in-flight turn ends: the runner must BeginRun + run the first item,
+	// then drain the second.
 	r.finishTurn()
-	waitFor(t, "first queued turn to finish", func() bool {
+	waitFor(t, "queued turns to finish", func() bool {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		return !r.busy && len(r.pending) == 0
 	})
+	rows := r.testRows(t)
+	var users int
+	for _, m := range rows {
+		if m.Role == agentsession.RoleUser {
+			users++
+		}
+	}
+	if users < 2 {
+		t.Fatalf("expected BeginRun user rows after drain, got %+v", rows)
+	}
 }
 
 // TestRunnerSteerFallsBackToQueueWhenNoActiveTurn: a steer with a live
@@ -133,14 +145,14 @@ func TestRunnerSteerFallsBackToQueueWhenNoActiveTurn(t *testing.T) {
 	}
 }
 
-// TestRunnerUnqueueCancelsRow: pulling a queued message back removes it from
-// the queue and marks the persisted row cancelled.
-func TestRunnerUnqueueCancelsRow(t *testing.T) {
+// TestRunnerUnqueueRemovesQueuedPrompt: pulling a queued prompt back removes
+// it before BeginRun; there is no cancelled message row yet.
+func TestRunnerUnqueueRemovesQueuedPrompt(t *testing.T) {
 	llm := queueLLM(t)
 	r, _ := queueTestRunner(t, llm.URL)
 
 	setBusy(r, true)
-	r.prompt("pull me back", "c-x")
+	r.prompt("pull me back", "c-x", "", "")
 	got := r.pendingSnapshot()
 	if len(got) != 1 {
 		t.Fatalf("queue: %+v", got)
@@ -153,9 +165,8 @@ func TestRunnerUnqueueCancelsRow(t *testing.T) {
 	if left := r.pendingSnapshot(); len(left) != 0 {
 		t.Fatalf("queue after pull-back: %+v", left)
 	}
-	rows := r.testRows(t)
-	if len(rows) != 1 || !agentsession.IsCancelled(rows[0]) {
-		t.Fatalf("row must be marked cancelled: %+v", rows)
+	if rows := r.testRows(t); len(rows) != 0 {
+		t.Fatalf("unqueued prompt must leave no transcript row: %+v", rows)
 	}
 }
 
@@ -166,7 +177,7 @@ func TestRunnerUnqueueDrainedMessageIsRefused(t *testing.T) {
 	r, _ := queueTestRunner(t, llm.URL)
 
 	setBusy(r, true)
-	r.prompt("already running", "c-run")
+	r.prompt("already running", "c-run", "", "")
 	got := r.pendingSnapshot()
 
 	// Simulate the drain hand-off: take it out of the queue as finishTurn would.
@@ -174,25 +185,30 @@ func TestRunnerUnqueueDrainedMessageIsRefused(t *testing.T) {
 	r.pending = nil
 	r.mu.Unlock()
 
-	dead := newStreamClient(1)
-	dead.close()
-	r.unqueue(got[0].ID, dead)
-
-	rows := r.testRows(t)
-	if len(rows) != 1 || agentsession.IsCancelled(rows[0]) {
-		t.Fatalf("drained row must not be marked cancelled: %+v", rows)
+	reply := newStreamClient(1)
+	r.unqueue(got[0].ID, reply)
+	select {
+	case v := <-reply.ch:
+		out, ok := v.(streamOut)
+		if !ok || out.Type != "error" {
+			t.Fatalf("expected error frame, got %#v", v)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("expected unqueue error frame")
 	}
+	reply.close()
 }
 
-// TestRunnerClearCancelsQueuedRows: /clear abandons the queue and marks every
-// queued row cancelled so the model never sees them.
-func TestRunnerClearCancelsQueuedRows(t *testing.T) {
+// TestRunnerClearDropsQueuedPrompts: /clear abandons the queue. Steer rows that
+// were already persisted are cancelled; Run prompts queued as q-* simply drop.
+func TestRunnerClearDropsQueuedPrompts(t *testing.T) {
 	llm := queueLLM(t)
 	r, _ := queueTestRunner(t, llm.URL)
 
 	setBusy(r, true)
-	r.prompt("doomed one", "c-1")
-	r.prompt("doomed two", "c-2")
+	r.prompt("doomed one", "c-1", "", "")
+	r.prompt("doomed two", "c-2", "", "")
+	r.steer("steered doomed", "c-steer")
 
 	r.command("clear", "")
 
@@ -200,12 +216,7 @@ func TestRunnerClearCancelsQueuedRows(t *testing.T) {
 		t.Fatalf("clear must empty the queue: %+v", left)
 	}
 	rows := r.testRows(t)
-	if len(rows) != 2 {
-		t.Fatalf("rows: %+v", rows)
-	}
-	for _, m := range rows {
-		if !agentsession.IsCancelled(m) {
-			t.Fatalf("queued row must be cancelled by /clear: %+v", m)
-		}
+	if len(rows) != 1 || rows[0].Content != "steered doomed" || !agentsession.IsCancelled(rows[0]) {
+		t.Fatalf("only persisted steer row should be cancelled: %+v", rows)
 	}
 }

@@ -169,7 +169,7 @@ func (r *runner) command(name, args string) {
 		"command":     name,
 		"commandArgs": strings.TrimSpace(args),
 		"display":     commandDisplay(name, args),
-	}, "")
+	}, "", "", "")
 }
 
 // expandSkill resolves name against the session owner's agent home when that
@@ -218,9 +218,12 @@ func (r *runner) requestClear() {
 	}
 	r.mu.Unlock()
 	if busy {
-		// The reset abandons the queue; mark the rows cancelled so model
-		// context projections skip them.
+		// The reset abandons the queue; cancel any already-persisted rows
+		// (steer fallback). Queued prompts use q-* handles until BeginRun.
 		for _, it := range dropped {
+			if it.ID == "" || strings.HasPrefix(it.ID, "q-") {
+				continue
+			}
 			_ = r.handler.Store.CancelMessage(r.ctx, r.session.ID, it.ID)
 		}
 		if len(dropped) > 0 {

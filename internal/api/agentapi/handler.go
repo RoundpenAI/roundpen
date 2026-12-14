@@ -24,6 +24,7 @@ import (
 	"github.com/RoundpenAI/roundpen/internal/httpx"
 	"github.com/RoundpenAI/roundpen/internal/llmgw"
 	"github.com/RoundpenAI/roundpen/internal/project"
+	"github.com/RoundpenAI/roundpen/internal/rungit"
 	"github.com/RoundpenAI/roundpen/internal/sandbox"
 	"github.com/RoundpenAI/roundpen/internal/storage"
 	"github.com/RoundpenAI/roundpen/internal/userenv"
@@ -69,6 +70,9 @@ type Handler struct {
 	// an existing session (nil = default System Agent surface).
 	Profiles SessionProfiler
 
+	// RunGit snapshots workspace repos for control-plane patch export / local commit.
+	RunGit *rungit.Service
+
 	runnersMu sync.RWMutex
 	runners   map[string]*runner
 }
@@ -90,6 +94,7 @@ type SessionProjectResolver interface {
 
 // Mount registers routes.
 func (h *Handler) Mount(mux *http.ServeMux) {
+	h.mountRuns(mux)
 	mux.HandleFunc("GET /v1/agents", h.listAgents)
 	mux.HandleFunc("GET /v1/agent-sessions", h.listSessions)
 	mux.HandleFunc("POST /v1/agent-sessions", h.createSession)

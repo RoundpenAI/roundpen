@@ -45,6 +45,7 @@ import (
 	"github.com/RoundpenAI/roundpen/internal/preview"
 	"github.com/RoundpenAI/roundpen/internal/project"
 	"github.com/RoundpenAI/roundpen/internal/routine"
+	"github.com/RoundpenAI/roundpen/internal/rungit"
 	"github.com/RoundpenAI/roundpen/internal/runtime"
 	"github.com/RoundpenAI/roundpen/internal/sandbox"
 	"github.com/RoundpenAI/roundpen/internal/search"
@@ -623,7 +624,7 @@ func newACPManager(loopback, previewZone string, mgr sandbox.Manager, envSvc *us
 }
 
 // newAgentAPI builds the agent API handler and its assist-ticket store.
-func newAgentAPI(cfg *config.Config, db *storage.DB, logger *slog.Logger, agentStore *agentsession.Store, mgr sandbox.Manager, gw *llmgw.Gateway, browserHub *browser.Hub, envSvc *userenv.Service, acpMgr *manager.Manager, autoEvaluator *automode.LLMEvaluator, publicURL string, proxyForUser func(*storage.User) string, userVKey func(context.Context, string) string, items *settingitems.Catalog, push webpush.Notifier) (*agentapi.Handler, *assistticket.Store, *agentenv.Provisioner) {
+func newAgentAPI(cfg *config.Config, db *storage.DB, logger *slog.Logger, agentStore *agentsession.Store, assistants *assistant.Store, mgr sandbox.Manager, gw *llmgw.Gateway, browserHub *browser.Hub, envSvc *userenv.Service, acpMgr *manager.Manager, autoEvaluator *automode.LLMEvaluator, publicURL string, proxyForUser func(*storage.User) string, userVKey func(context.Context, string) string, items *settingitems.Catalog, push webpush.Notifier) (*agentapi.Handler, *assistticket.Store, *agentenv.Provisioner) {
 	provisioner := &agentenv.Provisioner{
 		Sandboxes: mgr,
 		Config: agentenv.Config{
@@ -650,10 +651,47 @@ func newAgentAPI(cfg *config.Config, db *storage.DB, logger *slog.Logger, agentS
 		ProxyURL:       proxyForUser,
 		LLMEnv:         llmEnvFor(items, publicURL),
 		UserVirtualKey: userVKey,
+		RunGit: &rungit.Service{
+			Slots:  envSvc,
+			Exec:   mgr,
+			Policy: runGitPolicy(agentStore, assistants),
+		},
 	}
 	ticketStore := &assistticket.Store{DB: db.SQL}
 	agentHandler.Tickets = ticketStore
 	return agentHandler, ticketStore, provisioner
+}
+
+// runGitPolicy resolves the assistant constitution for control-plane git snapshots.
+func runGitPolicy(sessions *agentsession.Store, assistants *assistant.Store) policy.Loader {
+	return func(ctx context.Context, owner, sessionID string) (*policy.Profile, error) {
+		sess, err := sessions.Get(ctx, sessionID)
+		if err != nil {
+			return nil, err
+		}
+		if sess.UserID != owner {
+			return nil, fmt.Errorf("forbidden")
+		}
+		if sess.AssistantID == "" || assistants == nil {
+			return &policy.Profile{
+				Capabilities:    policy.Caps{Shell: true},
+				NetworkTier:     policy.NetworkNone,
+				DirectoryGrants: []policy.DirGrant{{Path: "/workspace", Mode: "readwrite"}},
+			}, nil
+		}
+		a, err := assistants.Get(ctx, sess.AssistantID)
+		if err != nil {
+			return nil, err
+		}
+		if a.UserID != owner {
+			return nil, fmt.Errorf("forbidden")
+		}
+		p := assistant.PolicyProfile(a)
+		if p == nil {
+			return nil, fmt.Errorf("assistant policy unavailable")
+		}
+		return p, nil
+	}
 }
 
 // projectDirSeeder creates projects/<slug>/ and Shared Context on the host

@@ -31,4 +31,4 @@ service_port          = 9527
 checkport             = true
 ctl_stop              = true
 disable_authorization_path = false
-changelog             = 安全修复：取消公开固定管理员密码与登录页明文展示；升级后自动轮换旧默认密码，初始口令仅写在 NAS 本机 credentials 文件。
+changelog             = 控制台切回 Runs 中心交互：历史、审批与时间线按 Run 组织；支持工作区仓库的 patch 下载与本地 commit 交付。

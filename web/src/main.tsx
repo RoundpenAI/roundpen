@@ -10,6 +10,7 @@ import { registerServiceWorker } from './lib/pushNotifications'
 import '../node_modules/@douyinfe/semi-ui-19/dist/css/semi.css'
 import './fonts/ibm-plex-mono.css'
 import './index.css'
+import './console.css'
 
 installVisualViewportInsets()
 void registerServiceWorker().catch(() => undefined)

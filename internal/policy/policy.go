@@ -34,6 +34,9 @@ type Profile struct {
 	NetworkTier      string
 	NetworkAllowlist []string
 	DirectoryGrants  []DirGrant
+	// GitProxy is an optional short-lived Git RPC helper used by restricted
+	// network profiles. rungit clears it for offline snapshot/commit work.
+	GitProxy GitProxy `json:"-"`
 }
 
 // Decision is the result of a policy check.

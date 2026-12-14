@@ -288,7 +288,7 @@ func main() {
 		logger.Info("web push unavailable")
 	}
 
-	agentHandler, ticketStore, provisioner := newAgentAPI(cfg, db, logger, agentStore, mgr, gw, browserHub, envSvc, acpMgr, autoEvaluator, publicURL, proxyForUser, userVKey, itemsCat, pushSvc)
+	agentHandler, ticketStore, provisioner := newAgentAPI(cfg, db, logger, agentStore, assistantStore, mgr, gw, browserHub, envSvc, acpMgr, autoEvaluator, publicURL, proxyForUser, userVKey, itemsCat, pushSvc)
 
 	// A pending assist ticket is only actionable while the process that raised
 	// its permission request still holds the wait; nothing survives a restart,
@@ -304,6 +304,9 @@ func main() {
 		logger.Warn("fail leftover open tool calls", slog.Any("err", err))
 	} else if n > 0 {
 		logger.Info("failed leftover open tool calls", "count", n)
+	}
+	if err := agentStore.InterruptRuns(ctx); err != nil {
+		logger.Warn("mark interrupted runs", slog.Any("err", err))
 	}
 
 	agentHandler.Mount(mux)

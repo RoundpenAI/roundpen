@@ -75,13 +75,19 @@ type permWait struct {
 	cancelOnce sync.Once
 }
 
-// pendingItem is a user message queued while a turn is in flight. ID is the
-// persisted agent_messages row (used for pull-back and UI reconciliation);
-// ClientMsgID is opaque to the server and echoes the sender's optimistic row.
+// pendingItem is a user prompt queued while a turn is in flight. ID is a
+// queue-handle (and becomes the Run / user-message id once BeginRun runs on
+// dequeue). ClientMsgID echoes the sender's optimistic row. Meta is applied to
+// the BeginRun user message (slash-command display fields); it is not sent on
+// the queue SSE frame.
 type pendingItem struct {
 	ID          string `json:"id"`
 	Text        string `json:"text"`
 	ClientMsgID string `json:"clientMsgId,omitempty"`
+	Repository  string `json:"repository,omitempty"`
+	RetryOf     string `json:"retryOf,omitempty"`
+	RunID       string `json:"runId,omitempty"`
+	Meta        any    `json:"-"`
 }
 
 // runner owns the ACP turn lifecycle for one agent session: prompt execution,
@@ -116,6 +122,10 @@ type runner struct {
 	thinkAt time.Time
 
 	perms map[string]*permWait
+
+	// Active Run for the in-flight turn (empty when none / steer-only).
+	runID   string
+	runRepo string
 }
 
 // subscribe attaches a stream client to the runner's broadcast.
@@ -139,7 +149,12 @@ func (r *runner) broadcast(v any) {
 	for c := range r.clients {
 		clients = append(clients, c)
 	}
+	runID := r.runID
 	r.mu.Unlock()
+	if out, ok := v.(streamOut); ok && out.RunID == "" && runID != "" {
+		out.RunID = runID
+		v = out
+	}
 	for _, c := range clients {
 		c.write(v)
 	}
@@ -225,14 +240,14 @@ func (r *runner) queueFrameLocked() queueSnapshot {
 	}
 }
 
-// persist saves a row in the session transcript.
+// persist saves a row in the session transcript (linked to the active Run).
 func (r *runner) persist(role, content string, meta any) {
-	_, _ = r.handler.Store.AddMessage(r.ctx, r.session.ID, role, content, meta)
+	_, _ = r.handler.Store.AddRunMessage(r.ctx, r.session.ID, r.activeRunID(), role, content, meta)
 }
 
 // persistUser writes a user row and returns its id ("" when unpersisted).
 func (r *runner) persistUser(text string, meta any) string {
-	msg, err := r.handler.Store.AddMessage(r.ctx, r.session.ID, agentsession.RoleUser, text, meta)
+	msg, err := r.handler.Store.AddRunMessage(r.ctx, r.session.ID, r.activeRunID(), agentsession.RoleUser, text, meta)
 	if err != nil || msg == nil {
 		return ""
 	}
@@ -292,7 +307,7 @@ func (r *runner) onEvent(ev acpclient.Event) {
 		r.thought.WriteString(ev.Text)
 		r.mu.Unlock()
 	case "tool_call", "tool_call_update":
-		_, _ = r.handler.Store.UpsertToolMessage(r.ctx, r.session.ID, agentsession.ToolMeta{
+		_, _ = r.handler.Store.UpsertRunTool(r.ctx, r.session.ID, r.activeRunID(), agentsession.ToolMeta{
 			Type:   "tool_call",
 			ToolID: ev.ToolID,
 			Title:  ev.Title,
@@ -351,29 +366,58 @@ func mergeClientMsgID(meta any, clientMsgID string) any {
 }
 
 // prompt queues a new user message and starts a turn if the runner is idle.
-func (r *runner) prompt(text, clientMsgID string) {
-	r.startUserTurn(text, map[string]string{"type": "user"}, clientMsgID)
+func (r *runner) prompt(text, clientMsgID, repository, retryOf string) {
+	r.startUserTurn(text, map[string]string{"type": "user"}, clientMsgID, repository, retryOf)
 }
 
-// startUserTurn persists a user turn and runs it, or queues it while busy.
-// meta carries the row's display information: plain prompts use
-// {"type":"user"}, slash commands add the command name and the text the user
-// typed (the persisted content is the expanded instruction text).
-func (r *runner) startUserTurn(text string, meta any, clientMsgID string) {
+// startUserTurn creates a tracked Run (and user turn) and runs it, or queues
+// the prompt while busy (BeginRun happens on dequeue). meta carries the row's
+// display information: plain prompts use {"type":"user"}, slash commands add
+// the command name and the text the user typed (persisted content is the
+// expanded instruction text).
+func (r *runner) startUserTurn(text string, meta any, clientMsgID, repository, retryOf string) {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return
 	}
-	id := r.persistUser(text, mergeClientMsgID(meta, clientMsgID))
+	meta = mergeClientMsgID(meta, clientMsgID)
 	r.mu.Lock()
 	if r.busy {
-		r.pending = append(r.pending, pendingItem{ID: id, Text: text, ClientMsgID: clientMsgID})
+		r.pending = append(r.pending, pendingItem{
+			ID:          fmt.Sprintf("q-%d", r.queueVer+1+uint64(len(r.pending))),
+			Text:        text,
+			ClientMsgID: clientMsgID,
+			Repository:  repository,
+			RetryOf:     retryOf,
+			Meta:        meta,
+		})
 		r.mu.Unlock()
 		r.broadcast(r.queueFrame())
 		return
 	}
-	r.beginTurnLocked(text)
 	r.mu.Unlock()
+
+	run, err := r.beginTrackedRun(r.ctx, text, repository, retryOf)
+	if err != nil {
+		msg := err.Error()
+		if errors.Is(err, agentsession.ErrRunBusy) {
+			msg = "a Run is already using this workspace"
+		}
+		r.broadcast(streamOut{Type: "error", Message: msg})
+		return
+	}
+	r.applyRunUserMeta(run.ID, meta)
+	r.mu.Lock()
+	r.beginTurnLocked(run.Prompt)
+	r.mu.Unlock()
+}
+
+func (r *runner) applyRunUserMeta(runID string, meta any) {
+	if runID == "" || meta == nil || r.handler == nil || r.handler.Store == nil {
+		return
+	}
+	// BeginRun inserts {"type":"user"}; overlay slash-command / clientMsgId fields.
+	_ = r.handler.Store.SetMessageMeta(r.ctx, runID, meta)
 }
 
 // steer injects a user message into the running turn, falling back to the
@@ -419,10 +463,13 @@ func (r *runner) unqueue(messageID string, c *streamClient) {
 		c.write(streamOut{Type: "error", Message: "消息已开始执行，无法撤回"})
 		return
 	}
-	if err := r.handler.Store.CancelMessage(r.ctx, r.session.ID, messageID); err != nil {
-		r.mu.Unlock()
-		c.write(streamOut{Type: "error", Message: "撤回失败，请重试"})
-		return
+	// Queued Runs are not persisted until dequeue; only cancel a real message row.
+	if !strings.HasPrefix(messageID, "q-") {
+		if err := r.handler.Store.CancelMessage(r.ctx, r.session.ID, messageID); err != nil {
+			r.mu.Unlock()
+			c.write(streamOut{Type: "error", Message: "撤回失败，请重试"})
+			return
+		}
 	}
 	r.pending = append(r.pending[:idx], r.pending[idx+1:]...)
 	r.mu.Unlock()
@@ -452,12 +499,17 @@ func (r *runner) promptAndWait(ctx context.Context, text string) error {
 	if text == "" {
 		return nil
 	}
-	r.persistUser(text, map[string]string{"type": "user"})
 	r.mu.Lock()
 	if r.busy {
 		r.mu.Unlock()
 		return fmt.Errorf("session busy")
 	}
+	r.mu.Unlock()
+	run, err := r.beginTrackedRun(ctx, text, "", "")
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
 	r.busy = true
 	r.reply.Reset()
 	r.thought.Reset()
@@ -466,7 +518,7 @@ func (r *runner) promptAndWait(ctx context.Context, text string) error {
 
 	runCtx, cancel := context.WithTimeout(ctx, turnTimeout)
 	defer cancel()
-	err := r.executeTurn(runCtx, text)
+	err = r.executeTurn(runCtx, run.Prompt)
 	r.finishTurn()
 	return err
 }
@@ -475,7 +527,28 @@ func (r *runner) executeTurn(ctx context.Context, text string) error {
 	// Tell connected clients a turn started (queued turn, other tabs) so the
 	// composer locks immediately, not on the first streamed event.
 	r.broadcast(r.snapshot())
-	stop, err := r.acp.Prompt(ctx, r.session.ID, text)
+
+	promptText := text
+	r.mu.Lock()
+	runID := r.runID
+	repo := r.runRepo
+	r.mu.Unlock()
+	if runID != "" && repo != "" && r.handler.RunGit != nil {
+		run := &agentsession.Run{ID: runID, SessionID: r.session.ID, Repository: repo}
+		if err := r.handler.RunGit.Before(ctx, r.session.UserID, run); err != nil {
+			msg := err.Error()
+			r.persist(agentsession.RoleEvent, msg, map[string]string{"type": "error"})
+			r.broadcast(streamOut{Type: "error", Message: msg})
+			r.finishTrackedRun(ctx, "failed", "")
+			return err
+		}
+		// Persist Before snapshot so FinishRun/After can reload it; SaveCommit is
+		// reserved for delivery commits and refuses without a commit key.
+		_ = r.handler.Store.SaveRunGit(ctx, runID, run.Git)
+		promptText = agentsession.ModelPrompt(text, repo)
+	}
+
+	stop, err := r.acp.Prompt(ctx, r.session.ID, promptText)
 	if err != nil {
 		r.flushThought()
 		// Client wait ended (timeout / cancel / transport); stop the in-process
@@ -483,7 +556,12 @@ func (r *runner) executeTurn(ctx context.Context, text string) error {
 		r.cancelTurn()
 		msg := turnErrorMessage(err)
 		r.persist(agentsession.RoleEvent, msg, map[string]string{"type": "error"})
-		r.broadcast(streamOut{Type: "error", Message: msg})
+		status := "failed"
+		if isDeadlineExceeded(err) || errors.Is(err, context.Canceled) {
+			status = "interrupted"
+		}
+		r.finishTrackedRun(ctx, status, "")
+		r.broadcast(streamOut{Type: "error", Message: msg, RunStatus: status})
 		return err
 	}
 	r.flushThought()
@@ -497,8 +575,12 @@ func (r *runner) executeTurn(ctx context.Context, text string) error {
 		"type":       "assistant",
 		"stopReason": string(stop),
 	})
-	r.broadcast(streamOut{Type: "done", StopReason: string(stop)})
 	r.notifyTurnDone()
+	status := "finished"
+	if string(stop) == "cancelled" || string(stop) == "refusal" {
+		status = "cancelled"
+	}
+	r.finishTrackedRun(ctx, status, string(stop))
 	return nil
 }
 
@@ -517,12 +599,26 @@ func (r *runner) finishTurn() {
 		return
 	}
 	r.busy = false
+	var next pendingItem
+	haveNext := false
 	if len(r.pending) > 0 {
-		next := r.pending[0]
+		next = r.pending[0]
 		r.pending = r.pending[1:]
-		r.beginTurnLocked(next.Text)
+		haveNext = true
 	}
 	r.mu.Unlock()
+	if haveNext {
+		run, err := r.beginTrackedRun(r.ctx, next.Text, next.Repository, next.RetryOf)
+		if err != nil {
+			r.broadcast(streamOut{Type: "error", Message: err.Error()})
+			r.broadcast(r.snapshot())
+			return
+		}
+		r.applyRunUserMeta(run.ID, next.Meta)
+		r.mu.Lock()
+		r.beginTurnLocked(run.Prompt)
+		r.mu.Unlock()
+	}
 	// Post-`done` snapshot: if a queued turn began, busy is already true again
 	// and clients must not flip back to idle.
 	r.broadcast(r.snapshot())
@@ -785,6 +881,7 @@ func (r *runner) onPermission(req acp.RequestPermissionRequest) (acp.RequestPerm
 		return resp, nil
 	}
 
+	r.markRunApproval(true)
 	r.persist(agentsession.RolePermission, title, agentsession.PermissionMeta{
 		Type:      "permission",
 		RequestID: reqID,
@@ -833,6 +930,8 @@ func (r *runner) onPermission(req acp.RequestPermissionRequest) (acp.RequestPerm
 		MultiSelect: multi,
 	})
 	r.notifyPermission(title)
+	// ticketID is captured here: answerPermission may delete the wait record
+	// before the select below observes the option.
 
 	if nclients == 0 && !r.userHasPush() {
 		r.cancelPermission(reqID, title, req.Options)
@@ -865,10 +964,14 @@ func (r *runner) onPermission(req acp.RequestPermissionRequest) (acp.RequestPerm
 				Options:   req.Options,
 				ToolID:    reqID,
 			})
-			r.broadcast(streamOut{Type: "permission_resolved", RequestID: reqID})
+			r.markRunApproval(false)
 			r.mu.Lock()
 			resp := r.permResult(reqID, opt, false)
 			r.mu.Unlock()
+			r.broadcast(streamOut{
+				Type: "permission_resolved", RequestID: reqID, TicketID: ticketID,
+				Title: title, Message: opt,
+			})
 			return resp, nil
 		case <-time.After(300 * time.Millisecond):
 			// Re-check whether a client is still connected (or push can cover).
@@ -899,7 +1002,6 @@ func (r *runner) cancelPermission(reqID, title string, options any) {
 		Options:   options,
 		ToolID:    reqID,
 	})
-	r.broadcast(streamOut{Type: "permission_resolved", RequestID: reqID})
 	r.mu.Lock()
 	pw := r.perms[reqID]
 	ticketID := ""
@@ -908,6 +1010,10 @@ func (r *runner) cancelPermission(reqID, title string, options any) {
 	}
 	delete(r.perms, reqID)
 	r.mu.Unlock()
+	r.markRunApproval(false)
+	r.broadcast(streamOut{
+		Type: "permission_resolved", RequestID: reqID, TicketID: ticketID, Title: title,
+	})
 	r.cancelTicket(ticketID)
 }
 

@@ -70,6 +70,10 @@ type streamIn struct {
 	// optimistic row so the queue snapshot can be matched per client.
 	ID          string `json:"id,omitempty"`
 	ClientMsgID string `json:"clientMsgId,omitempty"`
+	// Repository is an optional workspace-relative git repo for Run delivery.
+	Repository string `json:"repository,omitempty"`
+	// RetryOf restarts a previous Run with the same prompt/repo.
+	RetryOf string `json:"retryOf,omitempty"`
 }
 
 type streamOut struct {
@@ -82,6 +86,10 @@ type streamOut struct {
 	Options     any    `json:"options,omitempty"`
 	TicketID    string `json:"ticketId,omitempty"`
 	MultiSelect bool   `json:"multiSelect,omitempty"`
+	// RunID / RunStatus mirror the old WS live frames so useRunSession can
+	// bind transcript rows and finishTurn without a second round-trip.
+	RunID     string `json:"runId,omitempty"`
+	RunStatus string `json:"runStatus,omitempty"`
 }
 
 func (h *Handler) loadSessionForUser(w http.ResponseWriter, r *http.Request) (*agentsession.Session, *storage.User, bool) {
@@ -223,7 +231,7 @@ func (h *Handler) sessionAction(w http.ResponseWriter, r *http.Request) {
 
 	switch strings.ToLower(strings.TrimSpace(in.Type)) {
 	case "prompt":
-		run.prompt(in.Text, in.ClientMsgID)
+		run.prompt(in.Text, in.ClientMsgID, in.Repository, in.RetryOf)
 	case "steer":
 		run.steer(in.Text, in.ClientMsgID)
 	case "unqueue":

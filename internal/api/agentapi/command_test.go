@@ -291,32 +291,32 @@ func TestListCommandsRoute(t *testing.T) {
 func TestRunnerSkillCommandPersistsExpansion(t *testing.T) {
 	r, _ := commandTestRunner(t)
 	r.mu.Lock()
-	r.busy = true // queue instead of running a turn
+	r.busy = true // queue instead of running a turn; BeginRun waits until dequeue
 	r.mu.Unlock()
 
 	r.command("/review", "  关注并发  ")
 
-	rows := r.testRows(t)
-	if len(rows) != 1 || rows[0].Role != agentsession.RoleUser {
-		t.Fatalf("rows=%+v", rows)
-	}
-	if !strings.Contains(rows[0].Content, `Running skill "review" (builtin)`) ||
-		!strings.Contains(rows[0].Content, "git diff HEAD") {
-		t.Fatalf("persisted content is not the expanded skill: %q", rows[0].Content)
-	}
-	var meta map[string]any
-	if err := json.Unmarshal(rows[0].Meta, &meta); err != nil {
-		t.Fatal(err)
-	}
-	if meta["type"] != "user" || meta["command"] != "review" ||
-		meta["commandArgs"] != "关注并发" || meta["display"] != "/review 关注并发" {
-		t.Fatalf("meta=%v", meta)
+	if rows := r.testRows(t); len(rows) != 0 {
+		t.Fatalf("queued skill must not persist until BeginRun: %+v", rows)
 	}
 	r.mu.Lock()
 	queued := len(r.pending)
+	item := pendingItem{}
+	if queued == 1 {
+		item = r.pending[0]
+	}
 	r.mu.Unlock()
 	if queued != 1 {
 		t.Fatalf("queued=%d", queued)
+	}
+	if !strings.Contains(item.Text, `Running skill "review" (builtin)`) ||
+		!strings.Contains(item.Text, "git diff HEAD") {
+		t.Fatalf("queued text is not the expanded skill: %q", item.Text)
+	}
+	meta, _ := item.Meta.(map[string]any)
+	if meta["type"] != "user" || meta["command"] != "review" ||
+		meta["commandArgs"] != "关注并发" || meta["display"] != "/review 关注并发" {
+		t.Fatalf("meta=%v", meta)
 	}
 }
 

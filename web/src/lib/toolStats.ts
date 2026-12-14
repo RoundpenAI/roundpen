@@ -550,3 +550,18 @@ function unifiedDiff(text: string): Diff {
 function plural(n: number, one: string, many = `${one}s`): string {
   return n === 1 ? one : many
 }
+
+// The Bash tool can complete successfully at the protocol level even when
+// the subprocess exits unsuccessfully.
+export function toolExitCode(output: unknown): number | undefined {
+  const value = asRecord(output).exitCode
+  return typeof value === 'number' ? value : undefined
+}
+
+export function toolFailed(call: ToolCallLike): boolean {
+  return (
+    call.status === 'failed' ||
+    call.status === 'error' ||
+    Boolean(classifyTool(call) === 'command' && toolExitCode(call.output))
+  )
+}
