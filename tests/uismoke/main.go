@@ -170,6 +170,9 @@ func main() {
 	mux.HandleFunc("GET /v1/llmgw/vendors", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, llmgw.Vendors())
 	})
+	mux.HandleFunc("GET /v1/me/opencode-chat", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, map[string]string{"executor": ""})
+	})
 	mux.HandleFunc("GET /v1/me/oauth/providers", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, map[string]any{"providers": providers.list()})
 	})

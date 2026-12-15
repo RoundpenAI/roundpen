@@ -97,6 +97,8 @@ type SessionProjectResolver interface {
 // Mount registers routes.
 func (h *Handler) Mount(mux *http.ServeMux) {
 	h.mountRuns(mux)
+	mux.HandleFunc("GET /v1/me/opencode-chat", h.openCodeChat)
+	mux.HandleFunc("PUT /v1/me/opencode-chat", h.openCodeChat)
 	mux.HandleFunc("GET /v1/me/opencode-preferences", h.openCodePreferences)
 	mux.HandleFunc("PUT /v1/me/opencode-preferences", h.openCodePreferences)
 	for _, method := range []string{"GET", "PUT", "DELETE"} {
@@ -477,7 +479,21 @@ func (h *Handler) getSession(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErr(w, http.StatusForbidden, "forbidden")
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, sess)
+	// Only the owner sees a personal default. The web composer shows it
+	// before submitting a prompt, and can still opt out on any turn.
+	var executor string
+	if h.OpenCode != nil && sess.UserID == user.Username && sess.Kind == "chat" && sess.ProviderID == DefaultAssistantProvider && sess.AssistantID != "" {
+		executor, err = h.OpenCode.ChatExecutor(r.Context(), user.Username)
+		if err != nil {
+			httpx.WriteErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.WriteJSON(w, http.StatusOK, struct {
+		*agentsession.Session
+		DefaultExecutor string `json:"defaultExecutor,omitempty"`
+	}{sess, executor})
 }
 
 func (h *Handler) deleteSession(w http.ResponseWriter, r *http.Request) {

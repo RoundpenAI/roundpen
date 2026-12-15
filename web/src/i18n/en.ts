@@ -621,6 +621,15 @@ export const en = {
   'settings.browser.installFailed': 'Saved, but the local browser could not start yet.',
 
   'settings.llmgw.intro': 'Manage model services. Changing the default affects users who follow system settings.',
+  'settings.ocChat': 'My chat default',
+  'settings.ocScope': 'Applies when you open or reopen an assistant chat on the web. OpenCode needs access to developer sites. System models, schedules and background agents stay unchanged.',
+  'settings.ocCurrent': 'Current default',
+  'settings.ocPersonalGo': 'OpenCode Go (personal)',
+  'settings.ocGuest': 'No OpenCode account or API key required. The official client uses only zero-cost models. If the allowance runs out or no free model is available, the run stops without switching to a paid model.',
+  'settings.ocNoKey': 'No API key required',
+  'settings.ocSaveChat': 'Set as my chat default',
+  'settings.ocMetered': 'Pay as you go',
+  'settings.ocShared': 'Shared subscription',
   'settings.llmgw.modeHint':
     'Free trial: 100 sessions per device, lifetime (built-in roundpen-free). One user message through the assistant’s full reply counts as one session; tool rounds in between do not. Prefer BYOK under System admin → Model config for production.',
   'settings.llmgw.enable':
@@ -1040,7 +1049,7 @@ export const en = {
   'settings.itemOption.llm.vendor.opencode': 'OpenCode (pay as you go)',
   'settings.itemOption.llm.vendor.opencode-go': 'OpenCode Go (subscription)',
   'settings.itemOptionHint.llm.vendor.opencode':
-    'Use an OpenCode Console workspace API key. Users of this service share the workspace balance. Personal Run connections and free models stay separate.',
+    'Use an OpenCode Console workspace API key. Users of this service share the workspace balance. For keyless chat, return to Add model service and choose OpenCode Free.',
   'settings.itemOptionHint.llm.vendor.opencode-go':
     'Use a workspace API key with a Go subscription. Users of this service share the allowance. With Use balance enabled, overages draw from the workspace balance.',
   'settings.itemOptionHint.llm.vendor.custom':

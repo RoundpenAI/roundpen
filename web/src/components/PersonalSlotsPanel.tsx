@@ -11,6 +11,7 @@ import {
 import { useT } from '../i18n'
 import { slotDescription, slotLabel } from '../lib/settingItemLabels'
 import { Loading } from './Loading'
+import { OpenCodeChatSettings } from './OpenCodeChatSettings'
 
 const common = [
   'llm.default',
@@ -203,6 +204,7 @@ export function PersonalSlotsPanel() {
   const extra = defs.filter((slot) => !common.includes(slot.key))
   return (
     <div className="settings-stack">
+      <OpenCodeChatSettings />
       <span className="settings-account">{t('personalSlots.intro')}</span>
       {error && (
         <div role="alert">

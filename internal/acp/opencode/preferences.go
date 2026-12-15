@@ -57,3 +57,43 @@ func (a *Accounts) SavePreferences(ctx context.Context, owner string, p Preferen
 	}
 	return nil
 }
+
+// ChatExecutor only preselects a provider in the web composer. Implicit
+// prompts (including browser handoffs) must not be routed to a personal plan.
+func (a *Accounts) ChatExecutor(ctx context.Context, owner string) (string, error) {
+	if a == nil || a.DB == nil || owner == "" {
+		return "", ErrUsage
+	}
+	var executor string
+	err := a.DB.QueryRowContext(ctx, "SELECT chat FROM user_opencode_preferences WHERE user_id=$1", owner).Scan(&executor)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil || (executor != "" && !Valid(executor)) {
+		return "", errors.New("无法读取 OpenCode 对话设置")
+	}
+	return executor, nil
+}
+
+// SaveChatExecutor never overwrites routine/worker preferences, including
+// when a user has an older version of the settings form open in another tab.
+func (a *Accounts) SaveChatExecutor(ctx context.Context, owner, executor string) error {
+	if a == nil || a.DB == nil || owner == "" || (executor != "" && !Valid(executor)) {
+		return errors.New("OpenCode 对话设置无效")
+	}
+	if strings.HasPrefix(executor, GoID+"/") {
+		_, u, err := a.Check(ctx, owner)
+		if err != nil {
+			return err
+		}
+		if u.Limited() {
+			return ErrLimit
+		}
+	}
+	_, err := a.DB.ExecContext(ctx, `INSERT INTO user_opencode_preferences(user_id,chat) VALUES ($1,$2)
+ ON CONFLICT (user_id) DO UPDATE SET chat=excluded.chat`, owner, executor)
+	if err != nil {
+		return errors.New("保存 OpenCode 对话设置失败")
+	}
+	return nil
+}

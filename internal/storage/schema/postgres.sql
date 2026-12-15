@@ -832,6 +832,10 @@ CREATE TABLE IF NOT EXISTS user_opencode_preferences (
     worker TEXT NOT NULL DEFAULT ''
 );
 
+-- Keep the web chat default independent of background choices and of the
+-- administrator's shared model gateway. Empty means the configured assistant.
+ALTER TABLE user_opencode_preferences ADD COLUMN IF NOT EXISTS chat TEXT NOT NULL DEFAULT '';
+
 -- Personal OpenCode Go keys are sealed with the installation secret.
 CREATE TABLE IF NOT EXISTS user_opencode_go (
     user_id TEXT PRIMARY KEY REFERENCES users (username) ON DELETE CASCADE,

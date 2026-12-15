@@ -89,7 +89,7 @@ function BackgroundSettings({ executor }: { executor: string }) {
   </>
 }
 
-function GoAccount({ executor, change }: Props) {
+export function GoAccount({ executor, change }: Props) {
   const t = useT()
   const [account, setAccount] = useState<OpenCodeAccount>()
   const [error, setError] = useState('')

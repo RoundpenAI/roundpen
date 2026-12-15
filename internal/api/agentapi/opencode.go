@@ -100,3 +100,34 @@ func (h *Handler) OpenCodeRoutine(ctx context.Context, u *storage.User, c routin
 	job := &manager.OpenCodeJob{RoutineKey: c.Routine.Key, RunKey: c.Run.Key, Hosts: c.Routine.Hosts}
 	return true, runner.promptAndWait(ctx, text, p.Routine, job)
 }
+
+func (h *Handler) openCodeChat(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	user := auth.GetUser(r.Context())
+	if user == nil {
+		httpx.WriteErr(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	var executor string
+	var err error
+	if r.Method == http.MethodPut {
+		var input struct {
+			Executor *string `json:"executor"`
+		}
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 512))
+		dec.DisallowUnknownFields()
+		if dec.Decode(&input) != nil || input.Executor == nil {
+			httpx.WriteErr(w, http.StatusBadRequest, "invalid executor")
+			return
+		}
+		executor = *input.Executor
+		err = h.OpenCode.SaveChatExecutor(r.Context(), user.Username, executor)
+	} else {
+		executor, err = h.OpenCode.ChatExecutor(r.Context(), user.Username)
+	}
+	if err != nil {
+		httpx.WriteErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]string{"executor": executor})
+}

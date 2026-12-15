@@ -618,6 +618,15 @@ export const zh_CN: Record<MessageKey, string> = {
   'settings.browser.installFailed': '已保存，但本机浏览器尚未启动成功。',
 
   'settings.llmgw.intro': '管理可用的模型服务。更改系统默认模型会影响跟随系统设置的用户。',
+  'settings.ocChat': '我的对话默认设置',
+  'settings.ocScope': '仅对你重新打开的网页助手对话生效。OpenCode 需要助手能访问开发站点。系统模型、定时任务和后台 Agent 的设置保持不变。',
+  'settings.ocCurrent': '当前默认',
+  'settings.ocPersonalGo': 'OpenCode Go（个人）',
+  'settings.ocGuest': '无需 OpenCode 账号或 API Key。通过官方客户端选择零价格模型，额度用尽或模型不可用时停止，不转付费。',
+  'settings.ocNoKey': '无需 API Key',
+  'settings.ocSaveChat': '设为我的对话默认',
+  'settings.ocMetered': '按量计费',
+  'settings.ocShared': '共享订阅',
   'settings.llmgw.modeHint':
     '默认零配置启用「免费 100 次会话体验」（内置 roundpen-free，每台设备累计）。生产环境建议在系统管理 → 模型配置改绑自己的 API Key；额度用尽时也会提示改绑。',
   'settings.llmgw.enable': '启用中继（Agent 对话与记忆嵌入所需）',
@@ -1025,7 +1034,7 @@ export const zh_CN: Record<MessageKey, string> = {
   'settings.itemOption.llm.vendor.opencode': 'OpenCode（按量计费）',
   'settings.itemOption.llm.vendor.opencode-go': 'OpenCode Go（订阅）',
   'settings.itemOptionHint.llm.vendor.opencode':
-    '填写 OpenCode Console 工作区的 API Key。使用此服务的用户共享工作区余额。Run 中的个人绑定和免费模型保持独立。',
+    '填写 OpenCode Console 工作区的 API Key。使用此服务的用户共享工作区余额。如需免密钥对话，请返回「添加模型服务」选择「OpenCode 免费」。',
   'settings.itemOptionHint.llm.vendor.opencode-go':
     '填写已订阅 Go 的工作区 API Key。使用此服务的用户共享订阅额度。若开启 Use balance，超额后会扣除工作区余额。',
   'settings.itemOptionHint.llm.vendor.custom': '自行填写协议、接口地址和 API Key。',

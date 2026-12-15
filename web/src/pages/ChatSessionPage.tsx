@@ -27,7 +27,7 @@ function Session({ id }: { id: string }) {
   const [params, setParams] = useSearchParams()
   const drafts = useRunDrafts()
   const [draft, setDraft] = useState(() => drafts.get(id))
-  const [openCode, setOpenCode] = useState('')
+  const [executorOverride, setOpenCode] = useState<string>()
   const [continueChat, setContinueChat] = useState(false)
   const [choice, setRepository] = useState<string | null | undefined>()
   const [project, setProject] = useState<Project>()
@@ -42,6 +42,7 @@ function Session({ id }: { id: string }) {
     setParams({}, { replace: true })
   })
   const { session, messages, perm, queued, busy, wsOpen, error, histReady } = live
+  const openCode = executorOverride ?? session?.defaultExecutor ?? ''
   const assistant = assistants.find(a => a.id === session?.assistantId)
   const pendingHandled = useRef(false)
   const scroller = useRef<HTMLDivElement>(null)
@@ -99,13 +100,17 @@ function Session({ id }: { id: string }) {
   const submit = (text: string, replace = false) => {
     const ongoing = !!openCode && continueChat && !replace
     live.submit(text, { repository: repository?.trim(), executor: replace ? undefined : openCode || undefined, continueChat: ongoing || undefined })
-    if (!ongoing) setOpenCode('')
+    if (!ongoing) setOpenCode(undefined)
     setDraft('')
     setRepository(undefined)
     setParams({ run: String((current?.number ?? 0) + 1) }, { replace })
   }
 
-  const submitPending = useEffectEvent((text: string) => submit(text, true))
+  const submitPending = useEffectEvent((text: string) => {
+    // Let the user review the handoff before sending it to an external service.
+    if (openCode) setDraft(prev => [prev, text].filter(Boolean).join('\n'))
+    else submit(text, true)
+  })
 
   // Browser tasks hand off an explicit prompt when entering this route.
   useEffect(() => {

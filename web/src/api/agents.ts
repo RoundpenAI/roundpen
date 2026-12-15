@@ -10,6 +10,7 @@ export type AgentProvider = {
 }
 
 export type AgentSession = {
+  defaultExecutor?: string
   projectId?: string
   id: string
   userId: string
@@ -88,6 +89,11 @@ export type OpenCodeAccount = {
 }
 
 export const agents = {
+  openCodeChat: (executor?: string, signal?: AbortSignal) =>
+    api<{ executor: string }>('/v1/me/opencode-chat', {
+      method: executor === undefined ? 'GET' : 'PUT', signal,
+      body: executor === undefined ? undefined : JSON.stringify({ executor }),
+    }),
   openCodePreferences: (preferences?: OpenCodePreferences, signal?: AbortSignal) =>
     api<OpenCodePreferences>('/v1/me/opencode-preferences', {
       method: preferences ? 'PUT' : 'GET', signal, body: preferences && JSON.stringify(preferences),

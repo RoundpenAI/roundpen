@@ -126,7 +126,16 @@ func TestPersonalKeyIsolation(t *testing.T) {
 		t.Fatal("accepted unknown Go model")
 	}
 	chosen := Preferences{Routine: ID, Worker: "opencode-go/kimi-k3"}
+	if err := a.SaveChatExecutor(ctx, owner, chosen.Worker); err != nil {
+		t.Fatal(err)
+	}
 	if err := a.SavePreferences(ctx, owner, chosen); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := a.ChatExecutor(ctx, owner); err != nil || got != chosen.Worker {
+		t.Fatal("chat selection changed with background settings", got, err)
+	}
+	if err := a.SaveChatExecutor(ctx, owner, ID); err != nil {
 		t.Fatal(err)
 	}
 	if p, err := a.Preferences(ctx, owner); err != nil || p != chosen {
@@ -140,6 +149,9 @@ func TestPersonalKeyIsolation(t *testing.T) {
 	}
 	if _, _, err = a.Check(ctx, owner); err != ErrMissing {
 		t.Fatal("disconnect failed", err)
+	}
+	if err := a.SaveChatExecutor(ctx, owner, chosen.Worker); !errors.Is(err, ErrMissing) {
+		t.Fatal("unbound Go chat model", err)
 	}
 	if err := a.SavePreferences(ctx, owner, Preferences{Routine: "opencode-go/kimi-k3"}); !errors.Is(err, ErrMissing) {
 		t.Fatal("unbound model", err)

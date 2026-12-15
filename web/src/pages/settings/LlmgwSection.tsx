@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react'
-import { Banner, Button, Dropdown } from '@douyinfe/semi-ui-19'
+import { Banner, Button, Dropdown, Modal } from '@douyinfe/semi-ui-19'
 import { Loading } from '../../components/Loading'
+import { OpenCodeChatSettings } from '../../components/OpenCodeChatSettings'
 import { setupApi, type SettingItem } from '../../api'
 import { ItemListSection } from './items/ItemListSection'
 import { sectionGap } from './constants'
@@ -13,6 +14,8 @@ const CUSTOM = { id: 'custom', name: 'Custom' }
 // env-only (ROUNDPEN_LLMGW_LOG_BODY_MAX_BYTES).
 export function LlmgwSection({ isAdmin, loading, t }: SectionBase) {
   const [open, setOpen] = useState(false)
+  const [chatOpen, setChatOpen] = useState(false)
+  const [chatSaved, setChatSaved] = useState<string>()
   const [freeError, setFreeError] = useState(false)
   const [freeBusy, setFreeBusy] = useState(false)
   const [listKey, setListKey] = useState(0)
@@ -35,6 +38,21 @@ export function LlmgwSection({ isAdmin, loading, t }: SectionBase) {
 
   return (
     <div style={sectionGap}>
+      <div className="settings-actions">
+        <strong>{t('run.openCode')}</strong>
+        <span className="settings-account">{t('settings.ocNoKey')}</span>
+        <Button onClick={() => setChatOpen(true)}>{t('settings.ocChat')}</Button>
+        {chatSaved !== undefined && <span role="status" className="settings-status">
+          {t('settings.saved')} · {chatSaved === 'opencode' ? t('run.openCode')
+            : chatSaved ? 'OpenCode Go · ' + chatSaved.split('/')[1] : t('run.ocDefault')}
+        </span>}
+      </div>
+      {chatOpen && (
+        <Modal className="settings-editor" title={t('settings.ocChat')} visible
+          onCancel={() => setChatOpen(false)} width={520} footer={null}>
+          <OpenCodeChatSettings suggestFree onSaved={value => { setChatSaved(value); setChatOpen(false) }} />
+        </Modal>
+      )}
       {freeError && (
         <Banner type="danger" description={t('settings.items.defaultFailed')} closeIcon={null} />
       )}
@@ -63,6 +81,9 @@ export function LlmgwSection({ isAdmin, loading, t }: SectionBase) {
                 >
                   FREE
                 </Dropdown.Item>
+                <Dropdown.Item onClick={() => { setOpen(false); setChatOpen(true) }}>
+                  <span>{t('run.openCode')}</span> · {t('settings.ocNoKey')}
+                </Dropdown.Item>
                 {(vendors.length ? vendors : [CUSTOM]).map((v) => (
                   <Dropdown.Item
                     key={v.id}
@@ -79,7 +100,9 @@ export function LlmgwSection({ isAdmin, loading, t }: SectionBase) {
                       } satisfies Partial<SettingItem>)
                     }}
                   >
-                    {v.name}
+                    <span>{v.name}</span>
+                    {v.id === 'opencode' && ' · ' + t('settings.ocMetered')}
+                    {v.id === 'opencode-go' && ' · ' + t('settings.ocShared')}
                   </Dropdown.Item>
                 ))}
               </Dropdown.Menu>
