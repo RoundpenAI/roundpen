@@ -23,6 +23,7 @@ func (h *Handler) mountRuns(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/agent-sessions/{id}/development", h.development)
 	mux.HandleFunc("GET /v1/runs", h.listRuns)
 	mux.HandleFunc("GET /v1/runs/{runID}", h.getRun)
+	mux.HandleFunc("PATCH /v1/runs/{runID}/project", h.assignRun)
 	mux.HandleFunc("GET /v1/runs/{runID}/patch", h.getPatch)
 	mux.HandleFunc("POST /v1/runs/{runID}/commit", h.commitRun)
 }
@@ -50,7 +51,7 @@ func (h *Handler) listRuns(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	runs, err := h.Store.Runs(r.Context(), owner, strings.TrimSpace(q.Get("q")), q.Get("status"), q.Get("before"))
+	runs, err := h.Store.ProjectRuns(r.Context(), owner, strings.TrimSpace(q.Get("q")), q.Get("status"), q.Get("before"), q.Get("project"))
 	if err != nil {
 		runError(w, r, err)
 		return
@@ -71,6 +72,10 @@ func (h *Handler) getRun(w http.ResponseWriter, r *http.Request) {
 	run, err := h.Store.GetRun(r.Context(), owner, r.PathValue("runID"))
 	if err != nil {
 		runError(w, r, err)
+		return
+	}
+	if r.URL.Query().Get("messages") == "false" {
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"run": run})
 		return
 	}
 	messages, err := h.Store.RunMessages(r.Context(), run)
@@ -213,4 +218,24 @@ func repositoryError(w http.ResponseWriter, err error) {
 	default:
 		httpx.WriteErr(w, http.StatusBadGateway, "could not prepare workspace repository")
 	}
+}
+
+func (h *Handler) assignRun(w http.ResponseWriter, r *http.Request) {
+	owner := runOwner(w, r)
+	if owner == "" {
+		return
+	}
+	var req struct {
+		Key *string `json:"projectKey"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req) != nil || req.Key == nil {
+		httpx.WriteErr(w, http.StatusBadRequest, "projectKey required")
+		return
+	}
+	run, err := h.Store.AssignRun(r.Context(), owner, r.PathValue("runID"), *req.Key)
+	if err != nil {
+		runError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, run)
 }

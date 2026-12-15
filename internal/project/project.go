@@ -1,5 +1,5 @@
 // Package project models Agent Projects: long-lived work containers that bind
-// a local repo path and a coordinator assistant.
+// a local directory, Run history and an optional coordinator assistant.
 package project
 
 import (
@@ -18,6 +18,13 @@ const (
 
 // Project is a product-level work container (not the projects/ directory alone).
 type Project struct {
+	Tracked   bool       `json:"tracked"`
+	Automatic bool       `json:"automatic"`
+	Pinned    bool       `json:"pinned"`
+	ParentKey string     `json:"parentKey,omitempty"`
+	RunCount  int        `json:"runCount"`
+	LastRunAt *time.Time `json:"lastRunAt,omitempty"`
+
 	ID                     string    `json:"id"`
 	Key                    string    `json:"key"`
 	UserID                 string    `json:"userId"`
@@ -41,6 +48,7 @@ type CreateInput struct {
 }
 
 type UpdateInput struct {
+	Pinned  *bool
 	Name    *string
 	Icon    *string
 	RepoURL *string

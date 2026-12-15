@@ -36,12 +36,21 @@ const (
 )
 
 func (g *Generator) Generate(ctx context.Context, in Context) ([]string, error) {
+	content, err := g.Complete(ctx, systemPrompt, userPrompt(in))
+	if err != nil {
+		return nil, err
+	}
+	return parsePrompts(content)
+}
+
+// Complete reuses the short non-streaming gateway request for project recaps.
+func (g *Generator) Complete(ctx context.Context, system, request string) (string, error) {
 	if g == nil || g.Endpoint == nil {
-		return nil, fmt.Errorf("generator not configured")
+		return "", fmt.Errorf("generator not configured")
 	}
 	baseURL, model := g.Endpoint()
 	if strings.TrimSpace(baseURL) == "" {
-		return nil, fmt.Errorf("llm endpoint not configured")
+		return "", fmt.Errorf("llm endpoint not configured")
 	}
 	if strings.TrimSpace(model) == "" {
 		model = "default"
@@ -56,20 +65,20 @@ func (g *Generator) Generate(ctx context.Context, in Context) ([]string, error) 
 	body := map[string]any{
 		"model": model,
 		"messages": []map[string]string{
-			{"role": "system", "content": systemPrompt},
-			{"role": "user", "content": userPrompt(in)},
+			{"role": "system", "content": system},
+			{"role": "user", "content": request},
 		},
 		"temperature": 0.4,
 		"max_tokens":  500,
 	}
 	raw, err := json.Marshal(body)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	url := strings.TrimRight(baseURL, "/") + "/v1/chat/completions"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(raw))
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if g.APIKey != "" {
@@ -77,12 +86,12 @@ func (g *Generator) Generate(ctx context.Context, in Context) ([]string, error) 
 	}
 	res, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	defer res.Body.Close()
 	respBody, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if res.StatusCode >= 300 {
-		return nil, fmt.Errorf("suggest http %d: %s", res.StatusCode, truncateRunes(string(respBody), 200))
+		return "", fmt.Errorf("suggest http %d: %s", res.StatusCode, truncateRunes(string(respBody), 200))
 	}
 	var envelope struct {
 		Choices []struct {
@@ -92,12 +101,12 @@ func (g *Generator) Generate(ctx context.Context, in Context) ([]string, error) 
 		} `json:"choices"`
 	}
 	if err := json.Unmarshal(respBody, &envelope); err != nil {
-		return nil, err
+		return "", err
 	}
 	if len(envelope.Choices) == 0 {
-		return nil, fmt.Errorf("suggest returned no choices")
+		return "", fmt.Errorf("suggest returned no choices")
 	}
-	return parsePrompts(envelope.Choices[0].Message.Content)
+	return envelope.Choices[0].Message.Content, nil
 }
 
 const systemPrompt = `You suggest short starter chat prompts a user can click to begin talking to an assistant.

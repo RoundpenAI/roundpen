@@ -3,12 +3,14 @@ import {
 } from 'react'
 import { Navigate } from 'react-router-dom'
 import { Spin } from '@douyinfe/semi-ui-19'
-import { assistantsApi, type Assistant, type AssistTicket } from '../api'
+import { assistantsApi, projects, type Project, type Assistant, type AssistTicket } from '../api'
 import { pickHomeAssistant } from '../lib/assistants'
 import { DraftContext, RunDrafts } from '../lib/runDrafts'
 import { RunWelcome } from './RunHome'
 
 type AssistantLayoutValue = {
+  projectList: Project[]
+  refreshProjects: () => Promise<void>
   assistants: Assistant[]
   pending: AssistTicket[]
   ready: boolean
@@ -27,6 +29,16 @@ export function useAssistantLayout(): AssistantLayoutValue {
 }
 
 export function AssistantLayout({ children }: { children: ReactNode }) {
+  const [projectList, setProjects] = useState<Project[]>([])
+  const projectRequest = useRef(0)
+  const refreshProjects = useCallback(async () => {
+    const request = ++projectRequest.current
+    try {
+      const data = await projects.list('active')
+      if (request === projectRequest.current) setProjects(data.projects ?? [])
+    } catch { /* The projects page provides explicit error handling and retry. */ }
+  }, [])
+
   const [assistants, setAssistants] = useState<Assistant[]>([])
   const [pending, setPending] = useState<AssistTicket[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -62,14 +74,15 @@ export function AssistantLayout({ children }: { children: ReactNode }) {
   useEffect(() => {
     void refresh()
     void refreshPending()
-    const onFocus = () => { void refreshPending() }
+    void refreshProjects()
+    const onFocus = () => { void refreshPending(); void refreshProjects() }
     window.addEventListener('focus', onFocus)
     return () => window.removeEventListener('focus', onFocus)
-  }, [refresh, refreshPending])
+  }, [refresh, refreshPending, refreshProjects])
 
   const value = useMemo(() => ({
-    assistants, pending, ready, error, pendingError, refresh, refreshPending,
-  }), [assistants, pending, ready, error, pendingError, refresh, refreshPending])
+    assistants, pending, ready, error, pendingError, refresh, refreshPending, projectList, refreshProjects,
+  }), [assistants, pending, ready, error, pendingError, refresh, refreshPending, projectList, refreshProjects])
 
   return (
     <AssistantLayoutContext.Provider value={value}>

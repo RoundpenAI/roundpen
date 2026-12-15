@@ -1,0 +1,130 @@
+import { expect, test } from '@playwright/test'
+import { installChatStreamMock, type ChatActionFrame } from './chatStreamMock'
+import { live, loginViaApi } from './helpers'
+
+test.skip(live, 'Uses the local UI fixtures and simulated Run results')
+
+for (const width of [1280, 390]) {
+  test('project to Run and back at ' + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 })
+    await loginViaApi(page)
+    const project = {
+      id: 'p1',
+      key: 'PRJ-1',
+      name: '家庭相册',
+      automatic: true,
+      pinned: false,
+      repoPath: 'repos/github.com/home/gallery',
+      status: 'active',
+      runCount: 2,
+    }
+    const assistant = {
+      id: 'as-seed',
+      name: '代码助手',
+      status: 'active',
+      kind: 'system',
+      capabilities: { shell: true },
+    }
+    const run = {
+      id: 'r1',
+      projectName: project.name,
+      projectKey: project.key,
+      repository: project.repoPath,
+      number: 1,
+      status: 'finished',
+      sessionId: 'sess-seed',
+      assistantId: assistant.id,
+      assistantName: assistant.name,
+      startedAt: '2026-12-01T10:00:00Z',
+      finishedAt: '2026-12-01T10:10:00Z',
+      git: {},
+      prompt: '修复重复导入',
+    }
+    const actions: ChatActionFrame[] = []
+    await installChatStreamMock(page, { initialFrames: [], onAction: (frame) => actions.push(frame) })
+    await page.route('**/v1/assistants', (r) => r.fulfill({ json: { assistants: [assistant] } }))
+    await page.route('**/v1/projects?*', (r) => r.fulfill({ json: { projects: [project] } }))
+    await page.route('**/v1/projects/p1', (r) => r.fulfill({ json: { project } }))
+    await page.route('**/v1/projects/PRJ-1', (r) => {
+      if (r.request().method() === 'PATCH') Object.assign(project, r.request().postDataJSON())
+      return r.fulfill({ json: { project } })
+    })
+    await page.route('**/v1/projects/PRJ-1/recap?*', (r) =>
+      r.fulfill({ json: { summary: '去重已修复，等待验证。', notes: [] } }),
+    )
+    await page.route('**/v1/projects/PRJ-1/run-session', (r) => r.fulfill({ json: { sessionId: 'sess-seed' } }))
+    await page.route('**/v1/agent-sessions/sess-seed', (r) =>
+      r.fulfill({
+        json: {
+          id: 'sess-seed',
+          assistantId: assistant.id,
+          projectId: project.id,
+        },
+      }),
+    )
+    await page.route('**/v1/agent-sessions/sess-seed/messages', (r) => r.fulfill({ json: { messages: [] } }))
+    await page.route('**/v1/runs?*', (r) => {
+      const params = new URL(r.request().url()).searchParams
+      return r.fulfill({ json: { runs: params.get('project') === run.projectKey ? [run] : [] } })
+    })
+    await page.route('**/v1/runs/r1', (r) =>
+      r.fulfill({
+        json: {
+          run,
+          messages: [
+            { id: 'r1', runId: 'r1', runNumber: 1, role: 'user', content: run.prompt, runStatus: 'finished' },
+            { role: 'assistant', content: '已修复', meta: { stopReason: 'end_turn' } },
+          ],
+        },
+      }),
+    )
+    await page.route('**/v1/runs/r1/project', (r) => {
+      run.projectKey = r.request().postDataJSON().projectKey
+      return r.fulfill({ json: run })
+    })
+    await page.goto('/projects/PRJ-1')
+    await expect(page.getByText('去重已修复，等待验证。')).toBeVisible()
+    await page.getByRole('button', { name: /☆ 固定/ }).click()
+    await expect(page.getByRole('button', { name: /取消固定/ })).toBeVisible()
+    await expect(page.locator('.project-runs')).toHaveJSProperty(
+      'scrollWidth',
+      await page.locator('.project-runs').evaluate((el) => el.clientWidth),
+    )
+    await page.getByRole('button', { name: '继续工作' }).click()
+    await expect(page.locator('.project-context')).toContainText(project.repoPath)
+    await expect(page.locator('.run-connection.open')).toBeAttached()
+    await page.getByLabel('任务描述').fill('验证改名后再导入')
+    await page.getByRole('button', { name: '开始 Run' }).click()
+    await expect.poll(() => actions.find((a) => a.type === 'prompt')?.repository).toBe(project.repoPath)
+    await page.locator('.project-header-link').click()
+    await page.getByRole('link', { name: /修复重复导入/ }).click()
+    await expect(page.locator('.run-project-link')).toContainText(project.name)
+    await page.getByRole('button', { name: '更改归属' }).click()
+    await page.getByLabel('关联项目').selectOption('')
+    await expect(page.getByRole('button', { name: '关联项目' })).toBeVisible()
+    expect(run.projectKey).toBe('')
+
+    const created = {
+      ...project,
+      key: 'PRJ-2',
+      id: 'p2',
+      name: '导入验证',
+      repoPath: 'projects/gallery-checks',
+    }
+    await page.route('**/v1/projects', (r) => {
+      if (r.request().method() === 'POST') {
+        expect(r.request().postDataJSON().name).toBe(created.name)
+        return r.fulfill({ json: { project: created } })
+      }
+      return r.fulfill({ json: { projects: [project] } })
+    })
+    await page.route('**/v1/projects/PRJ-2', (r) => r.fulfill({ json: { project: created } }))
+    await page.route('**/v1/projects/PRJ-2/recap?*', (r) => r.fulfill({ json: { summary: '', notes: [] } }))
+    await page.getByRole('button', { name: '关联项目' }).click()
+    await page.getByRole('link', { name: '新建项目并关联此 Run' }).click()
+    await page.getByPlaceholder('例如：计费迁移').fill(created.name)
+    await page.getByRole('dialog').getByRole('button', { name: 'confirm' }).click()
+    await expect(page).toHaveURL(/projects\/PRJ-2$/)
+    expect(run.projectKey).toBe(created.key)
+  })
+}

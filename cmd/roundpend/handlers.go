@@ -909,6 +909,10 @@ func (p projectSessionProfiler) projectFor(ctx context.Context, userID string, s
 		}
 		return proj
 	}
+	if sess.ProjectID != "" {
+		proj, _ := p.Projects.Get(ctx, userID, sess.ProjectID)
+		return proj
+	}
 	if sess.Kind == "chat" {
 		if sess.ID != "" {
 			if proj, err := p.Projects.GetByCoordinatorSession(ctx, userID, sess.ID); err == nil && proj != nil {

@@ -11,6 +11,9 @@ export type StoredRunStatus =
   | 'interrupted'
 
 export type StoredRun = {
+  projectKey?: string
+  projectName?: string
+  projectDetached?: boolean
   id: string
   sessionId: string
   assistantId: string
@@ -81,11 +84,17 @@ export const runsApi = {
       body: JSON.stringify({ host, fullName }),
       signal,
     }),
-  list: (q: string, status: string, before = '', signal?: AbortSignal) =>
+  list: (q: string, status: string, before = '', signal?: AbortSignal, project = '') =>
     api<{ runs: StoredRun[]; next: string }>(
-      '/v1/runs?' + new URLSearchParams({ q, status, before }),
+      '/v1/runs?' + new URLSearchParams({ q, status, before, ...(project && {project}) }),
       { signal },
     ),
+  assign: (id: string, projectKey: string) =>
+    api<StoredRun>('/v1/runs/' + encodeURIComponent(id) + '/project', {
+      method: 'PATCH', body: JSON.stringify({ projectKey }),
+    }),
+  metadata: (id: string, signal?: AbortSignal) =>
+    api<{ run: StoredRun }>('/v1/runs/' + encodeURIComponent(id) + '?messages=false', { signal }),
   get: (id: string, signal?: AbortSignal) =>
     api<RunResult>('/v1/runs/' + encodeURIComponent(id), { signal }),
   patchUrl: (id: string) =>

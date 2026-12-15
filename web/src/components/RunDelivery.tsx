@@ -92,26 +92,15 @@ function DeliveryActions({ run }: { run: StoredRun }) {
   </div>
 }
 
-export function RunDelivery({ id, stored }: { id: string; stored?: StoredRun }) {
+export function RunDelivery({ run }: { run: StoredRun }) {
   const t = useT()
-  const [run, setRun] = useState(stored)
+  const { id } = run
   const [requested, setRequested] = useState(false)
   const [text, setText] = useState('')
   const [error, setError] = useState('')
   const [version, refresh] = useState(0)
   useEffect(() => {
-    if (run) return
-    const controller = new AbortController()
-    const { signal } = controller
-    runsApi.get(id, signal).then(data => {
-      if (signal.aborted) return
-      setRun(data.run)
-      setError('')
-    }).catch(err => { if (!signal.aborted) setError(String(err)) })
-    return () => controller.abort()
-  }, [id, run, version])
-  useEffect(() => {
-    if (!requested || !run?.patchBytes || run.git.issue) return
+    if (!requested || !run.patchBytes || run.git.issue) return
     const controller = new AbortController()
     const { signal } = controller
     api<string>(runsApi.patchUrl(id), { signal }).then(patch => {
@@ -121,22 +110,22 @@ export function RunDelivery({ id, stored }: { id: string; stored?: StoredRun }) 
     }).catch(err => { if (!signal.aborted) setError(String(err)) })
     return () => controller.abort()
   }, [id, run, requested, version])
-  const issue = run?.git.issue || (run?.status === 'interrupted' && !run.patchBytes ? 'snapshot' : undefined)
+  const issue = run.git.issue || (run.status === 'interrupted' && !run.patchBytes ? 'snapshot' : undefined)
   return <details className="run-report git-report" onToggle={e => { if (e.currentTarget.open) setRequested(true) }}>
     <summary className="run-report-bar">
       <IconBranch /><span>Git Diff</span>
       {error || issue ? <span className="exit-fail">{t('run.review')}</span> :
-        run && <span className="run-tally">{t(run.patchBytes ? 'run.gitChanged' : 'run.gitClean')}</span>}
+        <span className="run-tally">{t(run.patchBytes ? 'run.gitChanged' : 'run.gitClean')}</span>}
       <IconChevronRight />
     </summary>
     {requested && <div className="run-evidence">
-      {run && <h3><code>{run.repository}</code>{run.git.base && <span>{run.git.target} · {run.git.base.slice(0, 8)}</span>}
+      <h3><code>{run.repository}</code>{run.git.base && <span>{run.git.target} · {run.git.base.slice(0, 8)}</span>}
         {!!run.patchBytes && <a className="rp-link" href={runsApi.patchUrl(id)} download>
           <IconDownload />{t('run.downloadPatch')}
         </a>}
-      </h3>}
+      </h3>
       {error ? <p role="alert">{error}<button className="rp-link" onClick={() => refresh(v => v + 1)}>{t('run.retry')}</button></p> :
-        !run ? <Spin size="small" /> : issue ? <p className="run-warning">{t(`run.${issue}`)}</p> :
+        issue ? <p className="run-warning">{t(`run.${issue}`)}</p> :
           !run.patchBytes ? <p>{t('run.unchanged')}</p> : !text ? <Spin size="small" /> :
             <><Patch text={text} /><DeliveryActions run={run} /></>}
     </div>}

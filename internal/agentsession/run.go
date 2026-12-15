@@ -2,8 +2,10 @@ package agentsession
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -21,6 +23,10 @@ type GitResult struct {
 }
 
 type Run struct {
+	ProjectKey      string `json:"projectKey,omitempty"`
+	ProjectName     string `json:"projectName,omitempty"`
+	ProjectDetached bool   `json:"projectDetached,omitempty"`
+
 	ID            string     `json:"id"`
 	SessionID     string     `json:"sessionId"`
 	AssistantID   string     `json:"assistantId"`
@@ -77,9 +83,32 @@ func (s *Store) BeginRun(ctx context.Context, sess *Session, prompt, repo, retry
 		return nil, ErrRunBusy
 	}
 	run := &Run{ID: uuid.NewString(), SessionID: sess.ID, AssistantID: sess.AssistantID, Status: "running", Prompt: prompt, Repository: repo, RetryOf: retry}
-	if err = tx.QueryRowContext(ctx, `INSERT INTO agent_runs (id,session_id,ordinal,status,repository,retry_of)
- SELECT $1,$2,COALESCE(max(ordinal),0)+1,'running',$3,NULLIF($4,'') FROM agent_runs WHERE session_id=$2
- RETURNING ordinal,started_at`, run.ID, sess.ID, repo, retry).Scan(&run.Number, &run.StartedAt); err != nil {
+	// A project chat has its own working copy, distinct from the assistant's primary chat.
+	var pid, projectPath string
+	err = tx.QueryRowContext(ctx, `SELECT p.id,p.repo_path FROM projects p
+        JOIN agent_sessions s ON s.id=$1 AND s.user_id=p.user_id
+        LEFT JOIN projects parent ON parent.id=p.parent_id
+        WHERE p.status='active' AND (p.parent_id IS NULL OR parent.status='active')
+        AND (p.id=s.project_id OR p.coordinator_assistant_id=s.assistant_id)
+        ORDER BY (p.id=s.project_id) DESC NULLS LAST LIMIT 1`, sess.ID).Scan(&pid, &projectPath)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	if sess.ProjectID != "" && (pid == "" || (repo != "" && repo != projectPath)) {
+		return nil, errors.New("project is archived or repository does not match the session")
+	}
+	if retry != "" && pid == "" {
+		if err = tx.QueryRowContext(ctx, `SELECT coalesce(p.id,''),r.project_detached FROM agent_runs r
+            JOIN agent_sessions s ON s.id=r.session_id
+            LEFT JOIN projects p ON p.id=r.project_id AND p.user_id=s.user_id AND p.status='active'
+              AND (p.parent_id IS NULL OR EXISTS (SELECT FROM projects g WHERE g.id=p.parent_id AND g.status='active'))
+            WHERE r.id=$1 AND s.user_id=$2 AND r.repository=$3`, retry, owner, repo).Scan(&pid, &run.ProjectDetached); err != nil {
+			return nil, err
+		}
+	}
+	if err = tx.QueryRowContext(ctx, `INSERT INTO agent_runs (id,session_id,ordinal,status,repository,retry_of,project_id,project_detached)
+ SELECT $1,$2,COALESCE(max(ordinal),0)+1,'running',$3,NULLIF($4,''),NULLIF($5,''),$6 FROM agent_runs WHERE session_id=$2
+ RETURNING ordinal,started_at`, run.ID, sess.ID, repo, retry, pid, run.ProjectDetached).Scan(&run.Number, &run.StartedAt); err != nil {
 		return nil, err
 	}
 	// Publish the display text atomically with the expanded prompt. A session
@@ -159,15 +188,18 @@ $backfill$`)
 }
 
 const runQuery = `SELECT r.id,r.session_id,COALESCE(s.assistant_id,''),COALESCE(a.name,''),r.ordinal,m.content,COALESCE(m.meta->>'display',''),
- r.status,COALESCE(r.retry_of,''),r.repository,r.git,COALESCE(octet_length(r.patch),0),r.started_at,r.finished_at
+ r.status,COALESCE(r.retry_of,''),r.repository,r.git,COALESCE(octet_length(r.patch),0),r.started_at,r.finished_at,
+ coalesce(parent.key,p.key,''),coalesce(parent.name,p.name,''),r.project_detached
  FROM agent_runs r JOIN agent_sessions s ON s.id=r.session_id
+ LEFT JOIN projects p ON p.id=r.project_id AND p.user_id=s.user_id
+ LEFT JOIN projects parent ON parent.id=p.parent_id AND parent.user_id=s.user_id
  LEFT JOIN assistants a ON a.id=s.assistant_id AND a.user_id=s.user_id
  JOIN agent_messages m ON m.id=r.id WHERE s.user_id=$1`
 
 func scanRun(row interface{ Scan(...any) error }) (*Run, error) {
 	var r Run
 	var raw []byte
-	if err := row.Scan(&r.ID, &r.SessionID, &r.AssistantID, &r.AssistantName, &r.Number, &r.Prompt, &r.Display, &r.Status, &r.RetryOf, &r.Repository, &raw, &r.PatchBytes, &r.StartedAt, &r.FinishedAt); err != nil {
+	if err := row.Scan(&r.ID, &r.SessionID, &r.AssistantID, &r.AssistantName, &r.Number, &r.Prompt, &r.Display, &r.Status, &r.RetryOf, &r.Repository, &raw, &r.PatchBytes, &r.StartedAt, &r.FinishedAt, &r.ProjectKey, &r.ProjectName, &r.ProjectDetached); err != nil {
 		return nil, err
 	}
 	return &r, json.Unmarshal(raw, &r.Git)
@@ -178,11 +210,16 @@ func (s *Store) GetRun(ctx context.Context, owner, id string) (*Run, error) {
 }
 
 func (s *Store) Runs(ctx context.Context, owner, query, status, before string) ([]*Run, error) {
+	return s.ProjectRuns(ctx, owner, query, status, before, "")
+}
+
+func (s *Store) ProjectRuns(ctx context.Context, owner, query, status, before, key string) ([]*Run, error) {
 	rows, err := s.DB.QueryContext(ctx, runQuery+`
- AND ($2='' OR strpos(lower(COALESCE(NULLIF(m.meta->>'display',''),m.content)),lower($2))>0 OR strpos(lower(a.name),lower($2))>0 OR strpos(lower(r.repository),lower($2))>0)
+ AND ($2='' OR strpos(lower(COALESCE(NULLIF(m.meta->>'display',''),m.content)),lower($2))>0 OR strpos(lower(a.name),lower($2))>0 OR strpos(lower(r.repository),lower($2))>0 OR strpos(lower(coalesce(parent.name,p.name)),lower($2))>0)
+ AND ($5='' OR p.key=$5 OR parent.key=$5)
  AND ($3='' OR r.status=$3)
  AND ($4='' OR (r.started_at,r.id)<(SELECT b.started_at,b.id FROM agent_runs b JOIN agent_sessions bs ON bs.id=b.session_id WHERE b.id=$4 AND bs.user_id=$1))
- ORDER BY r.started_at DESC,r.id DESC LIMIT 31`, owner, query, status, before)
+ ORDER BY r.started_at DESC,r.id DESC LIMIT 31`, owner, query, status, before, key)
 	if err != nil {
 		return nil, err
 	}
@@ -211,7 +248,10 @@ func (s *Store) SaveRunGit(ctx context.Context, id string, git GitResult) error 
 	if err != nil {
 		return err
 	}
-	_, err = s.DB.ExecContext(ctx, `UPDATE agent_runs SET git=$2 WHERE id=$1 AND status IN ('running','approval')`, id, raw)
+	_, err = s.DB.ExecContext(ctx, `UPDATE agent_runs r SET git=$2,
+ project_id=CASE WHEN r.project_detached OR r.project_id IS NOT NULL OR $3='' THEN r.project_id
+ ELSE roundpen_repo_project(s.user_id,r.repository,r.started_at) END
+ FROM agent_sessions s WHERE r.id=$1 AND s.id=r.session_id AND r.status IN ('running','approval')`, id, raw, git.Base)
 	return err
 }
 
@@ -228,4 +268,78 @@ func (s *Store) SaveCommit(ctx context.Context, id string, git GitResult) error 
 		return ErrRunBusy
 	}
 	return nil
+}
+
+// AssignRun changes organization only. The original session, repository,
+// transcript and patch stay intact. An explicit removal survives schema replay.
+func (s *Store) AssignRun(ctx context.Context, owner, id, key string) (*Run, error) {
+	res, err := s.DB.ExecContext(ctx, `UPDATE agent_runs r
+    SET project_id=p.id,project_detached=($3='')
+    FROM agent_sessions s LEFT JOIN projects p ON p.user_id=s.user_id AND p.key=$3 AND p.status='active'
+    LEFT JOIN projects parent ON parent.id=p.parent_id
+    WHERE r.id=$2 AND s.id=r.session_id AND s.user_id=$1
+      AND ($3='' OR (p.id IS NOT NULL AND (p.parent_id IS NULL OR parent.status='active')))`, owner, id, key)
+	if err != nil {
+		return nil, err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return nil, sql.ErrNoRows
+	}
+	return s.GetRun(ctx, owner, id)
+}
+
+// ProjectNotes returns only visible prompts and final answers. Never include
+// tool output, hidden instructions, or messages preceding a context reset.
+type ProjectNote struct {
+	Title      string `json:"title"`
+	Result     string `json:"result"`
+	Status     string `json:"status"`
+	Repository string `json:"repository"`
+}
+
+func (s *Store) ProjectNotes(ctx context.Context, owner, pid, excludeSession string) ([]ProjectNote, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT left(coalesce(w.title,nullif(m.meta->>'display',''),m.content),240),
+      left(substring(a.content FROM coalesce((a.meta->>'answerStart')::int,0)+1),750),r.status,r.repository
+    FROM agent_runs r JOIN agent_sessions s ON s.id=r.session_id
+    JOIN projects p ON p.id=r.project_id AND p.user_id=s.user_id
+    JOIN agent_messages m ON m.id=r.id
+    LEFT JOIN project_workers w ON w.session_id=s.id AND w.user_id=s.user_id
+    LEFT JOIN LATERAL (SELECT content,meta FROM agent_messages
+      WHERE run_id=r.id AND role='assistant' AND coalesce(meta->>'type','assistant') IN ('assistant','agent_message')
+      AND content<>'(no response)' ORDER BY created_at DESC LIMIT 1) a ON true
+    WHERE s.user_id=$1 AND (p.id=$2 OR ($3='' AND p.parent_id=$2)) AND s.id<>$3 AND r.finished_at IS NOT NULL
+      AND ($3='' OR r.repository='' OR r.repository=p.repo_path)
+      AND NOT EXISTS (SELECT FROM agent_messages c WHERE c.session_id=s.id AND c.role='event'
+        AND c.meta->>'type'='clear' AND c.created_at>=r.started_at)
+    ORDER BY r.started_at DESC,r.id DESC LIMIT 5`, owner, pid, excludeSession)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	notes := []ProjectNote{}
+	for rows.Next() {
+		var n ProjectNote
+		var answer sql.NullString
+		if err := rows.Scan(&n.Title, &answer, &n.Status, &n.Repository); err != nil {
+			return nil, err
+		}
+		n.Result = answer.String
+		if strings.HasPrefix(n.Title, "[Work Pulse]") {
+			n.Title = "Project follow-up"
+		}
+		notes = append(notes, n)
+	}
+	return notes, rows.Err()
+}
+
+// Only an explicitly opened project session may import earlier results.
+func (s *Store) SessionProjectNotes(ctx context.Context, sessionID string) ([]ProjectNote, error) {
+	var owner, pid string
+	err := s.DB.QueryRowContext(ctx, `SELECT user_id,project_id FROM agent_sessions s
+        WHERE id=$1 AND project_id IS NOT NULL AND NOT EXISTS
+        (SELECT FROM agent_messages WHERE session_id=s.id AND role='event' AND meta->>'type'='clear')`, sessionID).Scan(&owner, &pid)
+	if err != nil {
+		return nil, err
+	}
+	return s.ProjectNotes(ctx, owner, pid, sessionID)
 }

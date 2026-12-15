@@ -48,6 +48,7 @@ function History() {
   const [params, setParams] = useSearchParams()
   const [q, setQuery] = useState(params.get('q') || '')
   const [status, setStatus] = useState(params.get('status') || '')
+  const project = params.get('project') || ''
   const before = params.get('before') || ''
   const [data, setData] = useState<{ runs: StoredRun[]; next: string }>()
   const [error, setError] = useState('')
@@ -56,27 +57,31 @@ function History() {
     const controller = new AbortController()
     const timer = window.setTimeout(async () => {
       try {
-        const page = await runsApi.list(q, status, before, controller.signal)
+        const page = await runsApi.list(q, status, before, controller.signal, project)
         if (!controller.signal.aborted) { setData(page); setError('') }
       } catch (err) {
         if (!controller.signal.aborted) setError(String(err))
       }
     }, 180)
     return () => { clearTimeout(timer); controller.abort() }
-  }, [q, status, before, version])
+  }, [q, status, before, version, project])
 
   const filter = (q: string, status: string, before = '') => {
     setQuery(q)
     setStatus(status)
     setData(undefined)
     setError('')
-    setParams({ ...(q && { q }), ...(status && { status }), ...(before && { before }) }, { replace: true })
+    setParams({ ...(project && {project}), ...(q && { q }), ...(status && { status }), ...(before && { before }) }, { replace: true })
   }
   return <>
     <header className="history-heading">
       <div><h1>{t('run.history')}</h1><p>{t('run.archiveHint')}</p></div>
       <button className="rp-link" onClick={() => refresh(v => v + 1)}><IconRefresh />{t('run.retry')}</button>
     </header>
+    {project && <div className="project-history-filter">
+      <Link className="rp-link" to={'/projects/' + project}>{t('nav.projects')} · {project}</Link>
+      <Link className="rp-link" to="/runs">{t('projects.allRuns')} ×</Link>
+    </div>}
     <div className="history-filter">
       <label className="run-search"><IconSearch />
         <input type="search" value={q} placeholder={t('run.allSearch')} aria-label={t('run.allSearch')}
@@ -98,6 +103,7 @@ function History() {
             <RunStatus state={r.status} />
             <span className="rp-truncate">{(r.display || r.prompt).split('\n')[0]}
               <small className="rp-truncate">{r.assistantName || t('nav.agents')} · #{r.number}
+                {r.projectName && <> · {r.projectName}</>}
                 {r.repository && <>　<IconBranch /> {r.repository}</>}
               </small>
             </span>

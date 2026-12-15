@@ -49,6 +49,12 @@ Choose a language manually for a Git project without a recognized manifest. Insp
 
 fnOS tries mirrors in China first. Other installations default to upstream sources. Set `ROUNDPEN_DEV_MIRROR` to `cn`, `official` or `offline` and restart the service. When network access is disabled, setup can only reuse local tools. `ROUNDPEN_IMAGE_MIRRORS` controls container image pulls separately. See [download sources and limits](docs/development-environments.md).
 
+## Continue working in a project
+
+Once a Git Run captures its baseline, Roundpen groups it by account and local checkout. Separate copies of the same remote stay separate. Choose **Continue work** to reuse the project directory and conversation. On opening a project, the configured model summarizes up to five recent completed Runs. If unavailable, the page shows the latest result.
+
+Other Runs can stay independent. Link one from its details to an existing or new project. Unlinking preserves the transcript and changes. Merging projects combines their history views, keeps directories and conversations separate, and can be undone.
+
 ## Everyday use
 
 | Goal | Where to go |

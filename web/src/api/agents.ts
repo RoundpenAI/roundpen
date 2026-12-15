@@ -10,6 +10,7 @@ export type AgentProvider = {
 }
 
 export type AgentSession = {
+  projectId?: string
   id: string
   userId: string
   title: string

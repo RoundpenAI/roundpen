@@ -19,6 +19,8 @@ import (
 	"github.com/RoundpenAI/roundpen/internal/gitcred"
 	"github.com/RoundpenAI/roundpen/internal/httpx"
 	"github.com/RoundpenAI/roundpen/internal/storage"
+	"github.com/RoundpenAI/roundpen/internal/workspace"
+	"github.com/google/uuid"
 )
 
 // Assistants creates and updates coordinator assistants.
@@ -58,6 +60,7 @@ type GitCreds interface {
 
 // Handler serves /v1/projects.
 type Handler struct {
+	Summarize  func(context.Context, string, string) (string, error)
 	Store      *Store
 	Assistants Assistants
 	Sessions   *agentsession.Store
@@ -74,6 +77,9 @@ type Handler struct {
 // Mount registers project routes.
 func (h *Handler) Mount(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/projects", h.list)
+	mux.HandleFunc("POST /v1/projects/{key}/run-session", h.runSession)
+	mux.HandleFunc("POST /v1/projects/{key}/merge", h.merge)
+	mux.HandleFunc("POST /v1/projects/{key}/recap", h.recap)
 	mux.HandleFunc("POST /v1/projects", h.create)
 	mux.HandleFunc("GET /v1/projects/{key}", h.get)
 	mux.HandleFunc("PATCH /v1/projects/{key}", h.patch)
@@ -144,6 +150,9 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if strings.TrimSpace(in.Slug) == "" && workspace.SlugifyProjectName(in.Name) == "" {
+		in.Slug = "project-" + uuid.NewString()[:8]
+	}
 	slug, err := ResolveSlug(in.Slug, in.Name)
 	if err != nil {
 		httpx.WriteErr(w, http.StatusBadRequest, err.Error())
@@ -210,12 +219,13 @@ func (h *Handler) patch(w http.ResponseWriter, r *http.Request) {
 		Icon    *string `json:"icon"`
 		RepoURL *string `json:"repoUrl"`
 		Status  *string `json:"status"`
+		Pinned  *bool   `json:"pinned"`
 	}
 	if !decodeBody(w, r, &body) {
 		return
 	}
 	p, err := h.Store.Update(r.Context(), user.Username, r.PathValue("key"), UpdateInput{
-		Name: body.Name, Icon: body.Icon, RepoURL: body.RepoURL, Status: body.Status,
+		Name: body.Name, Icon: body.Icon, RepoURL: body.RepoURL, Status: body.Status, Pinned: body.Pinned,
 	})
 	if err != nil {
 		writeStoreErr(w, err)
@@ -255,7 +265,7 @@ func (h *Handler) ensureRepo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cloned := false
-	if h.Dirs != nil {
+	if h.Dirs != nil && !p.Automatic {
 		if err := h.Dirs.EnsureProjectRepo(r.Context(), user.Username, p.Slug, p.RepoURL); err != nil {
 			httpx.WriteErr(w, http.StatusBadGateway, err.Error())
 			return
@@ -290,7 +300,7 @@ func (h *Handler) ensureSession(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Clone before opening chat so the coordinator sees the repo immediately.
-	if h.Dirs != nil {
+	if h.Dirs != nil && !p.Automatic {
 		if err := h.Dirs.EnsureProjectRepo(r.Context(), user.Username, p.Slug, p.RepoURL); err != nil {
 			httpx.WriteErr(w, http.StatusBadGateway, err.Error())
 			return

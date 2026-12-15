@@ -1,6 +1,12 @@
 import { api } from './client'
 
 export type Project = {
+  pinned?: boolean
+  automatic?: boolean
+  tracked?: boolean
+  parentKey?: string
+  runCount?: number
+  lastRunAt?: string
   id: string
   key: string
   userId: string
@@ -105,6 +111,7 @@ export const projects = {
       name?: string
       icon?: string
       repoUrl?: string
+      pinned?: boolean
       status?: 'active' | 'archived'
     },
   ) =>
@@ -112,6 +119,17 @@ export const projects = {
       method: 'PATCH',
       body: JSON.stringify(body),
     }),
+  runSession: (key: string, assistantId: string) =>
+    api<{ sessionId: string }>(`/v1/projects/${key}/run-session`, {
+      method: 'POST', body: JSON.stringify({ assistantId }),
+    }),
+  merge: (key: string, parentKey: string) =>
+    api<{ ok: boolean }>(`/v1/projects/${key}/merge`, {
+      method: 'POST', body: JSON.stringify({ parentKey }),
+    }),
+  recap: (key: string, lang: string, signal: AbortSignal) =>
+    api<{summary: string; notes: {title: string; result: string; status: string}[]}>(
+      `/v1/projects/${key}/recap?lang=${lang}`, { method: 'POST', signal }),
   ensureSession: (key: string) =>
     api<{ sessionId: string; project: Project }>(
       `/v1/projects/${key}/ensure-session`,

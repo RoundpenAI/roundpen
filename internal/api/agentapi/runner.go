@@ -536,16 +536,20 @@ func (r *runner) executeTurn(ctx context.Context, text string) error {
 	r.mu.Unlock()
 	if runID != "" && repo != "" && r.handler.RunGit != nil {
 		run := &agentsession.Run{ID: runID, SessionID: r.session.ID, Repository: repo}
-		if err := r.handler.RunGit.Before(ctx, r.session.UserID, run); err != nil {
+		err := r.handler.RunGit.Before(ctx, r.session.UserID, run)
+		if err == nil {
+			// Only start work if the snapshot can be reloaded at delivery.
+			if saveErr := r.handler.Store.SaveRunGit(ctx, runID, run.Git); saveErr != nil {
+				err = errors.New("could not save the Git baseline")
+			}
+		}
+		if err != nil {
 			msg := err.Error()
 			r.persist(agentsession.RoleEvent, msg, map[string]string{"type": "error"})
 			r.broadcast(streamOut{Type: "error", Message: msg, RunID: runID, RunStatus: "failed"})
 			r.finishTrackedRun(ctx, "failed", "")
 			return err
 		}
-		// Persist Before snapshot so FinishRun/After can reload it; SaveCommit is
-		// reserved for delivery commits and refuses without a commit key.
-		_ = r.handler.Store.SaveRunGit(ctx, runID, run.Git)
 		promptText = agentsession.ModelPrompt(text, repo)
 	}
 

@@ -204,7 +204,7 @@ const stored = {
 const delta = 'diff --git a/app.ts b/app.ts\n--- a/app.ts\n+++ b/app.ts\n@@ -1 +1 @@\n-old\n+new\n'
 
 async function mockRecord(page: Page) {
-  await page.route('**/v1/runs/run-abc', r => r.fulfill({ json: { run: stored, messages: [
+  await page.route(/\/v1\/runs\/run-abc(?:\?messages=false)?$/, r => r.fulfill({ json: { run: stored, messages: [
     { ...rows[0], content: stored.prompt, runId: stored.id, runNumber: stored.number, repository: stored.repository, runStatus: 'finished' },
     { ...rows[3], content: '完成校验和测试' },
   ] } }))
