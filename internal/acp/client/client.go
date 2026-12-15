@@ -18,6 +18,7 @@ import (
 // Event is a simplified session update for the WebSocket UI.
 type Event struct {
 	Type      string `json:"type"`
+	Tokens    int    `json:"-"`
 	Text      string `json:"text,omitempty"`
 	Title     string `json:"title,omitempty"`
 	Status    string `json:"status,omitempty"`
@@ -105,6 +106,8 @@ func (b *Bridge) SessionUpdate(ctx context.Context, params acp.SessionNotificati
 			ToolID: string(u.ToolCallUpdate.ToolCallId),
 			Input:  u.ToolCallUpdate.RawInput, Output: u.ToolCallUpdate.RawOutput, SessionID: sid,
 		})
+	case u.UsageUpdate != nil:
+		b.emit(Event{Type: "usage", Tokens: u.UsageUpdate.Used, SessionID: sid})
 	case u.Plan != nil:
 		b.emit(Event{Type: "plan", Text: fmt.Sprintf("%d steps", len(u.Plan.Entries)), SessionID: sid})
 	}

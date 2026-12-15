@@ -14,18 +14,16 @@ import (
 
 // ErrLLMNotConfigured is returned when the system agent has no relay BaseURL
 // (LLM gateway disabled or no provider bound to the sysagent slot).
-var ErrLLMNotConfigured = errors.New("LLM 尚未配置：请到「系统管理 → 模型配置」启用网关，添加上游地址与密钥，并保存后再试")
+var ErrLLMNotConfigured = errors.New("尚未配置模型。请在「系统管理 → 模型服务」启用 Roundpen 免费体验，或添加其他模型服务。")
 
-// ErrFreeQuotaExceeded is returned when the built-in FREE upstream rate-limits
-// the install (HTTP 429). Surfaces a BYOK cue pointing at system admin, not
-// personal settings.
-var ErrFreeQuotaExceeded = errors.New("本设备免费 100 次会话体验已用尽：请到「系统管理 → 模型配置」添加自己的 API Key（BYOK）并设为默认")
+// ErrFreeQuotaExceeded is the relay's lifetime device quota, not a transient rate limit.
+var ErrFreeQuotaExceeded = errors.New("本设备的 Roundpen 免费体验已用尽。所有用户终身共享 100 轮，不按天重置。可在对话中选择「OpenCode 免费」，或请管理员在「系统管理 → 模型服务」更换默认服务。")
 
 // ErrInstallAuthFailed is returned when the FREE cloud entry rejects this
 // install's rp1 identity (HTTP 401 — bad/expired token, missing pubkey header,
 // or cloud registration failure). Reinstall with a new key is accepted by the
 // cloud (reinstallCount++); this error is for other auth failures.
-var ErrInstallAuthFailed = errors.New("免费试用的安装身份校验失败：请确认 install-identity 完整，或到「系统管理 → 模型配置」改绑自己的 API Key")
+var ErrInstallAuthFailed = errors.New("Roundpen 免费体验的安装身份校验失败。请确认 install-identity 完整，或在「系统管理 → 模型服务」更换默认服务。")
 
 // LLMConfig configures OpenAI-compatible chat via llmgw loopback.
 type LLMConfig struct {
@@ -37,7 +35,7 @@ type LLMConfig struct {
 	// UserID is sent as X-Roundpen-User on relayed FREE completions for per-user accounting.
 	UserID string
 	// QuotaUnitID is sent as X-Roundpen-Quota-Unit so tool-loop completions in one
-	// user turn share a single FREE daily session slot.
+	// user turn share a single turn from the device's lifetime allowance.
 	QuotaUnitID string
 	// OnUsage is called once per completion when the upstream reports token usage.
 	OnUsage func(TokenUsage)
@@ -168,9 +166,6 @@ func (c LLMConfig) chatStream(ctx context.Context, messages []chatMessage, tools
 			return msg, finish, nil
 		}
 		lastErr = err
-		if isHTTPStatus(err, http.StatusTooManyRequests) {
-			return chatMessage{}, "", ErrFreeQuotaExceeded
-		}
 		if isInstallAuthFailure(err) {
 			return chatMessage{}, "", ErrInstallAuthFailed
 		}
@@ -230,6 +225,14 @@ func (c LLMConfig) chatStreamOnce(ctx context.Context, url string, body []byte, 
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if resp.StatusCode == http.StatusTooManyRequests {
+			// The Roundpen relay returns this exact text when its counter is full.
+			// Other 429s can come from any upstream, including a paid provider.
+			if strings.TrimSpace(string(raw)) == "free quota exceeded" {
+				return chatMessage{}, "", ErrFreeQuotaExceeded
+			}
+			return chatMessage{}, "", &httpStatusError{code: resp.StatusCode, body: "模型服务已限流，请稍后重试或检查该服务的额度。"}
+		}
 		return chatMessage{}, "", &httpStatusError{code: resp.StatusCode, body: strings.TrimSpace(string(raw))}
 	}
 	br := bufio.NewReader(resp.Body)

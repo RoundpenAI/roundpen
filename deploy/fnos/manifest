@@ -23,4 +23,4 @@ service_port          = 9527
 checkport             = true
 ctl_stop              = true
 disable_authorization_path = false
-changelog             = 2.6.2：Git Run 的前后台命令默认在所选仓库执行，能直接使用仓库已准备好的 Node.js 等工具。输入框用一行显示仓库和开发环境状态。
+changelog             = 2.6.7 内置 FREE 更名为「Roundpen 免费体验」，标明每台设备终身共享 100 轮。其他模型服务临时限流时不再误报体验用尽。

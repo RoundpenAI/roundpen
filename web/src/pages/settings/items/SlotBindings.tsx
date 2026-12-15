@@ -8,7 +8,7 @@ import {
   type SlotDef,
 } from '../../../api'
 import { Loading } from '../../../components/Loading'
-import { slotDescription, slotLabel } from '../../../lib/settingItemLabels'
+import { itemLabel, slotDescription, slotLabel } from '../../../lib/settingItemLabels'
 import { sectionGap } from '../constants'
 import { Field } from '../parts'
 import type { Translate } from '../helpers'
@@ -114,7 +114,7 @@ export function SlotBindings({ kind, t, revealAt = 0 }: Props) {
               { value: '', label: t('settings.slots.inherit') },
               ...items
                 .filter((i) => i.enabled)
-                .map((i) => ({ value: i.id, label: i.name || i.id })),
+                .map((i) => ({ value: i.id, label: itemLabel(i, t) })),
             ]}
           />
         </Field>

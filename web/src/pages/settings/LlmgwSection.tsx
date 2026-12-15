@@ -1,24 +1,21 @@
 import { useCallback, useState } from 'react'
-import { Banner, Button, Dropdown } from '@douyinfe/semi-ui-19'
+import { Banner, Button, Dropdown, Modal } from '@douyinfe/semi-ui-19'
 import { Loading } from '../../components/Loading'
+import { OpenCodeChatSettings } from '../../components/OpenCodeChatSettings'
 import { setupApi, type SettingItem } from '../../api'
 import { ItemListSection } from './items/ItemListSection'
 import { sectionGap } from './constants'
 import type { SectionBase } from './helpers'
 
-const PRESET_VENDORS = [
-  { id: 'deepseek', name: 'DeepSeek' },
-  { id: 'kimi', name: 'Kimi' },
-  { id: 'glm', name: 'GLM' },
-  { id: 'openrouter', name: 'OpenRouter' },
-  { id: 'custom', name: 'Custom' },
-] as const
+const CUSTOM = { id: 'custom', name: 'Custom' }
 
 // Providers are setting items (kind "llm"). Picking one as default binds
 // agent / sysagent slots automatically. Relay is always on; body logging is
 // env-only (ROUNDPEN_LLMGW_LOG_BODY_MAX_BYTES).
 export function LlmgwSection({ isAdmin, loading, t }: SectionBase) {
   const [open, setOpen] = useState(false)
+  const [chatOpen, setChatOpen] = useState(false)
+  const [chatSaved, setChatSaved] = useState<string>()
   const [freeError, setFreeError] = useState(false)
   const [freeBusy, setFreeBusy] = useState(false)
   const [listKey, setListKey] = useState(0)
@@ -41,6 +38,21 @@ export function LlmgwSection({ isAdmin, loading, t }: SectionBase) {
 
   return (
     <div style={sectionGap}>
+      <div className="settings-actions">
+        <strong>{t('run.openCode')}</strong>
+        <span className="settings-account">{t('settings.ocNoKey')}</span>
+        <Button onClick={() => setChatOpen(true)}>{t('settings.ocChat')}</Button>
+        {chatSaved !== undefined && <span role="status" className="settings-status">
+          {t('settings.saved')} · {chatSaved === 'opencode' ? t('run.openCode')
+            : chatSaved ? 'OpenCode Go · ' + chatSaved.split('/')[1] : t('run.ocDefault')}
+        </span>}
+      </div>
+      {chatOpen && (
+        <Modal className="settings-editor" title={t('settings.ocChat')} visible
+          onCancel={() => setChatOpen(false)} width={520} footer={null}>
+          <OpenCodeChatSettings suggestFree onSaved={value => { setChatSaved(value); setChatOpen(false) }} />
+        </Modal>
+      )}
       {freeError && (
         <Banner type="danger" description={t('settings.items.defaultFailed')} closeIcon={null} />
       )}
@@ -52,8 +64,7 @@ export function LlmgwSection({ isAdmin, loading, t }: SectionBase) {
         t={t}
         defaultSlot="llm.default"
         alsoBindSlots={['llm.agent', 'llm.sysagent']}
-        bindModelFromItem
-        renderAdd={(openCreate) => (
+        renderAdd={(openCreate, vendors) => (
           <Dropdown
             trigger="click"
             visible={open}
@@ -65,12 +76,20 @@ export function LlmgwSection({ isAdmin, loading, t }: SectionBase) {
                   disabled={freeBusy}
                   onClick={() => {
                     setOpen(false)
-                    if (window.confirm(t('settings.confirmFree'))) void enableFree()
+                    if (window.confirm([t('settings.confirmFree'), t('settings.freeTrialDetails')].join('\n\n'))) {
+                      void enableFree()
+                    }
                   }}
                 >
-                  FREE
+                  <div>
+                    <div>{t('settings.freeTrial')}</div>
+                    <small className="settings-account">{t('settings.freeTrialLimit')}</small>
+                  </div>
                 </Dropdown.Item>
-                {PRESET_VENDORS.map((v) => (
+                <Dropdown.Item onClick={() => { setOpen(false); setChatOpen(true) }}>
+                  <span>{t('run.openCode')}</span> · {t('settings.ocNoKey')}
+                </Dropdown.Item>
+                {(vendors.length ? vendors : [CUSTOM]).map((v) => (
                   <Dropdown.Item
                     key={v.id}
                     onClick={() => {
@@ -86,7 +105,9 @@ export function LlmgwSection({ isAdmin, loading, t }: SectionBase) {
                       } satisfies Partial<SettingItem>)
                     }}
                   >
-                    {v.name}
+                    <span>{v.name}</span>
+                    {v.id === 'opencode' && ' · ' + t('settings.ocMetered')}
+                    {v.id === 'opencode-go' && ' · ' + t('settings.ocShared')}
                   </Dropdown.Item>
                 ))}
               </Dropdown.Menu>

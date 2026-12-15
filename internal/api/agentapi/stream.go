@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/RoundpenAI/roundpen/internal/acp/opencode"
 	"github.com/RoundpenAI/roundpen/internal/acp/providers"
 	"github.com/RoundpenAI/roundpen/internal/agentsession"
 	"github.com/RoundpenAI/roundpen/internal/api/auth"
@@ -73,7 +74,9 @@ type streamIn struct {
 	// Repository is an optional workspace-relative git repo for Run delivery.
 	Repository string `json:"repository,omitempty"`
 	// RetryOf restarts a previous Run with the same prompt/repo.
-	RetryOf string `json:"retryOf,omitempty"`
+	RetryOf      string `json:"retryOf,omitempty"`
+	Executor     string `json:"executor,omitempty"`
+	ContinueChat bool   `json:"continueChat,omitempty"`
 }
 
 type streamOut struct {
@@ -231,7 +234,15 @@ func (h *Handler) sessionAction(w http.ResponseWriter, r *http.Request) {
 
 	switch strings.ToLower(strings.TrimSpace(in.Type)) {
 	case "prompt":
-		run.prompt(in.Text, in.ClientMsgID, in.Repository, in.RetryOf)
+		switch {
+		case in.Executor == "":
+			run.prompt(in.Text, in.ClientMsgID, in.Repository, in.RetryOf)
+		case opencode.Valid(in.Executor) && sess.Kind == "chat":
+			run.startUserTurn(in.Text, map[string]any{"type": "user", "executor": in.Executor, "continueChat": in.ContinueChat}, in.ClientMsgID, in.Repository, in.RetryOf)
+		default:
+			httpx.WriteErr(w, http.StatusBadRequest, "unknown Run executor")
+			return
+		}
 	case "steer":
 		run.steer(in.Text, in.ClientMsgID)
 	case "unqueue":

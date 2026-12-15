@@ -163,6 +163,124 @@ test('same platform can be added twice and the default updates in one request', 
   }
 })
 
+test('Roundpen trial shows the device allowance before activation and on existing installs', async ({ page }) => {
+  const trial = {
+    kind: 'llm', id: 'roundpen-free', enabled: true, name: 'Roundpen FREE',
+    description: "Built-in free cloud entry (100 sessions per device, lifetime). Uses this install's signed identity.",
+    config: { authMode: 'install_identity', defaultModel: 'roundpen-free' },
+  }
+  await page.route('**/v1/admin/setting-items?kind=llm', r => r.fulfill({ json: { items: [trial] } }))
+  let activations = 0
+  await page.route('**/v1/setup/llm-free', r => {
+    activations++
+    return r.fulfill({ json: { ready: true, mode: 'free', freeAvailable: true } })
+  })
+  await page.goto('/admin/settings/llmgw')
+  const card = page.getByRole('group', { name: 'Roundpen 免费体验', exact: true })
+  await expect(card).toContainText('所有用户终身共享 100 轮')
+  await expect(card).toContainText('同一轮内调用工具不额外计次')
+  await expect(card).not.toContainText('Built-in free cloud entry')
+  const prompts: string[] = []
+  page.on('dialog', async d => {
+    prompts.push(d.message())
+    await d.dismiss()
+  })
+  await card.getByRole('button', { name: '设为默认' }).click()
+  await page.getByRole('button', { name: '添加模型服务' }).click()
+  await expect(page.getByText('OpenCode 免费', { exact: true }).last()).toBeVisible()
+  const limit = page.getByText('每台设备终身 100 轮', { exact: true })
+  await expect(limit).toBeInViewport({ ratio: 1 })
+  await limit.click()
+  expect(prompts).toHaveLength(2)
+  for (const prompt of prompts) {
+    expect(prompt).toContain('Roundpen 免费体验')
+    expect(prompt).toContain('终身共享 100 轮，不按天重置')
+  }
+  expect(activations).toBe(0)
+  await card.getByRole('button', { name: '编辑' }).click()
+  const editor = page.getByRole('dialog', { name: '编辑服务' })
+  await expect(editor).toContainText('终身共享 100 轮')
+  await expect(editor.getByRole('textbox').first()).toHaveValue('Roundpen 免费体验')
+  await editor.getByRole('button', { name: '取消' }).click()
+
+  trial.name = '团队试用'
+  trial.description = '内部演示'
+  await page.reload()
+  const custom = page.getByRole('group', { name: '团队试用' })
+  await expect(custom).toContainText('内部演示')
+  await expect(custom).toContainText('终身共享 100 轮')
+})
+
+test('the Roundpen trial menu explains lifetime turns in English', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('roundpen.ui', JSON.stringify({ locale: 'en', theme: 'light' }))
+  })
+  await page.goto('/admin/settings/llmgw')
+  await page.getByRole('button', { name: 'Add model service' }).click()
+  await expect(page.getByText('Roundpen Free Trial', { exact: true }).last()).toBeVisible()
+  await expect(page.getByText('100 lifetime turns per device')).toBeInViewport({ ratio: 1 })
+})
+
+test('OpenCode providers use workspace billing and leave Run accounts alone', async ({ page }) => {
+  const personal: string[] = []
+  page.on('request', (req) => {
+    if (req.url().includes('/v1/me/opencode-')) personal.push(req.url())
+  })
+  await page.goto('/admin/settings/llmgw')
+  const bindings = async () => {
+    const response = await page.request.get('/v1/admin/setting-bindings')
+    expect(response.ok()).toBeTruthy()
+    return (await response.json()).bindings
+  }
+  const original = await bindings()
+  for (const [provider, hint, model, id] of [
+    ['OpenCode', '共享工作区余额', 'DeepSeek V4 Pro', 'deepseek-v4-pro'],
+    ['OpenCode Go', '共享订阅额度', 'GLM-5.4', 'glm-5.4'],
+  ]) {
+    await page.getByRole('button', { name: '添加模型服务' }).click()
+    await page.getByText(provider, { exact: true }).last().click()
+    const modal = page.getByRole('dialog', { name: '添加模型服务' })
+    await expect(modal).toContainText(hint)
+    const modelPicker = modal.getByRole('combobox').nth(1)
+    await modelPicker.click()
+    await page.getByRole('listbox').getByText(model, { exact: true }).click()
+    await expect(modelPicker).toContainText(model)
+    await modal.locator('input[type="password"]').fill('fixture-workspace-key')
+    const create = page.waitForRequest(
+      (req) => req.method() === 'POST' && req.url().endsWith('/v1/admin/setting-items'),
+    )
+    await modal.getByRole('button', { name: '保存', exact: true }).click()
+    expect((await create).postDataJSON().config.defaultModel).toBe(id)
+    await expect(modal).toBeHidden()
+    await expect(page.getByRole('group', { name: provider, exact: true })).toContainText(id)
+  }
+  expect(await bindings()).toEqual(original)
+  const go = page.getByRole('group', { name: 'OpenCode Go', exact: true })
+  page.once('dialog', (d) => d.accept())
+  await go.getByRole('button', { name: '设为默认' }).click()
+  await expect(go).toContainText('系统默认')
+  const enabled = await bindings()
+  for (const slot of ['llm.default', 'llm.agent', 'llm.sysagent']) {
+    const entry = enabled.find((b: { slot: string }) => b.slot === slot)
+    expect(entry.itemId).toEqual('opencode-go')
+    expect(entry.params?.model).toBeUndefined()
+  }
+  await go.getByRole('button', { name: '编辑' }).click()
+  const editor = page.getByRole('dialog', { name: '编辑服务' })
+  const modelPicker = editor.getByRole('combobox').nth(1)
+  await expect(modelPicker).toContainText('GLM-5.4')
+  await modelPicker.click()
+  await page.getByRole('listbox').getByText('Qwen4 Max', { exact: true }).click()
+  await expect(modelPicker).toContainText('Qwen4 Max')
+  await editor.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(editor).toBeHidden()
+  await page.reload()
+  await expect(go).toContainText('系统默认')
+  await expect(go).toContainText('qwen4-max')
+  expect(await bindings()).toEqual(enabled)
+  expect(personal).toEqual([])
+})
+
 test('notification loading failure offers a working retry', async ({ page }) => {
   let broken = true
   await page.route('**/v1/me/push/status', (r) =>

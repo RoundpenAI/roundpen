@@ -6,6 +6,7 @@ import {
   IconChevronDown, IconChevronRight, IconClock, IconCode, IconFolder, IconHistory, IconPlay,
   IconPlus, IconSearch, IconShieldStroked, IconStop, IconTerminal, IconTickCircle,
 } from '@douyinfe/semi-icons'
+import { OpenCodePanel } from './OpenCodePanel'
 import { RunRepoPicker } from './RunRepoPicker'
 import { useT } from '../i18n'
 import { publicAsset } from '../lib/publicAsset'
@@ -110,6 +111,11 @@ type ComposerProps = {
   draft: string
   change: (value: string) => void
   submit: (text: string) => void
+  showOpenCode: boolean
+  continueChat: boolean
+  setContinueChat: (value: boolean) => void
+  openCode: string
+  setOpenCode: (value: string) => void
   connected: boolean
   auto: boolean
   toggleAuto: () => void
@@ -145,7 +151,8 @@ export function RunComposer(props: ComposerProps) {
     /^[\p{L}\p{N}_./ -]{1,240}$/u.test(repository.trim()) &&
     (repository.trim() === '.' || !repository.trim().split('/').some(part => ['', '.', '..', '.git', '.roundpen'].includes(part.toLowerCase())))
   )
-  const send = () => { if (!locked && !preparing && valid && draft.trim()) submit(draft.trim()) }
+  const ready = !preparing && valid && !!draft.trim() && props.openCode !== 'opencode-go/'
+  const send = () => { if (!locked && ready) submit(draft.trim()) }
   const hint = t(auto ? 'run.autoHint' : 'run.manualHint')
   return (
     <>
@@ -167,6 +174,8 @@ export function RunComposer(props: ComposerProps) {
           <RunRepoPicker sessionId={props.sessionId} value={repository} onChange={setRepository}
             valid={valid} locked={locked || preparing} onPreparing={setPreparing} />
         )}
+        {props.openCode && !locked && <OpenCodePanel isolated={shell === false} executor={props.openCode} change={props.setOpenCode}
+          continueChat={props.continueChat} setContinueChat={props.setContinueChat} />}
         <div className="run-composer-actions">
           <Link to={props.project ? '/workspace?path=' + encodeURIComponent(props.project.repoPath) : '/workspace'} state={{ fromComposer: location.pathname + location.search }} title={t('run.workspace')} aria-label={t('run.workspace')} className="rp-link run-path">
             <IconFolder />{runs && <span>/workspace</span>}
@@ -178,23 +187,29 @@ export function RunComposer(props: ComposerProps) {
               <IconBranch />Git{repository === null && <IconChevronDown size="small" />}
             </button>
           )}
-          <button className="rp-link run-policy" title={hint} aria-pressed={auto} disabled={!connected || locked}
+          {(props.showOpenCode || props.openCode) && (
+            <button className="rp-link run-opencode" aria-label="OpenCode" aria-pressed={!!props.openCode} disabled={locked}
+              title={t('run.openCodeHint')} onClick={() => props.setOpenCode(props.openCode ? '' : 'opencode')}>
+              <IconCode />OpenCode<IconChevronDown size="small" />
+            </button>
+          )}
+          {!props.openCode && <button className="rp-link run-policy" title={hint} aria-pressed={auto} disabled={!connected || locked}
             onClick={() => { if (auto || window.confirm(t('run.autoConfirm'))) toggleAuto() }}>
             <IconShieldStroked />{t(auto ? 'run.auto' : 'run.autoOff')}
-          </button>
+          </button>}
           {locked ? (
             <button className="rp-primary run-stop" onClick={cancel} disabled={!queued && !connected}>
               <IconStop />{t(queued ? 'run.dequeued' : 'run.pause')}
             </button>
           ) : (
-            <button className="rp-primary" aria-label={t(runs ? 'run.start' : 'run.send')} title={t('run.shortcut')} disabled={preparing || !draft.trim() || !valid}
+            <button className="rp-primary" aria-label={t(runs ? 'run.start' : 'run.send')} title={t('run.shortcut')} disabled={!ready}
               aria-keyshortcuts="Control+Enter Meta+Enter" onClick={send}>
               {runs ? <><IconPlay />{t('run.start')}</> : <><IconArrowUp />{t('run.send')}</>}
             </button>
           )}
         </div>
       </div>
-      {runs ? (
+      {props.openCode ? null : runs ? (
         <p className="run-help">{t(auto ? 'run.autoScope' : 'run.help')}</p>
       ) : auto ? (
         <p className="run-help is-dock">{t('run.autoScope')}</p>

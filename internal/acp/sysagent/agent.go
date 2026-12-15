@@ -546,6 +546,7 @@ func (a *Agent) emitThought(ctx context.Context, sid, text string) error {
 // mid-stream interruption (provider cut the SSE body) may succeed on retry.
 func isTransientLLMError(err error) bool {
 	if err == nil ||
+		errors.Is(err, ErrFreeQuotaExceeded) ||
 		errors.Is(err, context.Canceled) ||
 		errors.Is(err, context.DeadlineExceeded) {
 		return false

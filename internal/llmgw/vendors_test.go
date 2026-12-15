@@ -67,6 +67,74 @@ func TestBuiltinVendorFillsEndpointFromKeyAndModel(t *testing.T) {
 	}
 }
 
+func TestOpenCodeSystemDefaults(t *testing.T) {
+	ctx := context.Background()
+	cat := llmCatalog(t)
+	save := func(vendor, model string) (settingitems.Item, error) {
+		return cat.Save(ctx, settingitems.Item{
+			Kind: settingitems.KindLLM, ID: vendor, Name: vendor, Enabled: true,
+			Config: map[string]any{"vendor": vendor, "apiKey": "fixture-" + vendor,
+				"baseUrl": "https://example.invalid", "defaultModel": model},
+		})
+	}
+	for _, tc := range []struct{ id, model, base string }{
+		{"opencode", "deepseek-v4-pro", "https://opencode.ai/inference/openai/v1"},
+		{"opencode-go", "glm-5.4", "https://opencode.ai/inference/go/openai/v1"},
+	} {
+		if _, err := save(tc.id, "deepseek-v4.1-flash-free"); err == nil {
+			t.Fatal("free client model accepted by system gateway")
+		}
+		item, err := save(tc.id, tc.model)
+		if err != nil {
+			t.Fatal(err)
+		}
+		up := llmgw.UpstreamFromItem(cat.Snapshot(), item)
+		if up.BaseURL != tc.base || up.Protocol != llmgw.ProtocolOpenAI ||
+			up.APIKey != "fixture-"+tc.id || up.DefaultModel != tc.model {
+			t.Fatalf("unexpected gateway configuration for %s", tc.id)
+		}
+		matcher, err := llmgw.NewModelMatcher(up.ModelMap, up.ModelPatterns)
+		if err != nil || matcher.Resolve("kimi-k3", up.DefaultModel) != "kimi-k3" ||
+			matcher.Resolve("unknown", up.DefaultModel) != tc.model {
+			t.Fatalf("incorrect model routing for %s", tc.id)
+		}
+	}
+	if _, err := cat.Save(ctx, settingitems.Item{
+		Kind: settingitems.KindLLM, ID: "another", Name: "Another", Enabled: true,
+		Config: map[string]any{"vendor": "opencode-go"},
+	}); err == nil {
+		t.Fatal("a system service must have its own key")
+	}
+	slots := []string{settingitems.SlotLLMDefault, settingitems.SlotLLMAgent, settingitems.SlotLLMSysAgent}
+	bindings := []settingitems.Binding{{
+		Scope: settingitems.UserScope("custom"), Slot: settingitems.SlotLLMAgent, ItemID: "opencode",
+	}}
+	for _, slot := range slots {
+		bindings = append(bindings, settingitems.Binding{Scope: settingitems.GlobalScope, Slot: slot, ItemID: "opencode-go"})
+	}
+	if err := cat.SetBindings(ctx, bindings); err != nil {
+		t.Fatal(err)
+	}
+	for _, model := range []string{"glm-5.4", "kimi-k3"} {
+		if _, err := save("opencode-go", model); err != nil {
+			t.Fatal(err)
+		}
+		for _, slot := range slots {
+			got, ok := llmgw.Resolve(cat.Snapshot(), slot, "follower")
+			if !ok || got.ItemID != "opencode-go" || got.Model != model {
+				t.Fatalf("slot %s resolved to %+v", slot, got)
+			}
+		}
+		if got, ok := llmgw.Resolve(cat.Snapshot(), settingitems.SlotLLMAgent, "custom"); !ok ||
+			got.ItemID != "opencode" || got.Model != "deepseek-v4-pro" {
+			t.Fatalf("lost personal selection: %+v", got)
+		}
+		if cfg := llmgw.VendorSearch(cat.Snapshot(), "follower"); cfg.Vendor != "" {
+			t.Fatal("OpenCode displaced the configured search provider")
+		}
+	}
+}
+
 func TestCustomVendorStillRequiresEndpoint(t *testing.T) {
 	cat := llmCatalog(t)
 	_, err := cat.Save(context.Background(), settingitems.Item{

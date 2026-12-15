@@ -36,6 +36,29 @@ Direct access on port `9527` uses a separate `admin` account. The generated init
 3. **Prepare the tools you need.** Open **Development environment** to inspect requirements, source files and available space. Select the relevant folders and click **Prepare selected**. Minimal images prompt for a one-time setup. Skip this step for a code review.
 4. **Run and review.** Click **Start run**. Review the answer, command output and Git diff. The diff includes new, unignored files. Avoid concurrent edits to the repository during a Run. You can confirm a local branch commit and draft a pull request. You control when to push or publish it.
 
+### Choose OpenCode Free or a subscription
+
+For keyless access, choose **Administration → Model services → Add model service → OpenCode Free**, then **Set as my chat default**. All users can also go to **Settings → Models & tools → My chat default** to choose Free, use a personal Go subscription or restore the default assistant. Reopen the chat to see the selection. Free models run through the [official OpenCode client](https://opencode.ai/docs/console/api/inference/). Runs stop when free usage runs out without switching to paid models. This preference applies only to your web chats.
+
+### Use OpenCode as a system model provider
+
+In **Administration → Model services**, add **OpenCode** (pay as you go) or **OpenCode Go** (subscription). Enter a workspace API key, select a model and save. **Set as default** applies the service to regular and system assistants for users following system settings. Individual provider choices still take precedence.
+
+Requests to this service share workspace usage. With [Use balance](https://opencode.ai/docs/console/go/#usage-beyond-limits) enabled, Go overages draw from the workspace balance. Personal chat defaults remain separate.
+
+### Chat and run tasks with OpenCode
+
+Choose an assistant with network access to developer sites or higher. Click **OpenCode** in the composer. The first launch can take a few minutes. OpenCode and the model provider receive your task, files read and tool results. Keep sensitive data out. With Shell off, the assistant uses an empty temporary directory. With Shell on, use **Git** to select a checkout. OpenCode has no terminal access.
+
+- **OpenCode Free** needs no key. Roundpen checks the CLI catalog and stops if no eligible zero-cost model is available.
+- **OpenCode Go** uses your personal [OpenCode Console](https://opencode.ai/console) API key. Verify your key, check five-hour, weekly and monthly usage, then pick a model. Keys are encrypted per user. Disconnect to remove yours. Roundpen blocks a new Run if a limit is already reached. Disable [Use balance](https://opencode.ai/docs/console/go/#usage-beyond-limits) in OpenCode to prevent overage charges during a Run.
+
+A temporary selection applies to one Run, then your chat default is restored. **Continue this conversation** keeps your selection on the current page. Each turn can include up to 12 consecutive question and answer pairs (32 KiB total) from the same session, checkout and OpenCode selection. The default assistant history, raw tool outputs and thoughts stay out of replay. Retrying runs the original prompt separately with its original executor and Go model.
+
+- **Browser and NAS** actions include navigating, inspecting, clicking and typing, listing granted folders, finding files, reading text, creating folders, copying, moving and renaming. Approve each action and workspace edit individually. Assistant capabilities, network rules and directory grants still apply. Deletion, page scripts and batch file operations are unavailable.
+- **Schedules and background agents** can use separate executors. Select a Go model above first if desired. Save your choices in the OpenCode panel. Both default to the platform assistant. Changes apply to future jobs across your account, including existing schedules. If your allowance runs out, a model becomes unavailable or you disconnect Go, affected jobs stop with an error. You can switch back to the default assistant.
+- **Scheduled tasks** can read granted files, save progress, request confirmation and submit results. Browse mode allows navigation and snapshots of listed sites. **Project workers** require Shell access. Implementers and testers can edit project files directly. Reviewers are read-only. Keep the default assistant for jobs requiring terminal commands.
+
 ### On-demand development environments
 
 | Tools | Common inputs |
@@ -66,7 +89,7 @@ Other Runs can stay independent. Link one from its details to an existing or new
 | Pick your preferred model and tools | Personal settings → Models & tools |
 | Manage models, web search, browsers and proxies | Administration |
 
-The built-in FREE cloud model has a limited trial allowance. Configure an OpenAI- or Anthropic-compatible provider in **Administration → Model services** to use your own service. Your deployment stores workspaces and Run history. External models, search engines, connected apps and download providers receive requests when used. Limit file, shell and network permissions to what each task needs.
+The **Roundpen Free Trial** includes 100 lifetime turns shared by all users on a device. The allowance does not reset daily. Each message to the assistant counts as one turn, including any tool calls it makes. OpenCode Free has a separate allowance. Configure an OpenAI- or Anthropic-compatible provider in **Administration → Model services** to use your own service. Your deployment stores workspaces and Run history. External models, search engines, connected apps and download providers receive requests when used. Limit file, shell and network permissions to what each task needs.
 
 ## Develop Roundpen
 

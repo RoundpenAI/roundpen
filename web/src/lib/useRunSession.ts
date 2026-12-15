@@ -49,7 +49,7 @@ function isStreamingMessage(m: AgentMessage): boolean {
   return m.meta?.status === 'in_progress' || m.meta?.status === 'pending'
 }
 
-type RunOptions = { repository?: string; retryOf?: string }
+type RunOptions = { executor?: string; continueChat?: boolean; repository?: string; retryOf?: string }
 
 function finishTurn(prev: AgentMessage[], stopReason: string, status?: StoredRunStatus): AgentMessage[] {
   const last = prev.at(-1)
@@ -301,6 +301,7 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, o
             number?: number
             startedAt?: string
             repository?: string
+            executor?: string
             type?: string
             text?: string
             title?: string
@@ -345,6 +346,7 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, o
             const user: AgentMessage = {
               role: 'user', id: runId, sessionId: id, runId, runNumber: e.number,
               content: e.text ?? '', createdAt: e.startedAt ?? nowIso(), repository: e.repository,
+              meta: { executor: e.executor },
             }
             const local = localTurn.current
             setMessages(prev => {
@@ -436,7 +438,7 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, o
               sessionId: id,
               role: 'system',
               content: e.text ?? e.type ?? '',
-              meta: { type: 'event' },
+              meta: { type: e.type === 'executor_model' ? e.type : 'event' },
               createdAt: nowIso(),
             },
           ])
@@ -676,6 +678,7 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, o
     setError(null)
     const user = {
       id: Date.now() + '-u', sessionId: id, role: 'user', content: text, createdAt: nowIso(), repository: options.repository,
+      meta: { executor: options.executor },
     }
     submitted.current = user
     setMessages(prev => [...prev, user])

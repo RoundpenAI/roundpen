@@ -64,6 +64,7 @@ func formatTurnTimeout(d time.Duration) string {
 // permWait tracks an outstanding interactive permission request that may outlive
 // any single stream attachment.
 type permWait struct {
+	input       any
 	ch          chan string
 	title       string
 	options     any
@@ -126,8 +127,11 @@ type runner struct {
 	perms map[string]*permWait
 
 	// Active Run for the in-flight turn (empty when none / steer-only).
-	runID   string
-	runRepo string
+	runID          string
+	runRepo        string
+	runExecutor    string
+	openCodeCtx    context.Context
+	openCodeCancel context.CancelFunc
 }
 
 // subscribe attaches a stream client to the runner's broadcast.
@@ -187,6 +191,7 @@ type queueSnapshot struct {
 }
 
 type permSnapshot struct {
+	Input       any    `json:"input,omitempty"`
 	RequestID   string `json:"requestId"`
 	Title       string `json:"title"`
 	Options     any    `json:"options"`
@@ -212,6 +217,7 @@ func (r *runner) snapshot() statusSnapshot {
 		s.Perm = &permSnapshot{
 			RequestID:   reqID,
 			Title:       pw.title,
+			Input:       pw.input,
 			Options:     pw.options,
 			TicketID:    pw.ticketID,
 			MultiSelect: pw.multiSelect,
@@ -324,6 +330,8 @@ func (r *runner) onEvent(ev acpclient.Event) {
 			Input:  ev.Input,
 			Output: ev.Output,
 		})
+	case "executor_model":
+		r.persist(agentsession.RoleEvent, ev.Text, map[string]string{"type": ev.Type})
 	case "plan":
 		text := strings.TrimSpace(ev.Text)
 		if text == "" {
@@ -487,14 +495,14 @@ func (r *runner) beginTurnLocked(text string) {
 func (r *runner) runTurn(text string) {
 	ctx, cancel := context.WithTimeout(r.ctx, turnTimeout)
 	defer cancel()
-	_ = r.executeTurn(ctx, text)
+	_ = r.executeTurn(ctx, text, nil)
 	r.finishTurn()
 }
 
 // promptAndWait persists a user turn and runs it synchronously so callers
 // (project workers) can wait for completion while SSE clients see the same
 // stream as an interactive chat.
-func (r *runner) promptAndWait(ctx context.Context, text string) error {
+func (r *runner) promptAndWait(ctx context.Context, text, executor string, job *manager.OpenCodeJob) error {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return nil
@@ -505,7 +513,11 @@ func (r *runner) promptAndWait(ctx context.Context, text string) error {
 		return fmt.Errorf("session busy")
 	}
 	r.mu.Unlock()
-	run, err := r.beginTrackedRun(ctx, text, "", "", nil)
+	var meta any
+	if executor != "" {
+		meta = map[string]string{"type": "user", "executor": executor}
+	}
+	run, err := r.beginTrackedRun(ctx, text, "", "", meta)
 	if err != nil {
 		return err
 	}
@@ -519,12 +531,12 @@ func (r *runner) promptAndWait(ctx context.Context, text string) error {
 
 	runCtx, cancel := context.WithTimeout(ctx, turnTimeout)
 	defer cancel()
-	err = r.executeTurn(runCtx, run.Prompt)
+	err = r.executeTurn(runCtx, run.Prompt, job)
 	r.finishTurn()
 	return err
 }
 
-func (r *runner) executeTurn(ctx context.Context, text string) error {
+func (r *runner) executeTurn(ctx context.Context, text string, job *manager.OpenCodeJob) error {
 	// Tell connected clients a turn started (queued turn, other tabs) so the
 	// composer locks immediately, not on the first streamed event.
 	r.broadcast(r.snapshot())
@@ -533,6 +545,7 @@ func (r *runner) executeTurn(ctx context.Context, text string) error {
 	r.mu.Lock()
 	runID := r.runID
 	repo := r.runRepo
+	openCodeCtx, executor := r.openCodeCtx, r.runExecutor
 	r.mu.Unlock()
 	if runID != "" && repo != "" && r.handler.RunGit != nil {
 		run := &agentsession.Run{ID: runID, SessionID: r.session.ID, Repository: repo}
@@ -553,7 +566,23 @@ func (r *runner) executeTurn(ctx context.Context, text string) error {
 		promptText = agentsession.ModelPrompt(text, repo)
 	}
 
-	stop, err := r.acp.PromptInRepository(ctx, r.session.ID, promptText, repo)
+	var stop acp.StopReason
+	var err error
+	if openCodeCtx != nil {
+		turnCtx, cancel := context.WithCancel(openCodeCtx)
+		defer cancel()
+		stopCancel := context.AfterFunc(ctx, cancel)
+		defer stopCancel()
+		stop, err = r.promptOpenCode(turnCtx, runID, repo, promptText, executor, job)
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		if errors.Is(openCodeCtx.Err(), context.Canceled) {
+			stop, err = acp.StopReasonCancelled, nil
+		}
+	} else {
+		stop, err = r.acp.PromptInRepository(ctx, r.session.ID, promptText, repo)
+	}
 	if err != nil {
 		r.flushThought()
 		// Client wait ended (timeout / cancel / transport); stop the in-process
@@ -565,7 +594,7 @@ func (r *runner) executeTurn(ctx context.Context, text string) error {
 		if isDeadlineExceeded(err) || errors.Is(err, context.Canceled) {
 			status = "interrupted"
 		}
-		r.finishTrackedRun(ctx, status, "")
+		r.finishTrackedRun(context.WithoutCancel(ctx), status, "")
 		r.broadcast(streamOut{Type: "error", Message: msg, RunID: runID, RunStatus: status})
 		return err
 	}
@@ -861,7 +890,7 @@ func (r *runner) recentDigest() string {
 	var digest []automode.DigestMessage
 	if r.handler.Store != nil {
 		if rows, err := r.handler.Store.ListRecentMessages(r.ctx, r.session.ID, 200); err == nil {
-			for _, m := range agentsession.AfterLastClear(rows) {
+			for _, m := range agentsession.AssistantHistory(rows) {
 				digest = append(digest, automode.DigestMessage{Role: m.Role, Content: m.Content})
 			}
 		}
@@ -881,6 +910,10 @@ func (r *runner) recentDigest() string {
 // the turn is not stuck. With a push subscription we keep waiting (turn
 // timeout /clear / answer still apply) so the user can open the notification.
 func (r *runner) onPermission(req acp.RequestPermissionRequest) (acp.RequestPermissionResponse, error) {
+	return r.waitPermission(r.ctx, req, false)
+}
+
+func (r *runner) waitPermission(ctx context.Context, req acp.RequestPermissionRequest, manual bool) (acp.RequestPermissionResponse, error) {
 	reqID := string(req.ToolCall.ToolCallId)
 	ch := make(chan string, 1)
 	r.mu.Lock()
@@ -893,10 +926,23 @@ func (r *runner) onPermission(req acp.RequestPermissionRequest) (acp.RequestPerm
 	}
 	r.flushThought()
 
-	if resp, handled := r.autoResolve(req, reqID, &title); handled {
+	askHuman := "请选择允许一次、本会话记住，或拒绝"
+	if manual {
+		askHuman = "请选择允许一次或拒绝"
+		if len(req.ToolCall.Locations) > 0 {
+			title = "OpenCode · " + title + " · " + req.ToolCall.Locations[0].Path
+		}
+		if resp, denied := r.hardDenyPermission(req, reqID, title, title); denied {
+			return resp, nil
+		}
+	} else if resp, handled := r.autoResolve(req, reqID, &title); handled {
 		return resp, nil
 	}
 
+	var preview any
+	if manual {
+		preview = req.ToolCall.RawInput
+	}
 	r.markRunApproval(true)
 	r.persist(agentsession.RolePermission, title, agentsession.PermissionMeta{
 		Type:      "permission",
@@ -916,21 +962,27 @@ func (r *runner) onPermission(req acp.RequestPermissionRequest) (acp.RequestPerm
 			Title:          "需要确认：" + title,
 			Reason:         "工具权限请求",
 			ContextSummary: title,
-			AskHuman:       "请选择允许一次、本会话记住，或拒绝",
+			AskHuman:       askHuman,
 			Payload: map[string]any{
 				"requestId": reqID,
 				"options":   req.Options,
 				"toolTitle": title,
+				"input":     preview,
 			},
 		})
 		if err == nil {
 			ticketID = t.ID
 		}
 	}
+	if manual && ticketID == "" {
+		r.cancelPermission(reqID, title, req.Options)
+		return acp.RequestPermissionResponse{Outcome: acp.RequestPermissionOutcome{Cancelled: &acp.RequestPermissionOutcomeCancelled{}}}, nil
+	}
 	multi := multiSelectMeta(req)
 	r.mu.Lock()
 	if pw := r.perms[reqID]; pw != nil {
 		pw.title = title
+		pw.input = preview
 		pw.options = req.Options
 		pw.ticketID = ticketID
 		pw.multiSelect = multi
@@ -939,6 +991,7 @@ func (r *runner) onPermission(req acp.RequestPermissionRequest) (acp.RequestPerm
 	r.mu.Unlock()
 	r.broadcast(streamOut{
 		Type:        "permission_request",
+		Event:       preview,
 		RequestID:   reqID,
 		Title:       title,
 		Options:     req.Options,
@@ -997,7 +1050,7 @@ func (r *runner) onPermission(req acp.RequestPermissionRequest) (acp.RequestPerm
 			resp := r.permResult(reqID, "", true)
 			r.mu.Unlock()
 			return resp, nil
-		case <-r.ctx.Done():
+		case <-ctx.Done():
 			r.cancelPermission(reqID, title, req.Options)
 			r.mu.Lock()
 			resp := r.permResult(reqID, "", true)
@@ -1229,6 +1282,13 @@ func permissionOptionLabel(options any, optionID string) string {
 
 // cancelTurn cancels the in-progress ACP prompt.
 func (r *runner) cancelTurn() {
+	r.mu.Lock()
+	cancel := r.openCodeCancel
+	r.mu.Unlock()
+	if cancel != nil {
+		cancel()
+		return
+	}
 	_ = r.acp.Cancel(r.ctx, r.session.ID)
 }
 
@@ -1313,7 +1373,7 @@ func (h *Handler) runnerFor(sess *agentsession.Session, user *storage.User) (*ru
 	profile := h.profileFor(context.Background(), user, sess)
 
 	if r, ok := h.runners[sess.ID]; ok {
-		if rt, ok := h.ACP.Get(sess.ID); ok && rt.Profile == profile {
+		if rt, ok := h.ACP.Get(sess.ID); ok && rt == r.rt && rt.Profile == profile {
 			if sess.Kind == "worker" {
 				r.setPermMode(automode.ModeAll)
 			}
@@ -1324,7 +1384,7 @@ func (h *Handler) runnerFor(sess *agentsession.Session, user *storage.User) (*ru
 			r.cancel()
 		}
 		delete(h.runners, sess.ID)
-		if _, ok := h.ACP.Get(sess.ID); ok {
+		if rt, ok := h.ACP.Get(sess.ID); ok && rt.Profile != profile {
 			h.ACP.Stop(sess.ID)
 		}
 	} else if rt, ok := h.ACP.Get(sess.ID); ok && rt.Profile != profile {

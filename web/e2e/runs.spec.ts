@@ -593,3 +593,232 @@ test('offline toolchains allow cached projects and keep blocked projects out of 
   await expect(panel.getByLabel('ml')).toBeChecked()
   await expect(panel.getByRole('button', { name: '准备所选环境' })).toBeEnabled()
 })
+
+async function mockChatDefault(page: Page) {
+  const writes: unknown[] = []
+  let executor = ''
+  await page.route('**/v1/me/opencode-chat', async route => {
+    if (route.request().method() === 'PUT') {
+      const body = route.request().postDataJSON()
+      writes.push(body)
+      executor = body.executor
+    }
+    await route.fulfill({ json: { executor } })
+  })
+  await page.route('**/v1/agent-sessions/sess-seed', async route => {
+    const response = await route.fetch()
+    await route.fulfill({ response, json: { ...await response.json(), defaultExecutor: executor } })
+  })
+  return writes
+}
+
+test('OpenCode Free in Model services saves a personal chat default without a key', async ({ page }) => {
+  const sent: ChatActionFrame[] = []
+  const unexpected: string[] = []
+  const writes = await mockChatDefault(page)
+  page.on('request', req => {
+    if (req.url().includes('/v1/me/opencode-go') ||
+      (req.method() !== 'GET' && req.url().includes('/v1/admin/'))) unexpected.push(req.url())
+  })
+  await loginViaApi(page)
+  await page.setViewportSize({ width: 375, height: 740 })
+  await page.goto('/admin/settings/llmgw')
+  await page.getByRole('button', { name: '添加模型服务' }).click()
+  await page.getByText('OpenCode 免费', { exact: true }).last().click()
+  const modal = page.getByRole('dialog', { name: '我的对话默认设置' })
+  await expect(modal).toContainText('无需 OpenCode 账号或 API Key')
+  await expect(modal.locator('input')).toHaveCount(0)
+  await modal.getByRole('button', { name: '设为我的对话默认' }).click()
+  await expect(modal).toBeHidden()
+  expect(writes).toEqual([{ executor: 'opencode' }])
+  await openRuns(page, frame => { if (frame.type === 'prompt') sent.push(frame) })
+  const free = page.getByRole('button', { name: 'OpenCode 免费', exact: true })
+  await expect(free).toHaveAttribute('aria-pressed', 'true')
+  await page.getByLabel('任务描述').fill('免费对话')
+  await page.getByRole('button', { name: '开始 Run' }).click()
+  await expect.poll(() => sent[0]?.executor).toBe('opencode')
+  await pushChatFrame(page, { type: 'event', runId: 'free', event: { type: 'run_started', number: 3, text: '免费对话', executor: 'opencode' } })
+  await pushChatFrame(page, { type: 'done', runId: 'free', runStatus: 'finished', stopReason: 'end_turn' })
+  await expect(free).toHaveAttribute('aria-pressed', 'true')
+  await page.goto('/settings/slots')
+  const defaults = page.getByRole('group', { name: '我的对话默认设置' })
+  await expect(defaults.getByRole('button', { name: 'OpenCode 免费' })).toHaveAttribute('aria-pressed', 'true')
+  await defaults.getByRole('button', { name: '默认助手' }).click()
+  await defaults.getByRole('button', { name: '设为我的对话默认' }).click()
+  await expect(defaults.getByRole('status')).toContainText('已保存')
+  expect(writes).toEqual([{ executor: 'opencode' }, { executor: '' }])
+  expect(unexpected).toEqual([])
+})
+
+test('a personal Go default requires a model and keeps browser handoffs as drafts', async ({ page }) => {
+  const sent: ChatActionFrame[] = []
+  const meter = { percent: 12, status: 'ok' }
+  const writes = await mockChatDefault(page)
+  await page.route('**/v1/me/opencode-go', route => route.fulfill({ json: {
+    connected: true, models: ['kimi-k3'], usage: { rolling: meter, weekly: meter, monthly: meter },
+  } }))
+  await loginViaApi(page)
+  await page.goto('/settings/slots')
+  const defaults = page.getByRole('group', { name: '我的对话默认设置' })
+  await defaults.getByRole('button', { name: 'OpenCode Go（个人）' }).click()
+  const save = defaults.getByRole('button', { name: '设为我的对话默认' })
+  await expect(save).toBeDisabled()
+  await defaults.getByLabel('选择 Go 模型').selectOption('kimi-k3')
+  await save.click()
+  await expect(defaults.getByRole('status')).toContainText('已保存')
+  expect(writes).toEqual([{ executor: 'opencode-go/kimi-k3' }])
+  await page.evaluate(() => sessionStorage.setItem('roundpen.pendingPrompt.sess-seed', '检查网页'))
+  await openRuns(page, frame => { if (frame.type === 'prompt') sent.push(frame) })
+  await expect(page.getByLabel('任务描述')).toHaveValue('检查网页')
+  await expect(page.getByLabel('选择 Go 模型')).toHaveValue('kimi-k3')
+  expect(sent).toHaveLength(0)
+  await page.getByRole('button', { name: '开始 Run' }).click()
+  await expect.poll(() => sent[0]?.executor).toBe('opencode-go/kimi-k3')
+})
+
+test('OpenCode is a one-Run opt-in and keeps its executor on retry', async ({ page }) => {
+  const sent: ChatActionFrame[] = []
+  await openRuns(page, frame => { if (frame.type === 'prompt') sent.push(frame) })
+  const toggle = page.getByRole('button', { name: 'OpenCode', exact: true })
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  await toggle.click()
+  await expect(page.getByText(/请勿提交敏感信息/)).toBeVisible()
+  await expect(page.getByRole('button', { name: '按需审批' })).toHaveCount(0)
+  await page.getByLabel('任务描述').fill('修复加法')
+  await page.getByRole('button', { name: '开始 Run' }).click()
+  await expect.poll(() => sent[0]?.executor).toBe('opencode')
+  await pushChatFrame(page, { type: 'event', runId: 'oc1',
+    event: { type: 'run_started', number: 3, text: '修复加法', executor: 'opencode' } })
+  await pushChatFrame(page, { type: 'event', runId: 'oc1', event: { type: 'executor_model', text: 'deepseek-v4.1-flash-free' } })
+  await pushChatFrame(page, { type: 'event', event: { type: 'agent_message', text: '修复完成' } })
+  await pushChatFrame(page, { type: 'done', runId: 'oc1', runStatus: 'finished', stopReason: 'end_turn' })
+  await expect(page.getByText('OpenCode 免费 · deepseek-v4.1-flash-free')).toBeVisible()
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  await page.getByRole('button', { name: '更多操作' }).click()
+  page.once('dialog', dialog => dialog.accept())
+  await page.getByRole('button', { name: '重新运行' }).click()
+  await expect.poll(() => sent[1]).toMatchObject({ retryOf: 'oc1', executor: 'opencode' })
+})
+
+test('Go requires a verified personal subscription and sends only the chosen model', async ({ page }) => {
+  const sent: ChatActionFrame[] = []
+  const calls: string[] = []
+  const meter = { percent: 22, status: 'ok' }
+  await page.route('**/v1/me/opencode-go', async route => {
+    const method = route.request().method()
+    calls.push(method)
+    if (method === 'PUT') expect(route.request().postDataJSON()).toEqual({ apiKey: 'fixture-only' })
+    await route.fulfill({ json: {
+      connected: method === 'PUT', models: ['kimi-k3', 'glm-5.4'],
+      usage: method === 'PUT' ? { rolling: meter, weekly: meter, monthly: meter } : null,
+    } })
+  })
+  await openRuns(page, action => { if (action.type === 'prompt') sent.push(action) })
+  await page.getByLabel('任务描述').fill('检查加法')
+  await page.getByRole('button', { name: 'OpenCode', exact: true }).click()
+  await page.getByRole('button', { name: 'OpenCode Go', exact: true }).click()
+  const submit = page.getByRole('button', { name: '开始 Run' })
+  await expect(submit).toBeDisabled()
+  await expect(page.getByText(/Use balance/)).toBeVisible()
+  await page.getByLabel('OpenCode 个人 API Key').fill('fixture-only')
+  await page.getByRole('button', { name: '验证并绑定' }).click()
+  await expect(page.getByText(/22% · 22% · 22%/)).toBeVisible()
+  await expect(submit).toBeDisabled()
+  await page.getByLabel('选择 Go 模型').selectOption('glm-5.4')
+  await submit.click()
+  await expect.poll(() => sent[0]?.executor).toBe('opencode-go/glm-5.4')
+  expect(JSON.stringify(sent)).not.toContain('fixture-only')
+  expect(calls).toContain('GET')
+  expect(calls.filter(method => method !== 'GET')).toEqual(['PUT'])
+})
+
+test('Go limits block submission and disconnect clears the account', async ({ page }) => {
+  let disconnected = false
+  const meter = { percent: 100, status: 'rate-limited' }
+  await page.route('**/v1/me/opencode-go', async route => {
+    disconnected ||= route.request().method() === 'DELETE'
+    await route.fulfill({ json: {
+      connected: !disconnected, models: ['kimi-k3'],
+      usage: disconnected ? null : { rolling: meter, weekly: meter, monthly: meter },
+    } })
+  })
+  await openRuns(page)
+  await page.getByLabel('任务描述').fill('检查代码')
+  await page.getByRole('button', { name: 'OpenCode', exact: true }).click()
+  await page.getByRole('button', { name: 'OpenCode Go', exact: true }).click()
+  await expect(page.getByText('订阅额度已用完')).toBeVisible()
+  await expect(page.getByLabel('选择 Go 模型')).toBeDisabled()
+  await expect(page.getByRole('button', { name: '开始 Run' })).toBeDisabled()
+  page.once('dialog', dialog => dialog.accept())
+  await page.getByRole('button', { name: '断开', exact: true }).click()
+  await expect(page.getByLabel('OpenCode 个人 API Key')).toBeVisible()
+  expect(disconnected).toBeTruthy()
+})
+
+test('OpenCode continues a conversation only while selected', async ({ page }) => {
+  const sent: ChatActionFrame[] = []
+  await openRuns(page, frame => { if (frame.type === 'prompt') sent.push(frame) })
+  const toggle = page.getByRole('button', { name: 'OpenCode', exact: true })
+  await toggle.click()
+  await page.getByLabel('连续对话').check()
+  await expect(page.getByText(/最近 12 轮/)).toBeVisible()
+  await page.getByLabel('任务描述').fill('我准备去苏州')
+  await page.getByLabel('任务描述').press('Control+Enter')
+  await expect.poll(() => sent[0]).toMatchObject({ executor: 'opencode', continueChat: true })
+  await pushChatFrame(page, { type: 'event', runId: 'oc2',
+    event: { type: 'run_started', number: 3, text: '我准备去苏州', executor: 'opencode' } })
+  await pushChatFrame(page, { type: 'event', event: { type: 'agent_message', text: '可以逛园林。' } })
+  await pushChatFrame(page, { type: 'done', runId: 'oc2', runStatus: 'finished', stopReason: 'end_turn' })
+  await expect(page.getByLabel('连续对话')).toBeChecked()
+  await page.getByLabel('任务描述').fill('推荐哪家？')
+  await page.getByLabel('任务描述').press('Control+Enter')
+  await expect.poll(() => sent[1]).toMatchObject({ executor: 'opencode', continueChat: true })
+  await pushChatFrame(page, { type: 'done', runId: 'oc3', runStatus: 'finished', stopReason: 'end_turn' })
+  await toggle.click()
+  await toggle.click()
+  await expect(page.getByLabel('连续对话')).not.toBeChecked()
+})
+
+test('account background preferences are independent, explicit and reversible', async ({ page }) => {
+  let prefs = { routine: '', worker: 'opencode-go/kimi-k3' }
+  const puts: unknown[] = []
+  await page.route('**/v1/me/opencode-preferences', async route => {
+    if (route.request().method() === 'PUT') {
+      prefs = route.request().postDataJSON()
+      puts.push(prefs)
+    }
+    await route.fulfill({ json: prefs })
+  })
+  await openRuns(page)
+  await page.getByRole('button', { name: 'OpenCode', exact: true }).click()
+  await page.getByText('定时任务与后台 Agent').click()
+  const routine = page.getByRole('combobox', { name: '定时任务' })
+  const worker = page.getByRole('combobox', { name: '项目后台 Agent' })
+  await expect(routine).toHaveValue('')
+  await expect(worker).toHaveValue('opencode-go/kimi-k3')
+  await routine.selectOption('opencode')
+  expect(puts).toHaveLength(0)
+  const save = page.getByRole('button', { name: '保存后台设置' })
+  await save.click()
+  await expect(page.getByText('后台设置已保存')).toBeVisible()
+  expect(puts[0]).toEqual({ routine: 'opencode', worker: 'opencode-go/kimi-k3' })
+  await worker.selectOption('')
+  await routine.selectOption('')
+  await save.click()
+  await expect.poll(() => puts[1]).toEqual({ routine: '', worker: '' })
+})
+
+test('a writing assistant can chat with OpenCode without a project workspace', async ({ page }) => {
+  await loginViaApi(page)
+  await page.route('**/v1/assistants', route => route.fulfill({
+    json: { assistants: [{ ...agent, capabilities: { shell: false }, networkTier: 'dev_sites' }] },
+  }))
+  await page.route('**/v1/assistants/as-seed/ensure-session', r => r.fulfill({ json: { sessionId: 'sess-seed' } }))
+  await page.route('**/v1/agent-sessions/sess-seed/messages', r => r.fulfill({ json: { messages: [] } }))
+  await installChatStreamMock(page, { initialFrames: [], onAction: () => {} })
+  await page.goto('/a')
+  await page.getByRole('button', { name: 'OpenCode', exact: true }).click()
+  await expect(page.getByText(/无法读取或修改项目工作区/)).toBeVisible()
+  await page.getByLabel('连续对话').check()
+  await expect(page.locator('.run-track')).toHaveCount(0)
+})

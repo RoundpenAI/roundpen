@@ -66,6 +66,7 @@ func RegisterSession(reg *Registry, s SessionSurface) {
 		}
 		if routine {
 			RegisterRunTools(reg, s.API, s.SessionID, s.RunKey)
+			RegisterRoutineState(reg, s.API, s.SessionID)
 		}
 	}
 

@@ -669,3 +669,36 @@ func TestRunnerAnswerResolvesTicket(t *testing.T) {
 		t.Fatalf("pending tickets = %d, want 0", len(pending))
 	}
 }
+
+func TestOpenCodeEditsNeedManualApproval(t *testing.T) {
+	r, _, _, _ := permTicketRunner(t, nil)
+	r.mode = automode.ModeAll
+	client := newStreamClient(8)
+	r.clients = map[*streamClient]struct{}{client: {}}
+	req := permRequest("edit", sysagentOptions(), nil)
+	req.ToolCall.RawInput = map[string]any{"filePath": "main.go"}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	done := make(chan acp.RequestPermissionResponse, 1)
+	go func() { resp, _ := r.waitPermission(ctx, req, true); done <- resp }()
+	select {
+	case <-ctx.Done():
+		t.Fatal("no request")
+	case <-done:
+		t.Fatal("auto-approved an OpenCode change")
+	case msg := <-client.ch:
+		frame, ok := msg.(streamOut)
+		if !ok || frame.Type != "permission_request" || frame.TicketID == "" {
+			t.Fatalf("missing approval: %#v", msg)
+		}
+		r.answerPermission(frame.RequestID, "allow")
+	}
+	select {
+	case resp := <-done:
+		if resp.Outcome.Selected == nil || resp.Outcome.Selected.OptionId != "allow" {
+			t.Fatal("approval not returned")
+		}
+	case <-ctx.Done():
+		t.Fatal("approval timed out")
+	}
+}

@@ -10,6 +10,7 @@ export type AgentProvider = {
 }
 
 export type AgentSession = {
+  defaultExecutor?: string
   projectId?: string
   id: string
   userId: string
@@ -23,6 +24,7 @@ export type AgentSession = {
 }
 
 export type AgentMessageMeta = {
+  executor?: string
   type?: string
   toolId?: string
   title?: string
@@ -78,7 +80,28 @@ export type AgentBrowserStatus = {
   takeover: boolean
 }
 
+export type OpenCodePreferences = { routine: string; worker: string }
+
+export type OpenCodeAccount = {
+  connected: boolean
+  usage: Record<'rolling' | 'weekly' | 'monthly', { status: string; percent: number }> | null
+  models: string[]
+}
+
 export const agents = {
+  openCodeChat: (executor?: string, signal?: AbortSignal) =>
+    api<{ executor: string }>('/v1/me/opencode-chat', {
+      method: executor === undefined ? 'GET' : 'PUT', signal,
+      body: executor === undefined ? undefined : JSON.stringify({ executor }),
+    }),
+  openCodePreferences: (preferences?: OpenCodePreferences, signal?: AbortSignal) =>
+    api<OpenCodePreferences>('/v1/me/opencode-preferences', {
+      method: preferences ? 'PUT' : 'GET', signal, body: preferences && JSON.stringify(preferences),
+    }),
+  openCodeGo: (method: 'GET' | 'PUT' | 'DELETE', apiKey?: string, signal?: AbortSignal) =>
+    api<OpenCodeAccount>('/v1/me/opencode-go', {
+      method, signal, body: method === 'PUT' ? JSON.stringify({ apiKey }) : undefined,
+    }),
   list: () => api<{ agents: AgentProvider[] }>('/v1/agents'),
   sessions: () => api<{ sessions: AgentSession[] }>('/v1/agent-sessions'),
   createSession: (body: {

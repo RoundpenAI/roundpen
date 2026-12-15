@@ -825,6 +825,23 @@ CREATE UNIQUE INDEX IF NOT EXISTS routine_runs_one_open_idx
     WHERE status IN ('queued', 'running', 'waiting_user');
 
 
+-- Account owner explicitly opts each class of unattended jobs in.
+CREATE TABLE IF NOT EXISTS user_opencode_preferences (
+    user_id TEXT PRIMARY KEY REFERENCES users (username) ON DELETE CASCADE,
+    routine TEXT NOT NULL DEFAULT '',
+    worker TEXT NOT NULL DEFAULT ''
+);
+
+-- Keep the web chat default independent of background choices and of the
+-- administrator's shared model gateway. Empty means the configured assistant.
+ALTER TABLE user_opencode_preferences ADD COLUMN IF NOT EXISTS chat TEXT NOT NULL DEFAULT '';
+
+-- Personal OpenCode Go keys are sealed with the installation secret.
+CREATE TABLE IF NOT EXISTS user_opencode_go (
+    user_id TEXT PRIMARY KEY REFERENCES users (username) ON DELETE CASCADE,
+    api_key TEXT NOT NULL CHECK (api_key LIKE 'enc:v1:%')
+);
+
 -- Per-user Google OAuth clients and connector grants (Gmail + Calendar read-only).
 CREATE TABLE IF NOT EXISTS user_google_oauth_clients (
     user_id       TEXT PRIMARY KEY REFERENCES users (username) ON DELETE CASCADE,

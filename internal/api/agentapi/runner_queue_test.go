@@ -220,3 +220,57 @@ func TestRunnerClearDropsQueuedPrompts(t *testing.T) {
 		t.Fatalf("only persisted steer row should be cancelled: %+v", rows)
 	}
 }
+
+func TestOpenCodeRetryKeepsOriginalExecutor(t *testing.T) {
+	r, store := queueTestRunner(t, "")
+	const executor = "opencode-go/kimi-k3"
+	original, err := r.beginTrackedRun(t.Context(), "hello", "", "", map[string]string{"executor": executor})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.cancelTurn()
+	if r.openCodeCtx.Err() != context.Canceled {
+		t.Fatal("OpenCode context still active")
+	}
+	r.finishTrackedRun(t.Context(), "cancelled", "cancelled")
+	if r.openCodeCtx != nil {
+		t.Fatal("context leaked to the next Run")
+	}
+	prior, err := store.GetRun(t.Context(), r.actor.Username, original.ID)
+	if err != nil || prior.Executor != executor {
+		t.Fatal("executor not saved", err)
+	}
+	retry, err := r.beginTrackedRun(t.Context(), "different", "", original.ID, map[string]string{"executor": "opencode"})
+	if err != nil || retry.Executor != executor || retry.Prompt != "hello" || r.openCodeCtx == nil {
+		t.Fatal("retry was re-routed", err)
+	}
+	r.finishTrackedRun(t.Context(), "cancelled", "cancelled")
+}
+
+func TestOpenCodeHistoryPersistsOnlyOptedInDialogue(t *testing.T) {
+	r, store := queueTestRunner(t, "")
+	ctx := t.Context()
+	meta := map[string]any{"executor": "opencode", "continueChat": true}
+	if _, err := r.beginTrackedRun(ctx, "问一", "", "", meta); err != nil {
+		t.Fatal(err)
+	}
+	r.persist(agentsession.RoleTool, "private", nil)
+	r.persist(agentsession.RoleAssistant, "答一", nil)
+	r.finishTrackedRun(ctx, "finished", "end_turn")
+	run, err := r.beginTrackedRun(ctx, "问二", "", "", meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := store.ListRecentMessages(ctx, r.session.ID, 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := agentsession.OpenCodeHistory(rows, run.ID, "opencode", "")
+	if !strings.Contains(got, "问一") || !strings.Contains(got, "答一") || strings.Contains(got, "private") || strings.Contains(got, "问二") {
+		t.Fatal("unexpected replay", got)
+	}
+	if ordinary := agentsession.AssistantHistory(rows); len(ordinary) != 0 {
+		t.Fatal("OpenCode turns in system assistant history")
+	}
+	r.finishTrackedRun(ctx, "finished", "end_turn")
+}

@@ -1,0 +1,81 @@
+import { useEffect, useState } from 'react'
+import { Button } from '@douyinfe/semi-ui-19'
+import { agents } from '../api'
+import { useT } from '../i18n'
+import { GoAccount } from './OpenCodePanel'
+
+type Props = { suggestFree?: boolean; onSaved?: (executor: string) => void }
+
+// The guest client runs in the user's agent. It is never an API gateway
+// credential, even when the picker is opened from the administrator's page.
+export function OpenCodeChatSettings({ suggestFree, onSaved }: Props) {
+  const t = useT()
+  const [saved, setSaved] = useState<string>()
+  const [choice, setChoice] = useState<string>()
+  const [saving, setSaving] = useState(false)
+  const [notice, setNotice] = useState('')
+  const [error, setError] = useState('')
+  useEffect(() => {
+    const controller = new AbortController()
+    agents.openCodeChat(undefined, controller.signal)
+      .then(({ executor }) => setSaved(executor))
+      .catch(err => { if (!controller.signal.aborted) setError(err.message) })
+    return () => controller.abort()
+  }, [])
+
+  const executor = choice ?? (suggestFree ? 'opencode' : saved ?? '')
+  const go = executor.startsWith('opencode-go/')
+  const change = (value: string) => {
+    setChoice(value)
+    setError('')
+    setNotice('')
+  }
+  const save = async () => {
+    setSaving(true)
+    setError('')
+    try {
+      const result = await agents.openCodeChat(executor)
+      setSaved(result.executor)
+      setNotice(t('settings.saved'))
+      onSaved?.(result.executor)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('settings.saveFailed'))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="settings-slot" role="group" aria-label={t('settings.ocChat')}>
+      {!suggestFree && <strong>{t('settings.ocChat')}</strong>}
+      <span className="settings-account">{t('settings.ocScope')}</span>
+      {saved === undefined ? !error && <span role="status">{t('settings.loading')}</span> : <>
+        <div>
+          {t('settings.ocCurrent')} · <strong>{!saved ? t('run.ocDefault') : saved === 'opencode'
+            ? t('run.openCode') : 'OpenCode Go · ' + saved.split('/')[1]}</strong>
+        </div>
+        <div className="settings-actions">
+          {['', 'opencode', 'opencode-go/'].map(value => {
+            const active = value === 'opencode-go/' ? go : value === executor
+            return <Button key={value} aria-pressed={active} disabled={saving}
+              theme={active ? 'light' : 'borderless'} type={active ? 'primary' : 'tertiary'}
+              onClick={() => change(value === 'opencode-go/' && saved.startsWith(value) ? saved : value)}>
+              {!value ? t('run.ocDefault') : value === 'opencode' ? t('run.openCode') : t('settings.ocPersonalGo')}
+            </Button>
+          })}
+        </div>
+        {go && <GoAccount executor={executor} change={change} />}
+        {executor && <>
+          <span>{t(go ? 'run.ocBilling' : 'settings.ocGuest')}</span>
+          <span className="settings-account">{t('run.openCodeHint')}</span>
+        </>}
+        <div className="settings-actions">
+          <Button theme="solid" loading={saving} disabled={saving || saved === executor || executor === 'opencode-go/'}
+            onClick={save}>{t('settings.ocSaveChat')}</Button>
+          {notice && <span role="status" className="settings-status">{notice}</span>}
+        </div>
+      </>}
+      {error && <span role="alert" className="settings-failure">{error}</span>}
+    </div>
+  )
+}

@@ -2,6 +2,7 @@ package routine
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -241,4 +242,39 @@ func TestRunner_RejectFailsAndSummarizes(t *testing.T) {
 	if err != nil || len(msgs) != 1 || !strings.Contains(msgs[0].Content, "先别付") {
 		t.Fatalf("primary summary = %+v err=%v", msgs, err)
 	}
+}
+
+func TestExternalFailureDoesNotFallBackToPlatform(t *testing.T) {
+	st := newTestStore(t)
+	ctx := t.Context()
+	const owner = "routine-external"
+	insertUser(t, st, owner)
+	insertAssistant(t, st, "asst-external", owner)
+	task, err := st.Create(ctx, owner, CreateInput{AssigneeAssistantID: "asst-external", Title: "external", Autonomy: AutonomyRead, Cron: "0 8 * * 1", Timezone: "UTC"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.ExecContext(ctx, `UPDATE routines SET next_run_at=$2 WHERE id=$1`, task.ID, time.Now().Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	claims, err := st.ClaimDue(ctx, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec := &fakeExec{store: st, user: owner}
+	called := false
+	r := &Runner{Store: st, Users: oneUser{u: &storage.User{Username: owner}}, Assistants: &assistant.Store{DB: st.DB}, Envs: readyEnv{}, Starter: exec, ACP: exec,
+		External: func(_ context.Context, user *storage.User, c Claim, sid, text string) (bool, error) {
+			called = user.Username == owner && c.Routine.ID == task.ID && sid == c.Run.SessionID && strings.Contains(text, "FinishRun")
+			return false, errors.New("personal executor unavailable")
+		}}
+	for _, c := range claims {
+		if c.Routine.ID == task.ID {
+			r.execute(ctx, c)
+		}
+	}
+	if !called {
+		t.Fatal("missing scheduled owner/session binding")
+	}
+	waitRun(t, st, owner, task.Key, RunFailed)
 }

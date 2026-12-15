@@ -289,3 +289,16 @@ func TestProjectHistorySkipsCancelledRows(t *testing.T) {
 		t.Fatalf("cancelled row leaked into the restore preamble: %q", out)
 	}
 }
+
+func TestExternalRunNotReplayed(t *testing.T) {
+	rows := []*agentsession.Message{
+		{Role: agentsession.RoleUser, RunID: "a", Content: "private task", Meta: json.RawMessage(`{"executor":"opencode-go/kimi-k3"}`)},
+		{Role: agentsession.RoleTool, RunID: "a", Content: "private code"},
+		{Role: agentsession.RoleAssistant, RunID: "a", Content: "private reply"},
+		{Role: agentsession.RoleUser, RunID: "b", Content: "regular task"},
+	}
+	got := projectHistory(rows)
+	if len(got) != 1 || got[0].Content != "regular task" {
+		t.Fatalf("unexpected replay: %#v", got)
+	}
+}

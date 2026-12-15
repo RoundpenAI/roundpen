@@ -80,6 +80,28 @@ func AfterLastClear(rows []*Message) []*Message {
 	return rows
 }
 
+// AssistantHistory keeps one-shot external Runs out of model replay and
+// permission classification. A window starting in the middle of a Run has
+// no user row identifying its executor, so skip that partial turn as well.
+func AssistantHistory(rows []*Message) []*Message {
+	rows = AfterLastClear(rows)
+	out := make([]*Message, 0, len(rows))
+	ordinary := map[string]bool{"": true}
+	for _, m := range rows {
+		if m == nil {
+			continue
+		}
+		if m.Role == RoleUser && m.RunID != "" {
+			var meta struct{ Executor string }
+			ordinary[m.RunID] = len(m.Meta) == 0 || (json.Unmarshal(m.Meta, &meta) == nil && meta.Executor == "")
+		}
+		if ordinary[m.RunID] {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
 func metaTypeOf(raw json.RawMessage) string {
 	if len(raw) == 0 {
 		return ""
