@@ -9,6 +9,7 @@ export type ChatActionFrame = {
   clientMsgId?: string
   repository?: string
   retryOf?: string
+  executor?: string
   enabled?: boolean
 }
 

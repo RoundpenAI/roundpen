@@ -238,6 +238,9 @@ type StartOpts struct {
 	AssistantID string
 	Routine     RoutineStart
 	Project     ProjectStart
+	// A one-shot provider must confirm its configured model before any prompt.
+	expectedModel string
+	stdinPrelude  string // delivered before ACP, never put user secrets in command arguments
 }
 
 func (opts StartOpts) useJobSlot() bool {
@@ -439,10 +442,14 @@ func (m *Manager) Start(ctx context.Context, sessionID, sandboxID string, provid
 		stdinR, stdinW := io.Pipe()
 		stdoutR, stdoutW := io.Pipe()
 		runtimeGen = m.nextGen.Add(1)
+		var input io.Reader = stdinR
+		if opts.stdinPrelude != "" {
+			input = io.MultiReader(strings.NewReader(opts.stdinPrelude), stdinR)
+		}
 		go func(gen uint64) {
 			err := m.sandboxes.AttachExec(runCtx, sandboxID, sandbox.AttachExecOpts{
 				Cmd: cmd, WorkDir: "/workspace",
-			}, stdinR, stdoutW, io.Discard)
+			}, input, stdoutW, io.Discard)
 			_ = stdinR.Close()
 			_ = stdoutW.Close()
 			if err != nil && runCtx.Err() == nil {
@@ -502,6 +509,19 @@ func (m *Manager) Start(ctx context.Context, sessionID, sandboxID string, provid
 		return nil, fmt.Errorf("acp new session: %w", err)
 	}
 
+	if opts.expectedModel != "" {
+		confirmed := false
+		for _, o := range sess.ConfigOptions {
+			if o.Select != nil && o.Select.Id == "model" {
+				confirmed = string(o.Select.CurrentValue) == opts.expectedModel
+				break
+			}
+		}
+		if !confirmed {
+			cancel()
+			return nil, errors.New("ACP session did not confirm the required model")
+		}
+	}
 	rt := &Runtime{
 		SessionID:   sessionID,
 		SandboxID:   sandboxID,

@@ -23,4 +23,4 @@ service_port          = 9527
 checkport             = true
 ctl_stop              = true
 disable_authorization_path = false
-changelog             = 2.6.2：Git Run 的前后台命令默认在所选仓库执行，能直接使用仓库已准备好的 Node.js 等工具。输入框用一行显示仓库和开发环境状态。
+changelog             = 2.6.3：新建 Run 时可选 OpenCode 免费模型或绑定个人 Go 订阅，查看用量并选择模型。支持审批文件修改和查看 Git 差异，默认助手保持不变。

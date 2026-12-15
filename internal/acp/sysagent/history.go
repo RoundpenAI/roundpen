@@ -95,7 +95,7 @@ func endsWithUser(msgs []chatMessage, userText string) bool {
 func projectHistory(rows []*agentsession.Message) []chatMessage {
 	// /clear appends a marker row; everything at or before it is hidden from
 	// the model while the transcript keeps it.
-	rows = agentsession.AfterLastClear(rows)
+	rows = agentsession.AssistantHistory(rows)
 	var out []chatMessage
 	var pending []*agentsession.Message
 	flushTools := func() {
@@ -135,9 +135,6 @@ func projectHistory(rows []*agentsession.Message) []chatMessage {
 	}
 
 	for _, m := range rows {
-		if m == nil {
-			continue
-		}
 		if agentsession.IsCancelled(m) {
 			continue
 		}

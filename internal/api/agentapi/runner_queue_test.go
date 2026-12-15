@@ -220,3 +220,29 @@ func TestRunnerClearDropsQueuedPrompts(t *testing.T) {
 		t.Fatalf("only persisted steer row should be cancelled: %+v", rows)
 	}
 }
+
+func TestOpenCodeRetryKeepsOriginalExecutor(t *testing.T) {
+	r, store := queueTestRunner(t, "")
+	const executor = "opencode-go/kimi-k3"
+	original, err := r.beginTrackedRun(t.Context(), "hello", "", "", map[string]string{"executor": executor})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.cancelTurn()
+	if r.openCodeCtx.Err() != context.Canceled {
+		t.Fatal("OpenCode context still active")
+	}
+	r.finishTrackedRun(t.Context(), "cancelled", "cancelled")
+	if r.openCodeCtx != nil {
+		t.Fatal("context leaked to the next Run")
+	}
+	prior, err := store.GetRun(t.Context(), r.actor.Username, original.ID)
+	if err != nil || prior.Executor != executor {
+		t.Fatal("executor not saved", err)
+	}
+	retry, err := r.beginTrackedRun(t.Context(), "different", "", original.ID, map[string]string{"executor": "opencode"})
+	if err != nil || retry.Executor != executor || retry.Prompt != "hello" || r.openCodeCtx == nil {
+		t.Fatal("retry was re-routed", err)
+	}
+	r.finishTrackedRun(t.Context(), "cancelled", "cancelled")
+}

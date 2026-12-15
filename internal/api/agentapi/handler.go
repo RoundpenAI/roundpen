@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	"github.com/RoundpenAI/roundpen/internal/acp/manager"
+	"github.com/RoundpenAI/roundpen/internal/acp/opencode"
 	"github.com/RoundpenAI/roundpen/internal/acp/providers"
 	"github.com/RoundpenAI/roundpen/internal/agentenv"
 	"github.com/RoundpenAI/roundpen/internal/agentsession"
@@ -36,6 +37,7 @@ type Handler struct {
 	Log         *slog.Logger
 	Store       *agentsession.Store
 	ACP         *manager.Manager
+	OpenCode    *opencode.Accounts
 	Provisioner *agentenv.Provisioner
 	Sandboxes   sandbox.Manager
 	LLMGW       *llmgw.Gateway
@@ -95,6 +97,9 @@ type SessionProjectResolver interface {
 // Mount registers routes.
 func (h *Handler) Mount(mux *http.ServeMux) {
 	h.mountRuns(mux)
+	for _, method := range []string{"GET", "PUT", "DELETE"} {
+		mux.HandleFunc(method+" /v1/me/opencode-go", h.openCodeGo)
+	}
 	mux.HandleFunc("GET /v1/agents", h.listAgents)
 	mux.HandleFunc("GET /v1/agent-sessions", h.listSessions)
 	mux.HandleFunc("POST /v1/agent-sessions", h.createSession)

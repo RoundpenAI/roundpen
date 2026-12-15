@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/RoundpenAI/roundpen/internal/acp/opencode"
 	"github.com/RoundpenAI/roundpen/internal/acp/sysagent"
 	"github.com/RoundpenAI/roundpen/internal/agentsession"
 	"github.com/RoundpenAI/roundpen/internal/api/auth"
@@ -289,6 +290,7 @@ func main() {
 	}
 
 	agentHandler, ticketStore, provisioner := newAgentAPI(cfg, db, logger, agentStore, assistantStore, mgr, gw, browserHub, envSvc, acpMgr, autoEvaluator, publicURL, proxyForUser, userVKey, itemsCat, pushSvc)
+	agentHandler.OpenCode = &opencode.Accounts{DB: db.SQL, Box: secretBox}
 
 	// A pending assist ticket is only actionable while the process that raised
 	// its permission request still holds the wait; nothing survives a restart,

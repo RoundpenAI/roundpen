@@ -229,7 +229,7 @@ func (r *runner) requestClear() {
 		if len(dropped) > 0 {
 			r.broadcast(r.queueFrame())
 		}
-		_ = r.acp.Cancel(r.ctx, r.session.ID)
+		r.cancelTurn()
 		return
 	}
 	go r.reset()

@@ -23,6 +23,7 @@ export type AgentSession = {
 }
 
 export type AgentMessageMeta = {
+  executor?: string
   type?: string
   toolId?: string
   title?: string
@@ -78,7 +79,17 @@ export type AgentBrowserStatus = {
   takeover: boolean
 }
 
+export type OpenCodeAccount = {
+  connected: boolean
+  usage: Record<'rolling' | 'weekly' | 'monthly', { status: string; percent: number }> | null
+  models: string[]
+}
+
 export const agents = {
+  openCodeGo: (method: 'GET' | 'PUT' | 'DELETE', apiKey?: string, signal?: AbortSignal) =>
+    api<OpenCodeAccount>('/v1/me/opencode-go', {
+      method, signal, body: method === 'PUT' ? JSON.stringify({ apiKey }) : undefined,
+    }),
   list: () => api<{ agents: AgentProvider[] }>('/v1/agents'),
   sessions: () => api<{ sessions: AgentSession[] }>('/v1/agent-sessions'),
   createSession: (body: {

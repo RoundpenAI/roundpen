@@ -36,6 +36,15 @@ Direct access on port `9527` uses a separate `admin` account. The generated init
 3. **Prepare the tools you need.** Open **Development environment** to inspect requirements, source files and available space. Select the relevant folders and click **Prepare selected**. Minimal images prompt for a one-time setup. Skip this step for a code review.
 4. **Run and review.** Click **Start run**. Review the answer, command output and Git diff. The diff includes new, unignored files. Avoid concurrent edits to the repository during a Run. You can confirm a local branch commit and draft a pull request. You control when to push or publish it.
 
+### Run a task with OpenCode
+
+Choose an assistant with Shell and network access to developer sites or higher. Click **OpenCode** in the composer. Use **Git** to select a checkout if needed. The first launch can take a few minutes. Each Run starts a fresh ACP session. OpenCode and the model provider receive the task and code read. Keep sensitive data out. Edits require individual approval. Shell commands are disabled.
+
+- **OpenCode Free** needs no key. Roundpen checks the CLI catalog and stops if no eligible zero-cost model is available.
+- **OpenCode Go** uses your personal [OpenCode Console](https://opencode.ai/console) API key. Verify your key, check five-hour, weekly and monthly usage, then pick a model. Keys are encrypted per user. Disconnect to remove yours. Roundpen blocks a new Run if a limit is already reached. Disable [Use balance](https://opencode.ai/docs/console/go/#usage-beyond-limits) in OpenCode to prevent overage charges during a Run.
+
+The next new Run uses the default assistant. Retrying preserves the original executor and Go model. OpenCode transcripts remain in Run history and are excluded from default assistant context and project summaries.
+
 ### On-demand development environments
 
 | Tools | Common inputs |

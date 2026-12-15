@@ -27,6 +27,7 @@ function Session({ id }: { id: string }) {
   const [params, setParams] = useSearchParams()
   const drafts = useRunDrafts()
   const [draft, setDraft] = useState(() => drafts.get(id))
+  const [openCode, setOpenCode] = useState('')
   const [choice, setRepository] = useState<string | null | undefined>()
   const [project, setProject] = useState<Project>()
   const [projectError, setProjectError] = useState(false)
@@ -35,6 +36,7 @@ function Session({ id }: { id: string }) {
     if (!options.retryOf) {
       setDraft(prev => [text, prev].filter(Boolean).join('\n'))
       setRepository(options.repository ?? null)
+      setOpenCode(options.executor?.startsWith('opencode-go/') ? 'opencode-go/' : options.executor || '')
     }
     setParams({}, { replace: true })
   })
@@ -94,7 +96,8 @@ function Session({ id }: { id: string }) {
   }, [drafts, id, session, location.pathname, location.search])
 
   const submit = (text: string, replace = false) => {
-    live.submit(text, { repository: repository?.trim() })
+    live.submit(text, { repository: repository?.trim(), executor: openCode || undefined })
+    setOpenCode('')
     setDraft('')
     setRepository(undefined)
     setParams({ run: String((current?.number ?? 0) + 1) }, { replace })
@@ -135,18 +138,29 @@ function Session({ id }: { id: string }) {
     scroller.current?.parentElement?.querySelector('textarea')?.focus()
   }
   const retry = () => {
-    if (!run?.request.runId || busy || queued || !window.confirm(t('run.retryConfirm'))) return
-    live.submit(runPrompt(run.request), { repository: run.request.repository, retryOf: run.request.runId })
+    if (!run?.request.runId || busy || queued) return
+    const executor = run.request.meta?.executor
+    const confirmKey = executor?.startsWith('opencode-go/') ? 'run.ocRetry' : executor ? 'run.openCodeRetry' : 'run.retryConfirm'
+    if (!window.confirm(t(confirmKey))) return
+    live.submit(runPrompt(run.request), { repository: run.request.repository, retryOf: run.request.runId, executor })
     setParams({ run: String((current?.number ?? 0) + 1) })
   }
   const composer = (
     <RunComposer project={project} assistantId={assistant?.id} sessionId={id} draft={draft} change={setDraft} submit={submit} repository={repository} setRepository={setRepository}
+      showOpenCode={session?.providerId === 'sysadmin' && !!assistant?.capabilities?.shell && assistant.networkTier !== 'none'}
+      openCode={busy || queued ? current?.request.meta?.executor || '' : openCode} setOpenCode={setOpenCode}
       connected={wsOpen} auto={live.autoMode} toggleAuto={live.toggleAuto}
       busy={busy} queued={queued} shell={assistant?.capabilities?.shell}
       runs={run ? undefined : runs}
       cancel={() => {
         const unsent = live.cancel()
-        if (unsent) { setRepository(current?.request.repository ?? null); fill(unsent); setParams({}, { replace: true }) }
+        if (unsent) {
+          const executor = current?.request.meta?.executor
+          setOpenCode(executor?.startsWith('opencode-go/') ? 'opencode-go/' : executor || '')
+          setRepository(current?.request.repository ?? null)
+          fill(unsent)
+          setParams({}, { replace: true })
+        }
       }} />
   )
   const connection = wsStatusLabel(live.wsStatus, live.wsDetail)

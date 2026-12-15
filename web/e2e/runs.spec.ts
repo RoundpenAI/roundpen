@@ -593,3 +593,82 @@ test('offline toolchains allow cached projects and keep blocked projects out of 
   await expect(panel.getByLabel('ml')).toBeChecked()
   await expect(panel.getByRole('button', { name: '准备所选环境' })).toBeEnabled()
 })
+
+test('OpenCode is a one-Run opt-in and keeps its executor on retry', async ({ page }) => {
+  const sent: ChatActionFrame[] = []
+  await openRuns(page, frame => { if (frame.type === 'prompt') sent.push(frame) })
+  const toggle = page.getByRole('button', { name: 'OpenCode', exact: true })
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  await toggle.click()
+  await expect(page.getByText(/请勿提交敏感信息/)).toBeVisible()
+  await expect(page.getByRole('button', { name: '按需审批' })).toHaveCount(0)
+  await page.getByLabel('任务描述').fill('修复加法')
+  await page.getByRole('button', { name: '开始 Run' }).click()
+  await expect.poll(() => sent[0]?.executor).toBe('opencode')
+  await pushChatFrame(page, { type: 'event', runId: 'oc1',
+    event: { type: 'run_started', number: 3, text: '修复加法', executor: 'opencode' } })
+  await pushChatFrame(page, { type: 'event', runId: 'oc1', event: { type: 'executor_model', text: 'deepseek-v4.1-flash-free' } })
+  await pushChatFrame(page, { type: 'event', event: { type: 'agent_message', text: '修复完成' } })
+  await pushChatFrame(page, { type: 'done', runId: 'oc1', runStatus: 'finished', stopReason: 'end_turn' })
+  await expect(page.getByText('OpenCode 免费 · deepseek-v4.1-flash-free')).toBeVisible()
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  await page.getByRole('button', { name: '更多操作' }).click()
+  page.once('dialog', dialog => dialog.accept())
+  await page.getByRole('button', { name: '重新运行' }).click()
+  await expect.poll(() => sent[1]).toMatchObject({ retryOf: 'oc1', executor: 'opencode' })
+})
+
+test('Go requires a verified personal subscription and sends only the chosen model', async ({ page }) => {
+  const sent: ChatActionFrame[] = []
+  const calls: string[] = []
+  const meter = { percent: 22, status: 'ok' }
+  await page.route('**/v1/me/opencode-go', async route => {
+    const method = route.request().method()
+    calls.push(method)
+    if (method === 'PUT') expect(route.request().postDataJSON()).toEqual({ apiKey: 'fixture-only' })
+    await route.fulfill({ json: {
+      connected: method === 'PUT', models: ['kimi-k3', 'glm-5.4'],
+      usage: method === 'PUT' ? { rolling: meter, weekly: meter, monthly: meter } : null,
+    } })
+  })
+  await openRuns(page, action => { if (action.type === 'prompt') sent.push(action) })
+  await page.getByLabel('任务描述').fill('检查加法')
+  await page.getByRole('button', { name: 'OpenCode', exact: true }).click()
+  await page.getByRole('button', { name: 'OpenCode Go', exact: true }).click()
+  const submit = page.getByRole('button', { name: '开始 Run' })
+  await expect(submit).toBeDisabled()
+  await expect(page.getByText(/Use balance/)).toBeVisible()
+  await page.getByLabel('OpenCode 个人 API Key').fill('fixture-only')
+  await page.getByRole('button', { name: '验证并绑定' }).click()
+  await expect(page.getByText(/22% · 22% · 22%/)).toBeVisible()
+  await expect(submit).toBeDisabled()
+  await page.getByLabel('选择 Go 模型').selectOption('glm-5.4')
+  await submit.click()
+  await expect.poll(() => sent[0]?.executor).toBe('opencode-go/glm-5.4')
+  expect(JSON.stringify(sent)).not.toContain('fixture-only')
+  expect(calls).toContain('GET')
+  expect(calls.filter(method => method !== 'GET')).toEqual(['PUT'])
+})
+
+test('Go limits block submission and disconnect clears the account', async ({ page }) => {
+  let disconnected = false
+  const meter = { percent: 100, status: 'rate-limited' }
+  await page.route('**/v1/me/opencode-go', async route => {
+    disconnected ||= route.request().method() === 'DELETE'
+    await route.fulfill({ json: {
+      connected: !disconnected, models: ['kimi-k3'],
+      usage: disconnected ? null : { rolling: meter, weekly: meter, monthly: meter },
+    } })
+  })
+  await openRuns(page)
+  await page.getByLabel('任务描述').fill('检查代码')
+  await page.getByRole('button', { name: 'OpenCode', exact: true }).click()
+  await page.getByRole('button', { name: 'OpenCode Go', exact: true }).click()
+  await expect(page.getByText('订阅额度已用完')).toBeVisible()
+  await expect(page.getByLabel('选择 Go 模型')).toBeDisabled()
+  await expect(page.getByRole('button', { name: '开始 Run' })).toBeDisabled()
+  page.once('dialog', dialog => dialog.accept())
+  await page.getByRole('button', { name: '断开', exact: true }).click()
+  await expect(page.getByLabel('OpenCode 个人 API Key')).toBeVisible()
+  expect(disconnected).toBeTruthy()
+})

@@ -33,6 +33,7 @@ type Run struct {
 	AssistantName string     `json:"assistantName"`
 	Number        int        `json:"number"`
 	Prompt        string     `json:"prompt"`
+	Executor      string     `json:"executor,omitempty"`
 	Display       string     `json:"display,omitempty"`
 	Status        string     `json:"status"`
 	RetryOf       string     `json:"retryOf,omitempty"`
@@ -114,8 +115,8 @@ func (s *Store) BeginRun(ctx context.Context, sess *Session, prompt, repo, retry
 	// Publish the display text atomically with the expanded prompt. A session
 	// reloading during startup must never briefly show the skill instructions.
 	if err = tx.QueryRowContext(ctx, `INSERT INTO agent_messages (id,session_id,role,content,meta,created_at,run_id)
- VALUES ($1,$2,'user',$3,$4,$5,$1) RETURNING COALESCE(meta->>'display','')`,
-		run.ID, sess.ID, prompt, raw, run.StartedAt).Scan(&run.Display); err != nil {
+ VALUES ($1,$2,'user',$3,$4,$5,$1) RETURNING COALESCE(meta->>'display',''),COALESCE(meta->>'executor','')`,
+		run.ID, sess.ID, prompt, raw, run.StartedAt).Scan(&run.Display, &run.Executor); err != nil {
 		return nil, err
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE agent_sessions SET updated_at=$2 WHERE id=$1`, sess.ID, run.StartedAt); err != nil {
@@ -187,7 +188,7 @@ $backfill$`)
 	return err
 }
 
-const runQuery = `SELECT r.id,r.session_id,COALESCE(s.assistant_id,''),COALESCE(a.name,''),r.ordinal,m.content,COALESCE(m.meta->>'display',''),
+const runQuery = `SELECT r.id,r.session_id,COALESCE(s.assistant_id,''),COALESCE(a.name,''),r.ordinal,m.content,COALESCE(m.meta->>'display',''),COALESCE(m.meta->>'executor',''),
  r.status,COALESCE(r.retry_of,''),r.repository,r.git,COALESCE(octet_length(r.patch),0),r.started_at,r.finished_at,
  coalesce(parent.key,p.key,''),coalesce(parent.name,p.name,''),r.project_detached
  FROM agent_runs r JOIN agent_sessions s ON s.id=r.session_id
@@ -199,7 +200,7 @@ const runQuery = `SELECT r.id,r.session_id,COALESCE(s.assistant_id,''),COALESCE(
 func scanRun(row interface{ Scan(...any) error }) (*Run, error) {
 	var r Run
 	var raw []byte
-	if err := row.Scan(&r.ID, &r.SessionID, &r.AssistantID, &r.AssistantName, &r.Number, &r.Prompt, &r.Display, &r.Status, &r.RetryOf, &r.Repository, &raw, &r.PatchBytes, &r.StartedAt, &r.FinishedAt, &r.ProjectKey, &r.ProjectName, &r.ProjectDetached); err != nil {
+	if err := row.Scan(&r.ID, &r.SessionID, &r.AssistantID, &r.AssistantName, &r.Number, &r.Prompt, &r.Display, &r.Executor, &r.Status, &r.RetryOf, &r.Repository, &raw, &r.PatchBytes, &r.StartedAt, &r.FinishedAt, &r.ProjectKey, &r.ProjectName, &r.ProjectDetached); err != nil {
 		return nil, err
 	}
 	return &r, json.Unmarshal(raw, &r.Git)
@@ -309,6 +310,7 @@ func (s *Store) ProjectNotes(ctx context.Context, owner, pid, excludeSession str
       AND content<>'(no response)' ORDER BY created_at DESC LIMIT 1) a ON true
     WHERE s.user_id=$1 AND (p.id=$2 OR ($3='' AND p.parent_id=$2)) AND s.id<>$3 AND r.finished_at IS NOT NULL
       AND ($3='' OR r.repository='' OR r.repository=p.repo_path)
+      AND coalesce(m.meta->>'executor','')=''
       AND NOT EXISTS (SELECT FROM agent_messages c WHERE c.session_id=s.id AND c.role='event'
         AND c.meta->>'type'='clear' AND c.created_at>=r.started_at)
     ORDER BY r.started_at DESC,r.id DESC LIMIT 5`, owner, pid, excludeSession)

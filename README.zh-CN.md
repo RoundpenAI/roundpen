@@ -36,6 +36,15 @@ docker compose exec roundpend cat /data/bootstrap-admin-credentials.txt
 3. **准备工具。** 打开 **开发环境** 查看各目录的版本要求、依据文件和可用空间。勾选需要的目录，点击 **准备所选环境**。精简镜像首次使用会提示下载检测工具。读代码、做评审时可跳过。
 4. **运行和复核。** 点击 **开始 Run**。结束后查看回答、命令结果和 Git 差异。差异包含本次产生且未被忽略的新文件，运行时请避免并发修改同一仓库。确认后可在本地分支提交并准备 PR 文案，推送与发布由你决定。
 
+### 用 OpenCode 执行单次 Run
+
+选择已启用 Shell、网络权限为「开发站点」或更高的助手，在输入框点击 **OpenCode**。可以先用 **Git** 指定仓库。首次启动可能需要几分钟。每次运行都创建新的 ACP 会话，任务和读取的代码会发给 OpenCode 及模型提供方。请勿提交敏感信息。修改文件需要逐次确认，暂不执行终端命令。
+
+- **OpenCode 免费** 无需密钥。Roundpen 从 CLI 的模型目录校验价格和可用性，免费模型不可用时停止。
+- **OpenCode Go** 使用 [OpenCode Console](https://opencode.ai/console) 的个人 API Key。验证后，选择模型并查看 5 小时、周、月用量。密钥按用户加密保存，点击「断开」可删除。运行前额度已用尽时会停止。若要避免运行中超额扣款，请在 OpenCode 关闭 [Use balance](https://opencode.ai/docs/console/go/#usage-beyond-limits)。
+
+下一次新建 Run 恢复默认助手。重新运行会沿用原执行方式和 Go 模型。OpenCode 的记录在 Runs 中可见，不自动加入默认助手上下文和项目摘要。
+
 ### 按需准备开发环境
 
 | 工具 | 常用判断依据 |

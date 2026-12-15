@@ -117,7 +117,9 @@ export function RunDetail({ run, latest, assistantName, fill, shell, retry, stor
       <section className="run-answer">
         <div className="run-byline">
           <img src={publicAsset('favicon.svg')} width="20" height="20" alt="" />
-          <strong className="rp-truncate">{assistantName || stored?.assistantName || 'Roundpen'}</strong>
+          <strong className="rp-truncate">{run.request.meta?.executor
+            ? [run.request.meta.executor === 'opencode' ? t('run.openCode') : 'OpenCode Go', run.model || run.request.meta.executor.split('/')[1]].filter(Boolean).join(' · ')
+            : assistantName || stored?.assistantName || 'Roundpen'}</strong>
           <span role="status">
             {run.state === 'running' ? <span className="run-progress"><Spin size="small" />
               {run.pending ? t(`run.phase.${run.pending}`) : t(run.reply ? 'run.writing' : 'run.working')}

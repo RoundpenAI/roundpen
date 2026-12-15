@@ -36,6 +36,7 @@ export type Run = {
   otherTools: { message: AgentMessage; kind: ToolBucket; failed: boolean }[]
   decisions: AgentMessage[]
   updates: string[]
+  model?: string
   pending?: ToolBucket
   failures: number
   reply?: string
@@ -127,6 +128,10 @@ export function collectRuns(messages: AgentMessage[], live?: 'queued' | 'running
       continue
     }
     if (!run) continue
+    if (meta?.type === 'executor_model' && run.request.meta?.executor) {
+      run.model = content
+      continue
+    }
     if (role === 'tool' || meta?.type === 'tool_call') {
       moveReplyToUpdates(run)
       addTool(run, message)
