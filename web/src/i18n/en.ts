@@ -387,7 +387,9 @@ export const en = {
   'settings.more': 'More',
   'settings.removeNamed': 'Delete “{name}”? This cannot be undone.',
   'settings.confirmModel': 'Make “{name}” the system default? This also replaces the defaults for regular and system assistants for users following system settings.',
-  'settings.confirmFree': 'Enable FREE and replace the system and system assistant defaults?',
+  'settings.freeTrial': 'Roundpen Free Trial',
+  'settings.freeTrialLimit': '100 lifetime turns per device',
+  'settings.confirmFree': 'Enable the Roundpen Free Trial and replace the system and system assistant defaults?',
   'settings.duplicateId': 'This ID is taken. Choose another ID or edit the existing service.',
   'settings.add.llm': 'Add model service',
   'settings.add.browser': 'Add browser',
@@ -630,8 +632,8 @@ export const en = {
   'settings.ocSaveChat': 'Set as my chat default',
   'settings.ocMetered': 'Pay as you go',
   'settings.ocShared': 'Shared subscription',
-  'settings.llmgw.modeHint':
-    'Free trial: 100 sessions per device, lifetime (built-in roundpen-free). One user message through the assistant’s full reply counts as one session; tool rounds in between do not. Prefer BYOK under System admin → Model config for production.',
+  'settings.freeTrialDetails':
+    'All users on this device share 100 turns for its lifetime. The allowance does not reset daily. Each message you send counts as one turn. Tool calls within that turn do not count again.',
   'settings.llmgw.enable':
     'Enable relay (required for Agent Chats & memory embeddings)',
   'settings.llmgw.upstreamTitle': '1 · Upstream providers',

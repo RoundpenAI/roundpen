@@ -23,4 +23,4 @@ service_port          = 9527
 checkport             = true
 ctl_stop              = true
 disable_authorization_path = false
-changelog             = 2.6.6 「模型服务」可直接选择 OpenCode 免费，无需账号或 API Key。可将免费模型或个人 Go 订阅设为自己的对话默认，独立于工作区付费服务。
+changelog             = 2.6.7 内置 FREE 更名为「Roundpen 免费体验」，标明每台设备终身共享 100 轮。其他模型服务临时限流时不再误报体验用尽。

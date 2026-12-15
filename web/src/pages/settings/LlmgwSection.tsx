@@ -76,10 +76,15 @@ export function LlmgwSection({ isAdmin, loading, t }: SectionBase) {
                   disabled={freeBusy}
                   onClick={() => {
                     setOpen(false)
-                    if (window.confirm(t('settings.confirmFree'))) void enableFree()
+                    if (window.confirm([t('settings.confirmFree'), t('settings.freeTrialDetails')].join('\n\n'))) {
+                      void enableFree()
+                    }
                   }}
                 >
-                  FREE
+                  <div>
+                    <div>{t('settings.freeTrial')}</div>
+                    <small className="settings-account">{t('settings.freeTrialLimit')}</small>
+                  </div>
                 </Dropdown.Item>
                 <Dropdown.Item onClick={() => { setOpen(false); setChatOpen(true) }}>
                   <span>{t('run.openCode')}</span> · {t('settings.ocNoKey')}

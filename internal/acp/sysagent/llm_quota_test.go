@@ -9,9 +9,9 @@ import (
 	"testing"
 )
 
-func TestChatStreamMaps429ToFreeQuotaExceeded(t *testing.T) {
+func TestChatStreamMapsTrialQuotaResponse(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, `{"error":{"message":"rate limited"}}`, http.StatusTooManyRequests)
+		http.Error(w, "free quota exceeded", http.StatusTooManyRequests)
 	}))
 	t.Cleanup(srv.Close)
 
@@ -24,8 +24,20 @@ func TestChatStreamMaps429ToFreeQuotaExceeded(t *testing.T) {
 	if !errors.Is(err, ErrFreeQuotaExceeded) {
 		t.Fatalf("got %v, want ErrFreeQuotaExceeded", err)
 	}
-	if !strings.Contains(err.Error(), "系统管理 → 模型配置") {
-		t.Fatalf("message should point at 系统管理 → 模型配置: %v", err)
+	if isTransientLLMError(err) || !strings.Contains(err.Error(), "终身共享 100 轮") || !strings.Contains(err.Error(), "系统管理 → 模型服务") {
+		t.Fatalf("expected a permanent device limit with model settings guidance: %v", err)
+	}
+}
+
+func TestChatStreamKeepsProviderRateLimitSeparate(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"error":{"message":"rate limited"}}`, http.StatusTooManyRequests)
+	}))
+	t.Cleanup(srv.Close)
+	_, _, err := LLMConfig{BaseURL: srv.URL, Model: "m", HTTPClient: srv.Client()}.
+		chat(context.Background(), []chatMessage{{Role: "user", Content: "hi"}}, nil)
+	if !isHTTPStatus(err, http.StatusTooManyRequests) || errors.Is(err, ErrFreeQuotaExceeded) || isTransientLLMError(err) {
+		t.Fatalf("expected a provider rate limit without a trial warning or automatic retry: %v", err)
 	}
 }
 
@@ -44,8 +56,8 @@ func TestChatStreamMaps401InstallAuthToInstallAuthFailed(t *testing.T) {
 	if !errors.Is(err, ErrInstallAuthFailed) {
 		t.Fatalf("got %v, want ErrInstallAuthFailed", err)
 	}
-	if !strings.Contains(err.Error(), "系统管理 → 模型配置") {
-		t.Fatalf("message should point at 模型配置: %v", err)
+	if !strings.Contains(err.Error(), "系统管理 → 模型服务") {
+		t.Fatalf("message should point at 模型服务: %v", err)
 	}
 	if !strings.Contains(err.Error(), "安装身份校验失败") {
 		t.Fatalf("message should explain install identity: %v", err)

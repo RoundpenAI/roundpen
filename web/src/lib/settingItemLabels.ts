@@ -1,4 +1,4 @@
-import type { ItemField, ItemKind, SlotDef } from '../api'
+import type { ItemField, ItemKind, SettingItem, SlotDef } from '../api'
 import type { MessageKey } from '../i18n'
 
 type Label = (key: MessageKey, vars?: Record<string, string | number>) => string
@@ -11,6 +11,25 @@ function translate(key: string, fallback: string, t: Label): string {
   const asKey = key as MessageKey
   const translated = t(asKey)
   return translated === asKey ? fallback : translated
+}
+
+// Translate built-in metadata at display time so existing installs keep
+// their bindings and any names or notes the administrator has edited.
+export function isRoundpenTrial(item: SettingItem): boolean {
+  return item.kind === 'llm' && item.id === 'roundpen-free'
+}
+
+export function itemLabel(item: SettingItem, t: Label): string {
+  if (isRoundpenTrial(item) && (!item.name || item.name === 'Roundpen FREE')) {
+    return t('settings.freeTrial')
+  }
+  return item.name || item.id
+}
+
+export function itemNote(item: SettingItem): string {
+  const description = item.description || ''
+  const builtIn = "Built-in free cloud entry (100 sessions per device, lifetime). Uses this install's signed identity."
+  return isRoundpenTrial(item) && description === builtIn ? '' : description
 }
 
 export function slotLabel(slot: SlotDef, t: Label): string {

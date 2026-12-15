@@ -385,7 +385,9 @@ export const zh_CN: Record<MessageKey, string> = {
   'settings.more': '更多',
   'settings.removeNamed': '确定删除「{name}」？此操作无法撤销。',
   'settings.confirmModel': '将「{name}」设为系统默认模型？这会同时更新普通助手和系统助手的默认模型，影响跟随系统的用户。',
-  'settings.confirmFree': '启用 FREE 并替换系统默认模型和系统助手的默认模型？',
+  'settings.freeTrial': 'Roundpen 免费体验',
+  'settings.freeTrialLimit': '每台设备终身 100 轮',
+  'settings.confirmFree': '启用「Roundpen 免费体验」并替换系统默认模型和系统助手的默认模型？',
   'settings.duplicateId': '这个 ID 已存在，请换一个 ID 或编辑已有配置。',
   'settings.add.llm': '添加模型服务',
   'settings.add.browser': '添加浏览器',
@@ -627,8 +629,8 @@ export const zh_CN: Record<MessageKey, string> = {
   'settings.ocSaveChat': '设为我的对话默认',
   'settings.ocMetered': '按量计费',
   'settings.ocShared': '共享订阅',
-  'settings.llmgw.modeHint':
-    '默认零配置启用「免费 100 次会话体验」（内置 roundpen-free，每台设备累计）。生产环境建议在系统管理 → 模型配置改绑自己的 API Key；额度用尽时也会提示改绑。',
+  'settings.freeTrialDetails':
+    '每台设备的所有用户终身共享 100 轮，不按天重置。每向助手发送一条消息计 1 轮，同一轮内调用工具不额外计次。',
   'settings.llmgw.enable': '启用中继（Agent 对话与记忆嵌入所需）',
   'settings.llmgw.upstreamTitle': '模型提供商',
   'settings.llmgw.upstreamHint':

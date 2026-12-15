@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Banner, Button, Input, Modal, Switch } from '@douyinfe/semi-ui-19'
 import type { ItemKind, KindDef, LlmgwVendor, SettingItem } from '../../../api'
-import { fieldLabel } from '../../../lib/settingItemLabels'
+import { fieldLabel, isRoundpenTrial, itemLabel, itemNote } from '../../../lib/settingItemLabels'
 import { Field } from '../parts'
 import type { Translate } from '../helpers'
 import { ItemFields } from './ItemEditor'
@@ -203,7 +203,7 @@ export function ItemEditorModal({
       <Field label={t('settings.items.description')}>
         <Input
           autoComplete="off"
-          value={draft.description ?? ''}
+          value={itemNote(draft)}
           onChange={(v) => patch({ description: v })}
         />
       </Field>
@@ -237,8 +237,11 @@ export function ItemEditorModal({
       <UnsavedChanges dirty={dirty && !!item} />
       {draft && (
         <div className="settings-stack" inert={busy}>
+          {isRoundpenTrial(draft) && (
+            <Banner type="info" closeIcon={null} description={t('settings.freeTrialDetails')} />
+          )}
           <Field label={t('settings.items.name')} hint={t('settings.items.nameHint')}>
-            <Input autoComplete="off" value={draft.name} onChange={(v) => patch({ name: v })} />
+            <Input autoComplete="off" value={draft.name && itemLabel(draft, t)} onChange={(v) => patch({ name: v })} />
           </Field>
           <ItemFields
             kind={kind}

@@ -89,7 +89,7 @@ Other Runs can stay independent. Link one from its details to an existing or new
 | Pick your preferred model and tools | Personal settings → Models & tools |
 | Manage models, web search, browsers and proxies | Administration |
 
-The built-in FREE cloud model has a limited trial allowance. Configure an OpenAI- or Anthropic-compatible provider in **Administration → Model services** to use your own service. Your deployment stores workspaces and Run history. External models, search engines, connected apps and download providers receive requests when used. Limit file, shell and network permissions to what each task needs.
+The **Roundpen Free Trial** includes 100 lifetime turns shared by all users on a device. The allowance does not reset daily. Each message to the assistant counts as one turn, including any tool calls it makes. OpenCode Free has a separate allowance. Configure an OpenAI- or Anthropic-compatible provider in **Administration → Model services** to use your own service. Your deployment stores workspaces and Run history. External models, search engines, connected apps and download providers receive requests when used. Limit file, shell and network permissions to what each task needs.
 
 ## Develop Roundpen
 

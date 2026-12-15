@@ -9,7 +9,7 @@ import {
   type UserBindingEntry,
 } from '../api'
 import { useT } from '../i18n'
-import { slotDescription, slotLabel } from '../lib/settingItemLabels'
+import { isRoundpenTrial, itemLabel, slotDescription, slotLabel } from '../lib/settingItemLabels'
 import { Loading } from './Loading'
 import { OpenCodeChatSettings } from './OpenCodeChatSettings'
 
@@ -122,7 +122,10 @@ export function PersonalSlotsPanel() {
     const entry = slots[key]
     const chosen = entry?.itemId ?? ''
     const options = items[slot.kind] ?? []
-    const display = (id?: string) => options.find((i) => i.id === id)?.name || id
+    const display = (id?: string) => {
+      const item = options.find((i) => i.id === id)
+      return item ? itemLabel(item, t) : id
+    }
     const current = options.find((i) => i.id === chosen)
     const vendor = vendors.find((v) => v.id === current?.config.vendor)
     const modelOptions = vendor && vendor.id !== 'custom' ? vendor.models : []
@@ -132,6 +135,7 @@ export function PersonalSlotsPanel() {
     const state = feedback[key]
     const inherited = display(entry?.systemItemId)
     const effective = display(entry?.effectiveItemId)
+    const active = current ?? options.find(i => i.id === (entry?.effectiveItemId || entry?.systemItemId))
     return (
       <div className="settings-slot" key={key} role="group" aria-label={slotLabel(slot, t)}>
         <strong>{slotLabel(slot, t)}</strong>
@@ -147,11 +151,14 @@ export function PersonalSlotsPanel() {
           }}
           optionList={[
             { value: '', label: t('personalSlots.inherit') + (inherited ? ' · ' + inherited : '') },
-            ...options.map((i) => ({ value: i.id, label: i.name || i.id })),
+            ...options.map((i) => ({ value: i.id, label: itemLabel(i, t) })),
           ]}
         />
         {effective && (chosen || effective !== inherited) && (
           <small>{t('settings.effective', { name: effective })}</small>
+        )}
+        {active && isRoundpenTrial(active) && (
+          <small className="settings-account">{t('settings.freeTrialLimit')}</small>
         )}
         {hasModel &&
           (modelOptions.length ? (

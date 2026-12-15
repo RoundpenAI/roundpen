@@ -1,7 +1,7 @@
 import { Input, InputNumber, Select, Switch, TextArea, Typography } from '@douyinfe/semi-ui-19'
 import type { ItemField, ItemKind, LlmgwVendor, SettingItem } from '../../../api'
 import { Field } from '../parts'
-import { fieldHint, fieldLabel, optionDescription, optionLabel } from '../../../lib/settingItemLabels'
+import { fieldHint, fieldLabel, itemLabel, optionDescription, optionLabel } from '../../../lib/settingItemLabels'
 import type { Translate } from '../helpers'
 
 type Props = {
@@ -68,7 +68,7 @@ export function ItemFieldInput({ kind, field, config, refs, t, onChange }: Props
             value={typeof value === 'string' ? value : ''}
             onChange={(v) => onChange(field.key, v)}
             optionList={[{ value: '', label: t('settings.items.none') }].concat(
-              options.map((i) => ({ value: i.id, label: i.name || i.id })),
+              options.map((i) => ({ value: i.id, label: itemLabel(i, t) })),
             )}
           />
         </Field>

@@ -12,7 +12,7 @@ func TestLLMReadyReasonsPointAtSystemAdmin(t *testing.T) {
 	if st.Ready {
 		t.Fatal("expected not ready when gateway off")
 	}
-	if !strings.Contains(st.Reason, "系统管理 → 模型配置") {
+	if !strings.Contains(st.Reason, "系统管理 → 模型服务") {
 		t.Fatalf("reason=%q", st.Reason)
 	}
 	if strings.Contains(st.Reason, "设置 →") {
@@ -23,7 +23,7 @@ func TestLLMReadyReasonsPointAtSystemAdmin(t *testing.T) {
 	if st.Ready {
 		t.Fatal("expected not ready with no upstream")
 	}
-	if !strings.Contains(st.Reason, "系统管理 → 模型配置") {
+	if !strings.Contains(st.Reason, "系统管理 → 模型服务") {
 		t.Fatalf("reason=%q", st.Reason)
 	}
 }

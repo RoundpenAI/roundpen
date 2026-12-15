@@ -11,6 +11,7 @@ import {
 } from '../../../api'
 import type { MessageKey } from '../../../i18n'
 import { Loading } from '../../../components/Loading'
+import { isRoundpenTrial, itemLabel, itemNote } from '../../../lib/settingItemLabels'
 import { sectionGap } from '../constants'
 import type { Translate } from '../helpers'
 import { ItemEditorModal } from './ItemEditorModal'
@@ -261,11 +262,14 @@ export function ItemListSection({
       )}
       {items.map((item) => {
         const isDefault = item.id === defaultItemId
+        const name = itemLabel(item, t)
+        const description = itemNote(item)
+        const trialHint = isRoundpenTrial(item) ? t('settings.freeTrialDetails') : ''
         return (
-          <div key={item.id} role="group" aria-label={item.name || item.id} style={rowStyle}>
+          <div key={item.id} role="group" aria-label={name} style={rowStyle}>
             <div style={rowInfoStyle}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <Typography.Text strong>{item.name || item.id}</Typography.Text>
+                <Typography.Text strong>{name}</Typography.Text>
                 {/* A nameless item shows its id as the title, so skip the echo. */}
                 {item.name && item.name !== item.id && (
                   <Typography.Text
@@ -297,9 +301,10 @@ export function ItemListSection({
                       : item.config.defaultModel}
                   </Typography.Text>
                 )}
-              {item.description && (
+              {trialHint && <Typography.Text size="small">{trialHint}</Typography.Text>}
+              {description && (
                 <Typography.Text type="tertiary" size="small">
-                  {item.description}
+                  {description}
                 </Typography.Text>
               )}
             </div>
@@ -311,12 +316,9 @@ export function ItemListSection({
                   theme="borderless"
                   loading={busy}
                   onClick={() => {
-                    if (
-                      !alsoBindSlots.length ||
-                      window.confirm(t('settings.confirmModel', { name: item.name || item.id }))
-                    ) {
-                      void setDefault(item)
-                    }
+                    const message = t('settings.confirmModel', { name })
+                    const hint = trialHint ? '\n\n' + trialHint : ''
+                    if (!alsoBindSlots.length || window.confirm(message + hint)) void setDefault(item)
                   }}
                 >
                   {t('settings.items.setDefault')}
@@ -334,7 +336,7 @@ export function ItemListSection({
                       type="danger"
                       onClick={() => {
                         if (
-                          window.confirm(t('settings.removeNamed', { name: item.name || item.id }))
+                          window.confirm(t('settings.removeNamed', { name }))
                         )
                           void remove(item)
                       }}
