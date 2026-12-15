@@ -19,11 +19,12 @@ function selectable(project: DevProject, offline: boolean) {
     && project.tools.every(tool => tool.status !== 'conflict' && !(offline && tool.status === 'missing'))
 }
 
-export function RunDevelopment({ session, repository, locked, onPreparing }: {
+export function RunDevelopment({ session, repository, locked, onPreparing, onOpen }: {
   session: string
   repository: string
   locked: boolean
   onPreparing: (pending: boolean) => void
+  onOpen: () => void
 }) {
   const t = useT()
   const title = useId()
@@ -105,10 +106,14 @@ export function RunDevelopment({ session, repository, locked, onPreparing }: {
     : !tools.length ? t('dev.choose') : ready ? t('dev.ready')
     : pending.some(tool => tool.status === 'conflict') ? t('dev.conflict')
     : t('dev.pending', { n: pending.length })
+  const label = t('dev.title') + ' · ' + status
   return (
     <>
-      <button className="rp-link dev-open" type="button" onClick={() => dialog.current?.showModal()}>
-        {ready ? <IconTickCircle /> : <IconCode />}{t('dev.title')} · {status}<IconChevronRight />
+      <button className="rp-link dev-open" type="button" aria-label={label} title={label}
+        data-ready={ready} onClick={() => { onOpen(); dialog.current?.showModal() }}>
+        {ready ? <IconTickCircle /> : <IconCode />}
+        <span className="rp-truncate">{ready ? t('dev.readyLabel') : <><span className="dev-prefix">{t('dev.title')} · </span>{status}</>}</span>
+        {!ready && <IconChevronRight size="small" />}
       </button>
       <dialog className="dev-dialog" ref={dialog} aria-labelledby={title}>
         <header>
@@ -118,6 +123,7 @@ export function RunDevelopment({ session, repository, locked, onPreparing }: {
         </header>
         <div className="dev-body">
           <p className="dev-repository">{repository === '.' ? '/workspace' : '/workspace/' + repository}</p>
+          <p>{t('run.repoHint')}</p>
           {failure && <p role="alert">{t(errors[failure] ?? 'dev.failedHint')}</p>}
           {!report && !failure && <p>{t('dev.checking')}</p>}
           {report && <>

@@ -378,6 +378,38 @@ test('late errors stay behind the failed run disclosure when switching runs', as
 
 const localRepos = '**/v1/agent-sessions/sess-seed/repositories'
 
+test('a ready checkout uses one row and keeps its full path and environment accessible', async ({ page }) => {
+  const path = 'repos/git.example.com/team/' + 'long-'.repeat(12) + 'app'
+  await page.route('**/v1/me/git-hosts', r => r.fulfill({ json: { hosts: [] } }))
+  await page.route(localRepos, r => r.fulfill({ json: { repos: [{ path }] } }))
+  await page.route('**/v1/agent-sessions/sess-seed/development*', r => r.fulfill({ json: {
+    revision: 'f'.repeat(64), mirror: 'cn', freeMB: 5000, persistent: true, offline: false,
+    projects: [{ path: '.', tools: [{ id: 'node', status: 'ready', version: '22.24.0', required: '*' }] }],
+  } }))
+  await openRuns(page)
+  await page.getByRole('button', { name: /跟踪本次/ }).click()
+  await page.getByRole('button', { name: path }).click()
+  const repo = page.getByRole('button', { name: '/workspace/' + path })
+  const env = page.getByRole('button', { name: '开发环境 · 已就绪' })
+  await expect(env).toHaveText('环境就绪')
+  await expect(repo).toHaveText(path.split('/').at(-1)!)
+  await expect(page.getByText(/运行期间请勿同时修改仓库/)).not.toBeVisible()
+  for (const width of [1280, 320]) {
+    await page.setViewportSize({ width, height: 760 })
+    const row = page.locator('.repo-summary')
+    await expect(row).toBeVisible()
+    expect(await row.evaluate(el => el.scrollWidth <= el.clientWidth && el.clientHeight <= 36)).toBe(true)
+    await expect(env).toBeInViewport()
+  }
+  await env.click()
+  const panel = page.getByRole('dialog')
+  await expect(panel).toContainText('/workspace/' + path)
+  await expect(panel).toContainText('22.24.0')
+  await panel.getByRole('button', { name: '完成' }).click()
+  await repo.click()
+  await expect(page.getByLabel('搜索仓库名称或路径')).toBeVisible()
+})
+
 test('offer Git connections without blocking a local workspace root', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 740 })
   await page.route('**/v1/me/git-hosts', r => r.fulfill({ json: { hosts: [] } }))
@@ -536,6 +568,7 @@ test('prepare only the chosen project, retry and keep the Run draft on a phone',
   await expect(panel).toContainText('已就绪')
   expect(posts.slice(1)).toEqual(Array(2).fill({ repository: 'demo', template: '', revision: report.revision, projects: ['web'] }))
   await panel.getByRole('button', { name: '关闭开发环境' }).click()
+  await expect(page.locator('.repo-summary')).toBeVisible()
   await expect(page.getByLabel('任务描述')).toHaveValue('只运行前端测试')
   expect(sent).toHaveLength(0)
 })

@@ -182,14 +182,14 @@ func RegisterShell(r *Registry, binder *AgentBinder) {
 	}
 	r.Register(Tool{
 		Name: "Bash",
-		Description: "Run a shell command in the Agent workspace (default cwd is the session working directory, usually /workspace or a project path). " +
+		Description: "Run a shell command in the selected Git Run repository or the session working directory. " +
 			"Use for git, builds, tests, and other command-line work. " +
 			"Set run_in_background to start a long command without blocking and get a job id back. " +
 			"The Browser cannot run shell commands.",
 		Mutating: true,
 		Parameters: objectSchema(map[string]any{
 			"command":           map[string]any{"type": "string", "description": "Shell command (passed to /bin/sh -c)"},
-			"workdir":           map[string]any{"type": "string", "description": "Working directory (default: session cwd)"},
+			"workdir":           map[string]any{"type": "string", "description": "Absolute path or path relative to the selected Git Run repository, otherwise the session cwd"},
 			"timeout":           map[string]any{"type": "integer", "description": "Timeout in seconds (default 180; ignored when run_in_background is true)"},
 			"run_in_background": map[string]any{"type": "boolean", "description": "Start the command in the background and return a job id immediately (default false)"},
 		}, "command"),

@@ -181,6 +181,7 @@ export const en = {
   'dev.checking': 'Checking…',
   'dev.preparing': 'Preparing…',
   'dev.ready': 'Ready',
+  'dev.readyLabel': 'Env ready',
   'dev.bootstrap': 'Setup required',
   'dev.bootstrapHint': 'This image needs a Python runtime (about 30 MB). Setup will download it and then check the project.',
   'dev.enable': 'Set up and check',

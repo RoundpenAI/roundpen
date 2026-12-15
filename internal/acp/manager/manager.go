@@ -614,6 +614,12 @@ func (m *Manager) Steer(_ context.Context, sessionID, text string) error {
 
 // Prompt sends a user message (respects global concurrency gate).
 func (m *Manager) Prompt(ctx context.Context, sessionID, text string) (acp.StopReason, error) {
+	return m.PromptInRepository(ctx, sessionID, text, "")
+}
+
+// PromptInRepository carries the Git Run's checkout across the ACP pipe for
+// this turn only. A later prompt can use another checkout on the same runtime.
+func (m *Manager) PromptInRepository(ctx context.Context, sessionID, text, repo string) (acp.StopReason, error) {
 	rt, ok := m.Get(sessionID)
 	if !ok {
 		return "", fmt.Errorf("runtime not found")
@@ -634,10 +640,14 @@ func (m *Manager) Prompt(ctx context.Context, sessionID, text string) (acp.StopR
 			blocks = []acp.ContentBlock{acp.TextBlock(pre), acp.TextBlock(text)}
 		}
 	}
-	resp, err := rt.conn.Prompt(ctx, acp.PromptRequest{
+	req := acp.PromptRequest{
 		SessionId: rt.acpSID,
 		Prompt:    blocks,
-	})
+	}
+	if repo != "" && rt.Provider.Mode != "stdio" {
+		req.Meta = map[string]any{sysagent.PromptMetaRepositoryKey: repo}
+	}
+	resp, err := rt.conn.Prompt(ctx, req)
 	if err != nil {
 		return "", err
 	}

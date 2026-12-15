@@ -31,24 +31,30 @@ export function RunRepoPicker({ sessionId, value, onChange, valid, locked, onPre
     <RepoList key={revision} sessionId={sessionId} locked={locked} onChange={onChange}
       refresh={() => setRevision(n => n + 1)} manual={() => setManual(true)} />
   )
+  const repo = value.trim()
+  const editing = manual || !valid
+  const fullPath = workspacePath(repo)
   return (
-    <div className="run-repo">
-      {manual || !valid ? (
+    <div className={editing ? 'run-repo' : 'run-repo repo-summary'}>
+      {editing ? (
         <label><IconBranch />/workspace/<input aria-label={t('run.repo')} value={value}
           placeholder={t('run.repoExample')} disabled={locked} autoFocus
+          onKeyDown={e => {
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing && valid) setManual(false)
+          }}
           aria-invalid={!!value && !valid} onChange={e => onChange(e.target.value)} />
           <button type="button" className="rp-link" disabled={locked} onClick={chooseAgain}>{t('run.repoList')}</button>
         </label>
       ) : (
         <button type="button" className="rp-link repo-selected" disabled={locked} onClick={chooseAgain}
-          title={t('run.repoList')}>
-          <IconBranch /><span className="rp-truncate">{workspacePath(value)}</span><IconChevronDown />
+          aria-label={fullPath} title={fullPath + ' · ' + t('run.repoList')}>
+          <IconBranch /><span className="rp-truncate">{repo === '.' ? '/workspace' : repo.split('/').at(-1)}</span><IconChevronDown size="small" />
         </button>
       )}
-      <small>{t(valid ? 'run.repoHint' : value ? 'run.repoInvalid' : 'run.repoManualHint')}</small>
-      {valid && value.trim() && (
-        <RunDevelopment key={sessionId + ':' + value.trim()} session={sessionId} repository={value.trim()}
-          locked={locked} onPreparing={onPreparing} />
+      {!valid && <small>{t(value ? 'run.repoInvalid' : 'run.repoManualHint')}</small>}
+      {valid && repo && (
+        <RunDevelopment key={sessionId + ':' + repo} session={sessionId} repository={repo}
+          locked={locked} onPreparing={onPreparing} onOpen={() => setManual(false)} />
       )}
     </div>
   )

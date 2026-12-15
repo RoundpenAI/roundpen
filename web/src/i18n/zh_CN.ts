@@ -183,6 +183,7 @@ export const zh_CN: Record<MessageKey, string> = {
   'dev.checking': '正在检查…',
   'dev.preparing': '正在准备…',
   'dev.ready': '已就绪',
+  'dev.readyLabel': '环境就绪',
   'dev.bootstrap': '首次使用需启用',
   'dev.bootstrapHint': '当前镜像缺少检测工具。首次使用需下载约 30 MB 的 Python 运行时，完成后将自动检查项目。',
   'dev.enable': '启用并检查',

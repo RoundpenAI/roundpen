@@ -579,8 +579,26 @@ body[theme-mode=dark] {
 .run-repo input { padding: 4px; background: var(--panel); border-radius: 4px; border: 1px solid var(--outline); color: var(--ink); font: inherit; }
 .run-repo input:focus, .git-actions input:focus { outline: 1px solid var(--accent); }
 .run-repo small { display: block; margin-top: 4px; color: var(--muted); }
-.run-repo .repo-selected { max-width: 100%; padding: 2px 0; font: 13px var(--mono); color: var(--ink); }
-.repo-selected .semi-icon { flex: none; color: var(--accent); }
+.run-repo.repo-summary {
+  display: flex; align-items: center; gap: 6px; padding: 0;
+  background: transparent; container: repo / inline-size;
+}
+.repo-summary > .rp-link {
+  min-width: 0; min-height: 30px; padding: 3px 8px; gap: 5px;
+  background: var(--inset); font-size: 12px;
+}
+.repo-summary .repo-selected { flex-shrink: 1; color: var(--ink); }
+.repo-summary > .rp-link .semi-icon { flex: none; }
+.repo-selected .semi-icon { color: var(--muted); }
+.repo-summary .dev-open { max-width: 58%; }
+.repo-summary .dev-open[data-ready=true] { color: var(--ok); }
+@container repo (width < 390px) {
+  .repo-summary .dev-prefix { display: none; }
+}
+@container pane (width < 360px) {
+  .repo-summary + .run-composer-actions .run-track .semi-icon { display: none; }
+  .repo-summary + .run-composer-actions .rp-primary { padding-inline: 8px; }
+}
 .run-repo.repo-picker { padding: 0; border: 1px solid var(--line); background: var(--panel); overflow: hidden; }
 .repo-search, .repo-picker h3, .repo-footer { display: flex; align-items: center; gap: 7px; }
 .repo-search { padding: 3px 6px 3px 12px; color: var(--muted); border-bottom: 1px solid var(--line); }
@@ -654,7 +672,7 @@ body[theme-mode=dark] {
 }
 
 /* Per-repository development tools, also available from the compact Run dock. */
-.run-repo .dev-open { margin-top: 6px; padding: 4px 0; color: var(--accent); font-size: 13px; }
+.run-repo .dev-open { color: var(--accent); }
 .dev-dialog {
   width: min(520px, calc(100vw - 24px)); max-width: none; box-sizing: border-box;
   max-height: min(740px, 90dvh); padding: 0; margin: auto; color: var(--ink); background: var(--panel);

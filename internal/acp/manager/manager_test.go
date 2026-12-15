@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -16,6 +17,8 @@ import (
 	"github.com/RoundpenAI/roundpen/internal/acp/manager"
 	"github.com/RoundpenAI/roundpen/internal/acp/providers"
 	"github.com/RoundpenAI/roundpen/internal/acp/sysagent"
+	"github.com/RoundpenAI/roundpen/internal/automode"
+	"github.com/RoundpenAI/roundpen/internal/devenv"
 	"github.com/RoundpenAI/roundpen/internal/sandbox"
 	"github.com/RoundpenAI/roundpen/internal/search"
 	"github.com/RoundpenAI/roundpen/internal/workspace"
@@ -84,6 +87,98 @@ func (noopMgr) AttachExec(context.Context, string, sandbox.AttachExecOpts, io.Re
 }
 
 var _ sandbox.Manager = noopMgr{}
+
+type runWorkspace struct {
+	noopMgr
+	execs chan sandbox.ExecRequest
+}
+
+func (w runWorkspace) EnsureAgent(context.Context, string) (*sandbox.Sandbox, error) {
+	return &sandbox.Sandbox{ID: "agent"}, nil
+}
+
+func (w runWorkspace) Exec(_ context.Context, _ string, req sandbox.ExecRequest) (*sandbox.ExecResult, error) {
+	w.execs <- req
+	return &sandbox.ExecResult{}, nil
+}
+
+// Exercise the actual ACP pipe, tool approval and both Bash launch paths on a
+// reused session. Repository selection must not persist on the session binder.
+func TestGitRunShellDirectory(t *testing.T) {
+	cases := []struct {
+		repo, workdir string
+		background    bool
+		want          string
+	}{
+		{"repos/team/my app", "", false, "/workspace/repos/team/my app"},
+		{"repos/team/my app", "", true, "/workspace/repos/team/my app"},
+		{"other", "web", false, "/workspace/other/web"},
+		{"other", "./web", true, "/workspace/other/web"},
+		{"other", "/workspace/override", false, "/workspace/override"},
+		{"other", "/workspace/override", true, "/workspace/override"},
+		{".", "", false, "/workspace"},
+		{"", "", false, "/workspace/session"},
+	}
+	var calls atomic.Int32
+	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := int(calls.Add(1)) - 1
+		if n%2 == 1 {
+			io.WriteString(w, `{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"done"}}]}`)
+			return
+		}
+		tc := cases[n/2]
+		input := map[string]any{"command": "node --version", "run_in_background": tc.background}
+		if tc.workdir != "" {
+			input["workdir"] = tc.workdir
+		}
+		args, _ := json.Marshal(input)
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{
+			"finish_reason": "tool_calls", "message": map[string]any{
+				"role": "assistant", "tool_calls": []any{map[string]any{
+					"id": "call", "type": "function", "function": map[string]string{"name": "Bash", "arguments": string(args)},
+				}},
+			},
+		}}})
+	}))
+	defer llm.Close()
+	ws := runWorkspace{execs: make(chan sandbox.ExecRequest, 1)}
+	m := manager.New(nil, ws, nil, manager.SysDeps{
+		AgentSlots: ws,
+		LLM: func(string) sysagent.LLMConfig {
+			return sysagent.LLMConfig{BaseURL: llm.URL, APIKey: "test", Model: "test"}
+		},
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	rt, err := m.Start(ctx, "session", "", "sysadmin", manager.StartOpts{
+		Actor: manager.Actor{Username: "alice"}, Project: manager.ProjectStart{Cwd: "/workspace/session"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Stop("session")
+	rt.SetPermMode(automode.ModeAll)
+	for _, tc := range cases {
+		if _, err := m.PromptInRepository(ctx, "session", "check node", tc.repo); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case req := <-ws.execs:
+			dir, cmd := req.WorkDir, req.Cmd[2]
+			if tc.background {
+				dir, cmd = req.Env["ROUNDPEN_BG_WORKDIR"], req.Env["ROUNDPEN_BG_CMD"]
+			}
+			if dir != tc.want || !strings.HasPrefix(cmd, devenv.ShellPrefix) || !strings.HasSuffix(cmd, "node --version") {
+				t.Fatalf("%+v: dir=%q cmd=%q", tc, dir, cmd)
+			}
+		default:
+			t.Fatalf("%+v: Bash was not executed", tc)
+		}
+	}
+	if _, err := m.PromptInRepository(ctx, "session", "check node", "../outside"); err == nil {
+		t.Fatal("accepted a repository outside the workspace")
+	}
+}
 
 func TestManager_SysadminPromptNoSandbox(t *testing.T) {
 	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
