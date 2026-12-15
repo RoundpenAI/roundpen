@@ -358,8 +358,7 @@ func (s *Store) GetByCoordinatorSession(ctx context.Context, userID, sessionID s
 	if sessionID == "" {
 		return nil, ErrNotFound
 	}
-	row := s.DB.QueryRowContext(ctx, `
-		SELECT `+projectCols+` FROM projects
+	row := s.DB.QueryRowContext(ctx, projectQuery+`
 		WHERE user_id = $1 AND coordinator_session_id = $2 AND status = $3
 		LIMIT 1`, userID, sessionID, StatusActive)
 	return scanProject(row)
@@ -370,8 +369,7 @@ func (s *Store) GetByCoordinatorAssistant(ctx context.Context, userID, assistant
 	if assistantID == "" {
 		return nil, ErrNotFound
 	}
-	row := s.DB.QueryRowContext(ctx, `
-		SELECT `+projectCols+` FROM projects
+	row := s.DB.QueryRowContext(ctx, projectQuery+`
 		WHERE user_id = $1 AND coordinator_assistant_id = $2 AND status = $3
 		ORDER BY updated_at DESC LIMIT 1`, userID, assistantID, StatusActive)
 	return scanProject(row)

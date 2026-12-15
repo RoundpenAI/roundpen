@@ -47,7 +47,6 @@ const icons: Partial<Record<PrimaryMenuId, ReactNode>> = {
 
 const PRIMARY_CORE: PrimaryMenuId[] = ['assistants', 'history', 'workspace']
 const PRIMARY_SECONDARY: PrimaryMenuId[] = [
-  'projects',
   'feedback',
   'settings',
   'admin',
@@ -63,9 +62,9 @@ export function AppShell() {
   const user = auth.status === 'ok' ? auth.user : null
   const navigate = useNavigate()
   const location = useLocation()
-  const { assistantId, id } = useParams()
+  const { assistantId, id, key } = useParams()
   const drafts = useRunDrafts()
-  const { assistants, pending, refreshPending, pendingError, error, refresh } =
+  const { assistants, projectList, pending, refreshPending, pendingError, error, refresh } =
     useAssistantLayout()
   const { preference, setTheme } = useUiPreference()
   const dark = preference.theme === 'dark'
@@ -87,7 +86,7 @@ export function AppShell() {
   }
 
   const openRuns = () => {
-    if (id && assistantId) return go(location.pathname)
+    if (id && assistantId && drafts.target?.id === id) return go(location.pathname)
     if (assistantId) return go(`/a/${assistantId}/chat`)
     const last = drafts.target
     go(
@@ -152,6 +151,20 @@ export function AppShell() {
             <span className="rp-counter">{pending.length}</span>
           )}
         </button>
+      </div>
+      <div className="rp-nav-group rp-project-nav">
+        <button className="rp-nav-item" title={t('nav.projects')} aria-label={t('nav.projects')}
+          aria-current={active === 'projects' && !key ? 'page' : undefined}
+          onClick={() => go('/projects')}>
+          <IconApps />{!compact && t('nav.projects')}
+        </button>
+        {!compact && projectList.filter(p => !p.parentKey && (p.pinned || (p.runCount ?? 0) > 1))
+          .slice(0, 5).map(p => <button key={p.key} className="rp-nav-item rp-recent-project"
+            title={p.name + ' · ' + p.repoPath} aria-current={key === p.key ? 'page' : undefined}
+            onClick={() => go('/projects/' + p.key)}>
+            {p.pinned ? <span className="project-pin">★</span> : <IconFolder />}
+            <span className="rp-truncate">{p.name}</span>
+          </button>)}
       </div>
       <div className="rp-nav-group rp-assistants">
         {!compact && <div className="rp-nav-label">{t('nav.agents')}</div>}

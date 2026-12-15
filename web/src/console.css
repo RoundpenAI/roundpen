@@ -690,3 +690,46 @@ body[theme-mode=dark] {
   .dev-dialog .rp-primary { padding-inline: 12px; }
   .dev-dialog .rp-icon, .dev-dialog button { min-height: 40px; }
 }
+
+/* Project sessions reuse the Run layout and the same history rows. */
+.rp-nav { overflow-y: auto; }
+.rp-project-nav { border-top: 1px solid var(--line); }
+.rp-project-nav .rp-recent-project { padding-left: 22px; min-height: 32px; font-size: 13px; }
+.project-pin { color: var(--accent); width: 16px; text-align: center; }
+.project-runs { container: pane / inline-size; margin: 4px 0 26px; }
+.project-actions, .project-launch, .run-project-link, .project-history-filter, .project-context {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0;
+}
+.project-actions { margin-bottom: 6px; }
+.project-actions h3, .project-recap h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.project-actions :is(h3, .project-path) { flex: 1 1 120px; }
+.project-path, .project-context { color: var(--muted); overflow-wrap: anywhere; font-size: 13px; }
+.project-actions details { margin: 0; max-width: 100%; }
+.project-actions details[open] { flex-basis: 100%; background: var(--inset); border-radius: 10px; padding: 12px 16px; }
+.project-actions summary { cursor: pointer; padding: 7px; color: var(--body); }
+.project-actions details div, .project-actions label { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; margin-top: 5px; }
+.project-actions label { margin: 0; }
+.project-runs :is(input, select), .run-project-link select {
+  box-sizing: border-box; min-width: 0; max-width: 100%; padding: 7px 10px; border: 1px solid var(--outline);
+  font: inherit; color: var(--ink); background: var(--panel); border-radius: 8px;
+}
+.project-recap { background: var(--inset); padding: clamp(16px, 3cqw, 24px); border-radius: 14px; margin: 12px 0 24px; }
+.project-recap h3 { color: var(--muted); font-size: 13px; }
+.project-recap p { font-size: 15px; line-height: 1.75; white-space: pre-line; overflow-wrap: anywhere; margin: 8px 0 0; color: var(--ink); }
+.project-launch { margin-top: 16px; justify-content: flex-end; }
+.project-launch select { max-width: min(240px,100%); }
+.project-attention { display: flex; align-items: center; gap: 12px; color: var(--ink); text-decoration: none; margin-top: 10px; }
+.project-members .rp-link, .run-project-link .rp-link { max-width: 100%; min-width: 0; overflow-wrap: anywhere; }
+.project-context { padding: 8px 0; }
+.project-context a, .project-header-link { color: var(--accent); text-decoration: none; }
+.project-header-link { max-width: 30%; }
+.project-history-filter { margin: 8px 0; }
+.run-project-link { font-size: 13px; margin: 0 0 8px; }
+.run-project-link .rp-link { padding: 4px 6px; color: var(--muted); }
+.run-project-link a.rp-link { padding-left: 0; color: var(--accent); }
+.rp-assistants { flex-shrink: 0; }
+@media (max-width: 600px) {
+  .project-runs .rp-link, .project-runs .rp-primary, .project-runs summary { min-height: 40px; }
+  .project-runs select, .project-runs input, .run-project-link select { font-size: 16px; }
+  .project-runs .run-row { padding-block: 11px; }
+}

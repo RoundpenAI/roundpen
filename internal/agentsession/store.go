@@ -21,6 +21,7 @@ type Session struct {
 	ProviderID  string    `json:"providerId"`
 	SandboxID   string    `json:"sandboxId"`
 	AssistantID string    `json:"assistantId,omitempty"`
+	ProjectID   string    `json:"projectId,omitempty"`
 	Kind        string    `json:"kind"`   // chat | routine | worker
 	Status      string    `json:"status"` // active | stopped
 	CreatedAt   time.Time `json:"createdAt"`
@@ -212,7 +213,7 @@ func (s *Store) UpdateSandbox(ctx context.Context, id, sandboxID string) error {
 func scanSession(row interface{ Scan(dest ...any) error }) (*Session, error) {
 	var sess Session
 	var assistantID sql.NullString
-	if err := row.Scan(&sess.ID, &sess.UserID, &sess.Title, &sess.ProviderID, &sess.SandboxID, &assistantID, &sess.Kind, &sess.Status, &sess.CreatedAt, &sess.UpdatedAt); err != nil {
+	if err := row.Scan(&sess.ID, &sess.UserID, &sess.Title, &sess.ProviderID, &sess.SandboxID, &assistantID, &sess.Kind, &sess.Status, &sess.CreatedAt, &sess.UpdatedAt, &sess.ProjectID); err != nil {
 		return nil, err
 	}
 	if assistantID.Valid {
@@ -221,7 +222,7 @@ func scanSession(row interface{ Scan(dest ...any) error }) (*Session, error) {
 	return &sess, nil
 }
 
-const sessionCols = `id, user_id, title, provider_id, sandbox_id, assistant_id, kind, status, created_at, updated_at`
+const sessionCols = `id, user_id, title, provider_id, sandbox_id, assistant_id, kind, status, created_at, updated_at, coalesce(project_id,'')`
 
 // Get returns a session by id.
 func (s *Store) Get(ctx context.Context, id string) (*Session, error) {
@@ -271,7 +272,7 @@ func (s *Store) ListByAssistant(ctx context.Context, userID, assistantID string,
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT `+sessionCols+`
 		FROM agent_sessions
-		WHERE user_id=$1 AND assistant_id=$2 AND status <> 'stopped' AND kind = 'chat'
+		WHERE user_id=$1 AND assistant_id=$2 AND status <> 'stopped' AND kind = 'chat' AND project_id IS NULL
 		ORDER BY updated_at DESC LIMIT $3`, userID, assistantID, limit)
 	if err != nil {
 		return nil, err

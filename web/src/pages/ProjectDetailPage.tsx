@@ -24,6 +24,8 @@ import {
   type ProjectWorker,
   type ProjectWorkerRole,
 } from '../api'
+import { ProjectRuns } from '../components/ProjectRuns'
+import { useAssistantLayout } from '../components/AssistantLayout'
 import { IssueBoardPanel } from '../components/IssueBoardPanel'
 import { WorkerProgressHint } from '../components/WorkerProgressHint'
 import { workspacePreviewHref } from '../lib/changeSet'
@@ -66,10 +68,15 @@ function workerTagColor(
 }
 
 export function ProjectDetailPage() {
+  const { key = '' } = useParams()
+  return <ProjectDetail key={key} projectKey={key} />
+}
+
+function ProjectDetail({ projectKey: key }: { projectKey: string }) {
   const t = useT()
   const navigate = useNavigate()
+  const { refreshProjects } = useAssistantLayout()
   const narrow = useMatchMedia('(max-width: 767px)')
-  const { key = '' } = useParams()
   const [project, setProject] = useState<Project | null>(null)
   const [workers, setWorkers] = useState<ProjectWorker[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -214,13 +221,13 @@ export function ProjectDetailPage() {
         setProject(res.project)
         setError(null)
         setSubRepo(res.project.repoUrl || '')
-        const sideLoads = Promise.all([
+        const sideLoads = res.project.automatic ? Promise.resolve() : Promise.all([
           loadWorkers(res.project.key),
           loadSubscriptions(res.project.key),
           loadCI(res.project.key),
         ])
         if (
-          res.project.status === 'active' &&
+          !res.project.automatic && res.project.status === 'active' &&
           res.project.repoUrl?.trim()
         ) {
           // Initial ensure: avoid success toast on every page open.
@@ -370,6 +377,7 @@ export function ProjectDetailPage() {
     try {
       const res = await projects.update(project.key, { status: next })
       setProject(res.project)
+      void refreshProjects()
       Toast.success(
         next === 'archived'
           ? t('projects.archived')
@@ -456,7 +464,7 @@ export function ProjectDetailPage() {
         ]),
   ]
 
-  if (loading) {
+  if (loading || (project && key !== project.key && key !== project.id)) {
     return (
       <div style={{ padding: 48, textAlign: 'center' }}>
         <Spin />
@@ -481,7 +489,7 @@ export function ProjectDetailPage() {
   return (
     <div
       className="rp-projects rp-projects-detail"
-      style={{ maxWidth: 1400, margin: '0 auto' }}
+      style={{ maxWidth: 990, margin: '0 auto' }}
     >
       <Button
         theme="borderless"
@@ -511,15 +519,6 @@ export function ProjectDetailPage() {
           {project.key}
         </Typography.Text>
         <div style={{ flex: 1 }} />
-        <Button
-          theme="solid"
-          type="primary"
-          loading={opening}
-          disabled={project.status !== 'active'}
-          onClick={() => void openCoordinator()}
-        >
-          {t('projects.openChat')}
-        </Button>
         <Link
           to={`/workspace?path=${encodeURIComponent(project.repoPath)}`}
           style={{ textDecoration: 'none' }}
@@ -528,9 +527,7 @@ export function ProjectDetailPage() {
         </Link>
       </div>
 
-      <Typography.Paragraph type="tertiary" size="small" style={{ marginBottom: 16 }}>
-        {t('projects.detail.guide')}
-      </Typography.Paragraph>
+      <ProjectRuns key={project.id} project={project} onChange={setProject} />
 
       {cloning ? (
         <Banner
@@ -575,15 +572,31 @@ export function ProjectDetailPage() {
         />
       ) : null}
 
-      <div style={{ marginBottom: 24 }}>
+      {project.automatic ? (
+        <div className="project-actions">
+          <Button loading={archiving} onClick={() => void toggleArchive()}>
+            {t(project.status === 'active' ? 'projects.archive' : 'projects.restore')}
+          </Button>
+        </div>
+      ) : (
+      <Collapse>
+        <Collapse.Panel header={t('projects.issues.title')} itemKey="issues">
+        <Button
+          theme="light"
+          type="primary"
+          loading={opening}
+          disabled={project.status !== 'active'}
+          onClick={() => void openCoordinator()}
+        >
+          {t('projects.openChat')}
+        </Button>
+          <Typography.Paragraph type="tertiary" size="small">{t('projects.detail.guide')}</Typography.Paragraph>
         <IssueBoardPanel
           embedded
           projectId={project.id}
           workers={workers}
         />
-      </div>
-
-      <Collapse keepDOM>
+        </Collapse.Panel>
         <Collapse.Panel
           header={t('projects.section.workers')}
           itemKey="workers"
@@ -968,7 +981,7 @@ export function ProjectDetailPage() {
             </div>
           ) : null}
         </Collapse.Panel>
-      </Collapse>
+      </Collapse>)}
     </div>
   )
 }

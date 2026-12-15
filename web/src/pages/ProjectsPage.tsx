@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import {
   Banner,
   Button,
@@ -16,11 +16,13 @@ import { IconRefresh } from '@douyinfe/semi-icons'
 import type { ColumnProps } from '@douyinfe/semi-ui-19/lib/es/table'
 import {
   gitCredentials,
+  runsApi,
   projects,
   type GitRemoteRepo,
   type Project,
 } from '../api'
 import { useT, type MessageKey } from '../i18n'
+import { useAssistantLayout } from '../components/AssistantLayout'
 import { useMatchMedia } from '../lib/useMatchMedia'
 
 const ALL = 'all'
@@ -56,16 +58,18 @@ type Snapshot = {
 export function ProjectsPage() {
   const t = useT()
   const navigate = useNavigate()
+  const { refreshProjects } = useAssistantLayout()
+  const linkRun: string | undefined = useLocation().state?.linkRun
   const narrow = useMatchMedia('(max-width: 767px)')
 
   const [filter, setFilter] = useState<string>(ALL)
   const [reloadToken, setReloadToken] = useState(0)
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
   const loading = snapshot?.filter !== filter
-  const list = snapshot?.projects ?? []
+  const list = (snapshot?.projects ?? []).filter(p => !p.parentKey || p.status === 'archived')
   const error = snapshot?.error ?? null
 
-  const [createOpen, setCreateOpen] = useState(false)
+  const [createOpen, setCreateOpen] = useState(Boolean(linkRun))
   const [creating, setCreating] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
   const [name, setName] = useState('')
@@ -163,8 +167,16 @@ export function ProjectsPage() {
       const url = repoUrl.trim()
       if (url) body.repoUrl = url
       const { project } = await projects.create(body)
+      if (linkRun) {
+        try {
+          await runsApi.assign(linkRun, project.key)
+        } catch {
+          Toast.warning(t('projects.createdLinkFailed'))
+        }
+      }
+      void refreshProjects()
       setCreateOpen(false)
-      navigate(`/projects/${project.key}`)
+      navigate(`/projects/${project.key}`, { replace: Boolean(linkRun) })
     } catch (e) {
       const message =
         e instanceof Error ? e.message : t('projects.createFailed')
@@ -181,12 +193,12 @@ export function ProjectsPage() {
       dataIndex: 'name',
       render: (_: unknown, row: Project) => {
         if (!narrow) {
-          return <Typography.Text strong>{row.name}</Typography.Text>
+          return <Typography.Text strong>{row.pinned && '★ '}{row.name}</Typography.Text>
         }
         return (
           <div className="rp-projects-cell">
             <div className="rp-projects-cell-title">
-              <Typography.Text strong>{row.name}</Typography.Text>
+              <Typography.Text strong>{row.pinned && '★ '}{row.name}</Typography.Text>
               <Tag
                 color={row.status === 'active' ? 'green' : 'grey'}
                 size="small"
@@ -195,9 +207,9 @@ export function ProjectsPage() {
               </Tag>
             </div>
             <div className="rp-projects-cell-meta">
-              {row.key}
+              {row.runCount ?? 0} Runs
               {' · '}
-              {formatWhen(row.updatedAt)}
+              {formatWhen(row.lastRunAt || row.updatedAt)}
             </div>
             <div className="rp-projects-cell-path">{row.repoPath}</div>
           </div>
@@ -207,17 +219,10 @@ export function ProjectsPage() {
     if (narrow) return [nameCol]
     return [
       {
-        title: t('projects.column.key'),
-        dataIndex: 'key',
-        width: 110,
-        render: (_: unknown, row: Project) => (
-          <Typography.Text
-            size="small"
-            style={{ fontFamily: 'var(--semi-font-family-code)' }}
-          >
-            {row.key}
-          </Typography.Text>
-        ),
+        title: 'Runs',
+        dataIndex: 'runCount',
+        width: 80,
+        render: (_: unknown, row: Project) => row.runCount ?? 0,
       },
       nameCol,
       {
@@ -249,7 +254,7 @@ export function ProjectsPage() {
         width: 180,
         render: (_: unknown, row: Project) => (
           <Typography.Text size="small" type="tertiary">
-            {formatWhen(row.updatedAt)}
+            {formatWhen(row.lastRunAt || row.updatedAt)}
           </Typography.Text>
         ),
       },
@@ -281,7 +286,7 @@ export function ProjectsPage() {
       </div>
 
       <Typography.Paragraph type="tertiary" style={{ marginBottom: 16 }}>
-        {t('projects.guide')}
+        {t('projects.runGuide')}
       </Typography.Paragraph>
 
       {error ? (
@@ -309,7 +314,7 @@ export function ProjectsPage() {
           dataSource={list}
           pagination={false}
           loading={loading}
-          empty={t('projects.empty')}
+          empty={t('projects.runEmpty')}
           onRow={(record) => ({
             style: { cursor: 'pointer' },
             onClick: () => {
@@ -320,9 +325,12 @@ export function ProjectsPage() {
       )}
 
       <Modal
-        title={t('projects.createTitle')}
+        title={t(linkRun ? 'projects.createAndLink' : 'projects.createTitle')}
         visible={createOpen}
-        onCancel={() => setCreateOpen(false)}
+        onCancel={() => {
+          if (linkRun) navigate(-1)
+          else setCreateOpen(false)
+        }}
         onOk={() => void submitCreate()}
         okText={t('projects.create')}
         cancelText={t('projects.cancel')}

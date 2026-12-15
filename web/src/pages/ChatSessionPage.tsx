@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState } 
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { Banner, Spin } from '@douyinfe/semi-ui-19'
 import { IconArrowLeft, IconChevronRight, IconDesktop, IconSetting, IconShield } from '@douyinfe/semi-icons'
-import { runsApi } from '../api'
+import { runsApi, projects, type Project } from '../api'
 import { AgentBrowserPanel } from '../components/AgentBrowserPanel'
 import { useAssistantLayout } from '../components/AssistantLayout'
 import { RunComposer, RunStatus } from '../components/RunHome'
@@ -21,13 +21,15 @@ export function ChatSessionPage() {
 }
 
 function Session({ id }: { id: string }) {
-  const { assistants, refreshPending } = useAssistantLayout()
+  const { assistants, refreshPending, refreshProjects } = useAssistantLayout()
   const t = useT()
   const location = useLocation()
   const [params, setParams] = useSearchParams()
   const drafts = useRunDrafts()
   const [draft, setDraft] = useState(() => drafts.get(id))
-  const [repository, setRepository] = useState<string | null>(null)
+  const [choice, setRepository] = useState<string | null | undefined>()
+  const [project, setProject] = useState<Project>()
+  const [projectError, setProjectError] = useState(false)
   const [showBrowser, setShowBrowser] = useState(false)
   const live = useRunSession(id, refreshPending, (text, options) => {
     if (!options.retryOf) {
@@ -49,6 +51,22 @@ function Session({ id }: { id: string }) {
   const [archived, setArchived] = useState<{ id: string; run?: Run }>()
   const lookup = histReady && !recent && selected && record
   const run = recent ?? (lookup && archived?.id === record ? archived.run : undefined)
+  const defaultRepo = project
+    ? project.automatic || project.tracked || project.repoUrl ? project.repoPath : null
+    : run?.request.repository || null
+  const repository = assistant?.capabilities?.shell === false ? null : choice === undefined ? defaultRepo : choice
+  useEffect(() => {
+    if (!session?.projectId) return
+    let disposed = false
+    projects.get(session.projectId).then(data => {
+      if (!disposed) setProject(data.project)
+    }).catch(() => { if (!disposed) setProjectError(true) })
+    return () => { disposed = true }
+  }, [session?.projectId])
+  useEffect(() => {
+    if (current?.request.runId && current.request.repository && current.request.runStatus
+       && !['running','approval'].includes(current.request.runStatus)) void refreshProjects()
+  }, [current?.request.runId, current?.request.repository, current?.request.runStatus, refreshProjects])
 
   // The live transcript only contains the latest 2,000 messages. A history
   // link can still reopen and retry an older Run in its original session.
@@ -70,7 +88,7 @@ function Session({ id }: { id: string }) {
   }, [drafts, id, draft])
 
   useEffect(() => {
-    if (session?.assistantId) {
+    if (session?.assistantId && !session.projectId) {
       drafts.remember({ id, assistantId: session.assistantId, url: location.pathname + location.search })
     }
   }, [drafts, id, session, location.pathname, location.search])
@@ -78,7 +96,7 @@ function Session({ id }: { id: string }) {
   const submit = (text: string, replace = false) => {
     live.submit(text, { repository: repository?.trim() })
     setDraft('')
-    setRepository(null)
+    setRepository(undefined)
     setParams({ run: String((current?.number ?? 0) + 1) }, { replace })
   }
 
@@ -108,6 +126,10 @@ function Session({ id }: { id: string }) {
     ) : <Spin />}</div>
   }
 
+  if (session?.projectId && !project) return <div className="rp-loading">
+    {projectError ? <Link className="rp-link" to="/projects">{t('projects.loadFailed')} · {t('projects.back')}</Link> : <Spin />}
+  </div>
+
   const fill = (text: string) => {
     setDraft(prev => [prev.trimEnd(), text].filter(Boolean).join('\n'))
     scroller.current?.parentElement?.querySelector('textarea')?.focus()
@@ -118,7 +140,7 @@ function Session({ id }: { id: string }) {
     setParams({ run: String((current?.number ?? 0) + 1) })
   }
   const composer = (
-    <RunComposer assistantId={assistant?.id} sessionId={id} draft={draft} change={setDraft} submit={submit} repository={repository} setRepository={setRepository}
+    <RunComposer project={project} assistantId={assistant?.id} sessionId={id} draft={draft} change={setDraft} submit={submit} repository={repository} setRepository={setRepository}
       connected={wsOpen} auto={live.autoMode} toggleAuto={live.toggleAuto}
       busy={busy} queued={queued} shell={assistant?.capabilities?.shell}
       runs={run ? undefined : runs}
@@ -139,6 +161,9 @@ function Session({ id }: { id: string }) {
   return (
     <div className="chat-thread">
       <header className="run-header">
+        {project && <Link className="rp-truncate project-header-link" to={'/projects/' + project.key}>
+          <IconArrowLeft /> {project.name}
+        </Link>}
         {run ? <>
           <Link to="." className="run-back" aria-label={t('run.back')}><IconArrowLeft />Runs</Link>
           <IconChevronRight />

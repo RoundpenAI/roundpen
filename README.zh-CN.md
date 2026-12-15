@@ -49,6 +49,12 @@ docker compose exec roundpend cat /data/bootstrap-admin-credentials.txt
 
 飞牛默认优先国内镜像，其他安装方式默认使用官方源。管理员可设置 `ROUNDPEN_DEV_MIRROR` 为 `cn`、`official` 或 `offline` 并重启服务。禁止联网时仅复用已有工具。容器镜像拉取由 `ROUNDPEN_IMAGE_MIRRORS` 单独控制。详见[镜像来源和适用范围](docs/development-environments.md)。
 
+## 在项目中继续工作
+
+带 Git 仓库的 Run 成功记录初始版本后，会按账号和本地仓库目录归入项目。同一个远端仓库的不同副本分别保留。在项目中选择「继续工作」，助手会沿用该目录和项目会话。项目页会使用已配置的模型整理最近五次已结束的 Run，模型不可用时展示最近结果。
+
+普通 Run 可以保持独立，也可以从详情页关联已有项目或新建项目。解除关联会保留原始对话和改动。合并项目只汇总记录，目录和会话仍然独立，可以随时拆分。
+
 ## 日常使用与管理
 
 | 想做的事 | 入口 |

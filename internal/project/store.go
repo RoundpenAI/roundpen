@@ -23,9 +23,18 @@ type Store struct {
 	DB *sql.DB
 }
 
-const projectCols = `id, key, user_id, name, icon, slug, repo_path, repo_url,
+// Count each working copy once, including the direct members of a merged view.
+const projectQuery = `SELECT id, key, user_id, name, icon, slug, repo_path, repo_url,
 	COALESCE(coordinator_assistant_id, ''), coordinator_session_id,
-	status, created_at, updated_at`
+	status, created_at, updated_at, automatic, pinned,
+	COALESCE((SELECT a.key FROM projects a WHERE a.id=projects.parent_id AND a.user_id=projects.user_id), ''),
+	stats.run_count, stats.last_run_at, stats.tracked
+	FROM projects CROSS JOIN LATERAL (
+		SELECT count(*) AS run_count, max(r.started_at) AS last_run_at,
+		       COALESCE(bool_or(member.id=projects.id AND r.repository=projects.repo_path AND r.git->>'base'<>''),false) AS tracked
+		FROM projects member JOIN agent_runs r ON r.project_id=member.id
+		WHERE member.user_id=projects.user_id AND (member.id=projects.id OR member.parent_id=projects.id)
+	) stats`
 
 type rowScanner interface {
 	Scan(dest ...any) error
@@ -80,8 +89,7 @@ func (s *Store) Create(ctx context.Context, userID string, in CreateInput, coord
 }
 
 func (s *Store) Get(ctx context.Context, userID, keyOrID string) (*Project, error) {
-	row := s.DB.QueryRowContext(ctx, `
-		SELECT `+projectCols+` FROM projects
+	row := s.DB.QueryRowContext(ctx, projectQuery+`
 		WHERE user_id = $1 AND (id = $2 OR key = $2)`,
 		userID, keyOrID)
 	return scanProject(row)
@@ -92,8 +100,7 @@ func (s *Store) List(ctx context.Context, userID string, f ListFilter) ([]*Proje
 	if limit <= 0 || limit > 200 {
 		limit = 100
 	}
-	q := `
-		SELECT ` + projectCols + ` FROM projects
+	q := projectQuery + `
 		WHERE user_id = $1`
 	args := []any{userID}
 	if f.Status != "" {
@@ -104,7 +111,7 @@ func (s *Store) List(ctx context.Context, userID string, f ListFilter) ([]*Proje
 		q += fmt.Sprintf(` AND status = $%d`, len(args))
 	}
 	args = append(args, limit)
-	q += fmt.Sprintf(` ORDER BY updated_at DESC LIMIT $%d`, len(args))
+	q += fmt.Sprintf(` ORDER BY pinned DESC, last_run_at DESC NULLS LAST, updated_at DESC LIMIT $%d`, len(args))
 
 	rows, err := s.DB.QueryContext(ctx, q, args...)
 	if err != nil {
@@ -130,39 +137,43 @@ func (s *Store) Update(ctx context.Context, userID, keyOrID string, in UpdateInp
 	if err != nil {
 		return nil, err
 	}
+	if in.RepoURL != nil && cur.Automatic {
+		return nil, fmt.Errorf("invalid remote for existing working copy")
+	}
 	if in.Name != nil {
 		if err := ValidateName(*in.Name); err != nil {
 			return nil, err
 		}
-		cur.Name = strings.TrimSpace(*in.Name)
+		v := strings.TrimSpace(*in.Name)
+		in.Name = &v
 	}
 	if in.Icon != nil {
-		cur.Icon = strings.TrimSpace(*in.Icon)
+		v := strings.TrimSpace(*in.Icon)
+		in.Icon = &v
 	}
 	if in.RepoURL != nil {
 		if err := ValidateRepoURL(*in.RepoURL); err != nil {
 			return nil, err
 		}
-		cur.RepoURL = strings.TrimSpace(*in.RepoURL)
+		v := strings.TrimSpace(*in.RepoURL)
+		in.RepoURL = &v
 	}
 	if in.Status != nil {
 		if err := ValidateStatus(*in.Status); err != nil {
 			return nil, err
 		}
-		cur.Status = *in.Status
 	}
-	now := time.Now().UTC()
-	cur.UpdatedAt = now
 	_, err = s.DB.ExecContext(ctx, `
 		UPDATE projects SET
-			name = $3, icon = $4, repo_url = $5, status = $6, updated_at = $7
+			name = COALESCE($3, name), icon = COALESCE($4, icon), repo_url = COALESCE($5, repo_url),
+			status = COALESCE($6, status), updated_at = now(), pinned = COALESCE($7, pinned)
 		WHERE user_id = $1 AND id = $2`,
-		userID, cur.ID, cur.Name, cur.Icon, cur.RepoURL, cur.Status, now,
+		userID, cur.ID, in.Name, in.Icon, in.RepoURL, in.Status, in.Pinned,
 	)
 	if err != nil {
 		return nil, err
 	}
-	return cur, nil
+	return s.Get(ctx, userID, cur.ID)
 }
 
 // SetCoordinatorSession records the latest coordinator chat session id.
@@ -190,7 +201,7 @@ func scanProject(row rowScanner) (*Project, error) {
 	err := row.Scan(
 		&p.ID, &p.Key, &p.UserID, &p.Name, &p.Icon, &p.Slug, &p.RepoPath, &p.RepoURL,
 		&p.CoordinatorAssistantID, &p.CoordinatorSessionID,
-		&p.Status, &p.CreatedAt, &p.UpdatedAt,
+		&p.Status, &p.CreatedAt, &p.UpdatedAt, &p.Automatic, &p.Pinned, &p.ParentKey, &p.RunCount, &p.LastRunAt, &p.Tracked,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound

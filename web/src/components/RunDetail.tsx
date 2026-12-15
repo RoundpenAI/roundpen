@@ -1,14 +1,15 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { MarkdownRender, Spin, Toast } from '@douyinfe/semi-ui-19'
 import {
   IconArrowLeft, IconCheckList, IconChevronDown, IconChevronRight, IconCopy,
   IconEdit, IconMore, IconRefresh,
 } from '@douyinfe/semi-icons'
-import type { StoredRun } from '../api'
+import { runsApi, type StoredRun } from '../api'
 import { useT } from '../i18n'
 import { publicAsset } from '../lib/publicAsset'
 import { activityCounts, runPrompt, type Run } from '../lib/runs'
+import { RunProject } from './ProjectRuns'
 import { RunActivity } from './RunActivity'
 import { RunStatus, RunTime } from './RunHome'
 import { RunDelivery } from './RunDelivery'
@@ -73,6 +74,22 @@ function MoreActions({ run, fill, retry, active }: Pick<DetailProps, 'run' | 'fi
 export function RunDetail({ run, latest, assistantName, fill, shell, retry, stored, back }: DetailProps) {
   const t = useT()
   const active = ['queued', 'running', 'approval'].includes(run.state)
+  const id = run.request.runId
+  const [metadata, setMetadata] = useState<StoredRun>()
+  const [failedID, setFailedID] = useState('')
+  const [version, refresh] = useState(0)
+  const record = stored ?? (metadata?.id === id ? metadata : undefined)
+  // Live results need the final project and delivery state, not the full transcript.
+  useEffect(() => {
+    if (!id || active || stored) return
+    const controller = new AbortController()
+    runsApi.metadata(id, controller.signal).then(data => {
+      if (!controller.signal.aborted) setMetadata(data.run)
+    }).catch(() => {
+      if (!controller.signal.aborted) setFailedID(id)
+    })
+    return () => controller.abort()
+  }, [id, active, stored, version])
   const canCheck = fill && latest && shell !== false && Boolean(run.files.size || run.commands.length || run.request.repository)
     && (run.state === 'finished' || run.state === 'review')
   const copyReply = async () => {
@@ -95,6 +112,7 @@ export function RunDetail({ run, latest, assistantName, fill, shell, retry, stor
           </Link>}
         </div>
       </div>}
+      {record && <RunProject key={'project-' + record.id} stored={record} active={active} />}
       <Request text={runPrompt(run.request)} />
       <section className="run-answer">
         <div className="run-byline">
@@ -120,8 +138,11 @@ export function RunDetail({ run, latest, assistantName, fill, shell, retry, stor
           {canCheck && <button className="rp-link" onClick={() => fill(t('run.checkTask'))}><IconCheckList />{t('run.check')}</button>}
         </div>}
       </section>
-      {run.request.repository && run.request.runId && !active && (
-        <RunDelivery key={run.request.runId} id={run.request.runId} stored={stored} />
+      {run.request.repository && id && !active && (
+        record ? <RunDelivery key={record.id} run={record} />
+          : failedID === id ? <button className="rp-link" onClick={() => { setFailedID(''); refresh(v => v + 1) }}>
+            {t('run.retry')} · Git Diff
+          </button> : <Spin size="small" />
       )}
       <RunActivity run={run} active={active} />
     </>

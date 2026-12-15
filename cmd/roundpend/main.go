@@ -21,16 +21,16 @@ import (
 	"github.com/RoundpenAI/roundpen/internal/authz"
 	"github.com/RoundpenAI/roundpen/internal/browser"
 	"github.com/RoundpenAI/roundpen/internal/config"
+	"github.com/RoundpenAI/roundpen/internal/developervoice"
+	"github.com/RoundpenAI/roundpen/internal/download"
 	"github.com/RoundpenAI/roundpen/internal/gitcred"
 	"github.com/RoundpenAI/roundpen/internal/httpx"
 	"github.com/RoundpenAI/roundpen/internal/imconnect"
-	"github.com/RoundpenAI/roundpen/internal/developervoice"
 	"github.com/RoundpenAI/roundpen/internal/installid"
 	"github.com/RoundpenAI/roundpen/internal/issue"
 	"github.com/RoundpenAI/roundpen/internal/issuescan"
 	"github.com/RoundpenAI/roundpen/internal/llmgw"
 	"github.com/RoundpenAI/roundpen/internal/memory"
-	"github.com/RoundpenAI/roundpen/internal/download"
 	"github.com/RoundpenAI/roundpen/internal/nasscene"
 	"github.com/RoundpenAI/roundpen/internal/oauth"
 	"github.com/RoundpenAI/roundpen/internal/plugins"
@@ -353,7 +353,22 @@ func main() {
 		Pulse:     pulseHook,
 		Continues: taskSessionContinuer{Workers: projectStore, H: agentHandler, Log: logger},
 	}).Mount(mux)
+	promptSuggestSvc := &promptsuggest.Service{
+		Settings: func() settings.SuggestedPrompts { return settingsSvc.Current().SuggestedPrompts },
+		Sessions: agentStore,
+		LLM: &promptsuggest.Generator{
+			Endpoint: func() (string, string) {
+				target, ok := llmgw.Resolve(itemsCat.Snapshot(), settingitems.SlotLLMClassifier, "")
+				if !ok {
+					return "", ""
+				}
+				return strings.TrimRight(loopback, "/") + target.RelayPath(), target.Model
+			},
+			APIKey: gw.InternalKey(),
+		},
+	}
 	(&project.Handler{
+		Summarize:  promptSuggestSvc.LLM.Complete,
 		Store:      projectStore,
 		Assistants: assistantStore,
 		Sessions:   agentStore,
@@ -366,7 +381,7 @@ func main() {
 			PATs: &gitcred.Store{DB: db.SQL}, Idents: oauthSvc,
 		},
 		GitCreds: &gitcred.Store{DB: db.SQL},
-		Log:        logger,
+		Log:      logger,
 	}).Mount(mux)
 	routineRunner := &routine.Runner{
 		Store:      routineStore,
@@ -414,20 +429,6 @@ func main() {
 	}
 
 	nasSceneStore := &nasscene.Store{DB: db.SQL, Assistants: assistantStore, Routines: routineStore}
-	promptSuggestSvc := &promptsuggest.Service{
-		Settings: func() settings.SuggestedPrompts { return settingsSvc.Current().SuggestedPrompts },
-		Sessions: agentStore,
-		LLM: &promptsuggest.Generator{
-			Endpoint: func() (string, string) {
-				target, ok := llmgw.Resolve(itemsCat.Snapshot(), settingitems.SlotLLMClassifier, "")
-				if !ok {
-					return "", ""
-				}
-				return strings.TrimRight(loopback, "/") + target.RelayPath(), target.Model
-			},
-			APIKey: gw.InternalKey(),
-		},
-	}
 	asstHandler := &assistant.Handler{
 		Store:    assistantStore,
 		Sessions: agentStore,

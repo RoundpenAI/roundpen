@@ -104,6 +104,7 @@ const starters = [
 ] as const
 
 type ComposerProps = {
+  project?: import('../api').Project
   assistantId?: string
   sessionId: string
   draft: string
@@ -158,18 +159,22 @@ export function RunComposer(props: ComposerProps) {
               send()
             }
           }} />
-        {repository !== null && (
+        {props.project && <div className="project-context">
+          <Link to={'/projects/' + props.project.key}><IconFolder /> {props.project.name}</Link>
+          <span>{props.project.repoPath} · {t('projects.contextHint')}</span>
+        </div>}
+        {!props.project && repository !== null && (
           <RunRepoPicker sessionId={props.sessionId} value={repository} onChange={setRepository}
             valid={valid} locked={locked || preparing} onPreparing={setPreparing} />
         )}
         <div className="run-composer-actions">
-          <Link to="/workspace" state={{ fromComposer: location.pathname + location.search }} title={t('run.workspace')} aria-label={t('run.workspace')} className="rp-link run-path">
+          <Link to={props.project ? '/workspace?path=' + encodeURIComponent(props.project.repoPath) : '/workspace'} state={{ fromComposer: location.pathname + location.search }} title={t('run.workspace')} aria-label={t('run.workspace')} className="rp-link run-path">
             <IconFolder />{runs && <span>/workspace</span>}
           </Link>
           {shell !== false && (
             <button className="rp-link run-track" title={t('run.track')} aria-label={t('run.track')}
               aria-pressed={repository !== null} disabled={locked || preparing}
-              onClick={() => setRepository(repository === null ? '' : null)}>
+              onClick={() => setRepository(repository === null ? props.project?.repoPath ?? '' : null)}>
               <IconBranch />Git{repository === null && <IconChevronDown size="small" />}
             </button>
           )}
