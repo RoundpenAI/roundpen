@@ -31,6 +31,9 @@ func (a *Agent) buildPromptMessages(ctx context.Context, userText string) []chat
 		system += "\n\nWorking directory for this session: " + cwd +
 			". Relative tool paths start there. Absolute paths under /workspace still work."
 	}
+	if dir, ok := ctx.Value(runShellDirKey{}).(string); ok {
+		system += "\n\nBash starts in " + dir + " for this Run. Relative workdir values start there. Use absolute /workspace paths for file tools."
+	}
 	if key := strings.TrimSpace(a.deps.ProjectKey); key != "" {
 		system += "\n\nProject binding: key=" + key
 		if name := strings.TrimSpace(a.deps.ProjectName); name != "" {

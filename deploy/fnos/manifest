@@ -23,4 +23,4 @@ service_port          = 9527
 checkport             = true
 ctl_stop              = true
 disable_authorization_path = false
-changelog             = 2.6.1：使用 Git 的 Run 会按本地仓库目录自动归入项目。可查看 AI 项目近况、继续工作，也可以固定、重命名、合并项目或调整 Run 归属。
+changelog             = 2.6.2：Git Run 的前后台命令默认在所选仓库执行，能直接使用仓库已准备好的 Node.js 等工具。输入框用一行显示仓库和开发环境状态。

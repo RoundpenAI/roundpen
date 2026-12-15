@@ -553,7 +553,7 @@ func (r *runner) executeTurn(ctx context.Context, text string) error {
 		promptText = agentsession.ModelPrompt(text, repo)
 	}
 
-	stop, err := r.acp.Prompt(ctx, r.session.ID, promptText)
+	stop, err := r.acp.PromptInRepository(ctx, r.session.ID, promptText, repo)
 	if err != nil {
 		r.flushThought()
 		// Client wait ended (timeout / cancel / transport); stop the in-process

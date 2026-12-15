@@ -24,6 +24,11 @@ import (
 // keepLastToolResults is how many recent tool payloads stay verbatim in-context.
 const keepLastToolResults = 6
 
+// PromptMetaRepositoryKey carries the workspace-relative checkout selected by the Run.
+const PromptMetaRepositoryKey = "roundpen.repository"
+
+type runShellDirKey struct{}
+
 // PermissionMetaKindKey marks permission requests that present a question or
 // plan approval to the user. The client treats those as dialogs and skips the
 // auto-mode classifier, which only judges tool actions.
@@ -278,6 +283,13 @@ func (a *Agent) Prompt(_ context.Context, params acp.PromptRequest) (acp.PromptR
 	// The ACP pipe cannot carry context values, so re-attach the authenticated
 	// actor for the owner-scoped sandbox/memory calls made by tools.
 	ctx = authz.WithActor(ctx, a.deps.Actor.Authz())
+	if repo, _ := params.Meta[PromptMetaRepositoryKey].(string); repo != "" {
+		rel, err := tools.ResolveWorkspacePath(repo)
+		if err != nil || rel != repo {
+			return acp.PromptResponse{}, fmt.Errorf("invalid Run repository")
+		}
+		ctx = context.WithValue(ctx, runShellDirKey{}, tools.GuestAbs(rel))
+	}
 	a.mu.Lock()
 	s.cancel = cancel
 	s.turnSeq++

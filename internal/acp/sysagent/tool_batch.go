@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"path"
 	"strings"
 	"sync"
 	"time"
@@ -109,6 +110,26 @@ func (a *Agent) runToolBatch(
 	}
 }
 
+// Resolve before announcing a Bash call so approvals and history show the
+// same working directory used by the foreground or background launcher.
+func applyRunWorkdir(ctx context.Context, args any) bool {
+	dir, _ := ctx.Value(runShellDirKey{}).(string)
+	input, ok := args.(map[string]any)
+	if dir == "" || !ok {
+		return false
+	}
+	workdir, ok := input["workdir"].(string)
+	if !ok && input["workdir"] != nil {
+		return false // Let Bash reject malformed arguments.
+	}
+	workdir = strings.TrimSpace(workdir)
+	if path.IsAbs(workdir) {
+		return false
+	}
+	input["workdir"] = path.Join(dir, workdir)
+	return true
+}
+
 func (a *Agent) prepareToolCall(
 	ctx context.Context,
 	sid string,
@@ -124,6 +145,11 @@ func (a *Agent) prepareToolCall(
 	var argsObj any
 	if err := json.Unmarshal(args, &argsObj); err != nil {
 		argsObj = map[string]any{"raw": string(args)}
+	} else if name == "Bash" && applyRunWorkdir(ctx, argsObj) {
+		args, err = json.Marshal(argsObj)
+		if err != nil {
+			return preparedCall{}, err
+		}
 	}
 	tool, ok := a.deps.Tools.Get(name)
 	title := name
