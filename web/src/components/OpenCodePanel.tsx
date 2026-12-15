@@ -1,35 +1,61 @@
 import { useEffect, useRef, useState } from 'react'
-import { agents, type OpenCodeAccount, type OpenCodePreferences } from '../api'
+import { agents, type OpenCodeAccount, type OpenCodePreferences, type OpenCodeService } from '../api'
+import { systemOpenCode } from '../lib/openCode'
 import { useT } from '../i18n'
 
 type Props = { executor: string; change: (value: string) => void }
 
-export function OpenCodePanel({ executor, change, continueChat, setContinueChat, isolated }: Props & {
+type ServiceProps = Props & { services: OpenCodeService[] }
+
+export function SystemServices({ services, executor, change, disabled }: ServiceProps & { disabled?: boolean }) {
+  const t = useT()
+  const selected = services.find(s => s.executor === executor)
+  if (!services.length && !systemOpenCode(executor)) return null
+  return <>
+    <div className="run-oc-options" role="group" aria-label={t('run.ocServices')}>
+      <strong>{t('run.ocServices')}</strong>
+      {services.map(service => (
+        <button key={service.executor} type="button" className="rp-link" disabled={disabled}
+          aria-pressed={executor === service.executor} onClick={() => change(service.executor)}>
+          {service.name} · {service.model} · {t(service.vendor === 'opencode-go' ? 'settings.ocShared' : 'settings.ocMetered')}
+          {service.effective && ' · ' + t('run.ocDefault')}
+        </button>
+      ))}
+    </div>
+    {selected && <span>{t('run.ocSystemHint')} {t(selected.vendor === 'opencode-go' ? 'run.ocSharedHint' : 'run.ocMeteredHint')}</span>}
+    {systemOpenCode(executor) && !selected && <span role="alert">{t('run.ocUnavailable')}</span>}
+  </>
+}
+
+export function OpenCodePanel({ executor, change, continueChat, setContinueChat, isolated, services, allowCLI }: ServiceProps & {
+  allowCLI: boolean
   isolated: boolean
   continueChat: boolean
   setContinueChat: (value: boolean) => void
 }) {
   const t = useT()
   const [expanded, setExpanded] = useState(false)
+  const system = systemOpenCode(executor)
   const go = executor.startsWith('opencode-go/')
   return (
     <div className="run-external-note">
-      <div className="run-oc-options">
-        <button className="rp-link" aria-pressed={!go} onClick={() => change('opencode')}>{t('run.openCode')}</button>
-        <button className="rp-link" aria-pressed={go} onClick={() => { if (!go) change('opencode-go/') }}>OpenCode Go</button>
+      <SystemServices services={services} executor={executor} change={change} />
+      {allowCLI && <div className="run-oc-options">
+        <button className="rp-link" aria-pressed={executor === 'opencode'} onClick={() => change('opencode')}>{t('run.openCode')}</button>
+        <button className="rp-link" aria-pressed={go} onClick={() => { if (!go) change('opencode-go/') }}>{services.length ? t('settings.ocPersonalGo') : 'OpenCode Go'}</button>
         <a href="https://opencode.ai/console" target="_blank" rel="noreferrer">{t('run.ocConsole')} ↗</a>
-      </div>
+      </div>}
       {go && <GoAccount executor={executor} change={change} />}
-      <p>{isolated && t('run.ocIsolated')} {t('run.openCodeHint')} {t(go ? 'run.ocBilling' : 'run.ocFree')}</p>
+      {!system && <p>{isolated && t('run.ocIsolated')} {t('run.openCodeHint')} {t(go ? 'run.ocBilling' : 'run.ocFree')}</p>}
       <label className="run-oc-continue">
         <input type="checkbox" checked={continueChat} onChange={e => setContinueChat(e.target.checked)} />
         {t('run.ocContinue')}
       </label>
       {continueChat && <p>{t('run.ocHistory')}</p>}
-      <details className="run-oc-jobs" onToggle={e => setExpanded(e.currentTarget.open)}>
+      {!system && <details className="run-oc-jobs" onToggle={e => setExpanded(e.currentTarget.open)}>
         <summary>{t('run.ocBackground')}</summary>
         {expanded && <BackgroundSettings executor={executor} />}
-      </details>
+      </details>}
     </div>
   )
 }

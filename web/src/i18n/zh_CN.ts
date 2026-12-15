@@ -62,6 +62,13 @@ export const zh_CN: Record<MessageKey, string> = {
   'run.auto': '自动批准',
   'run.openCode': 'OpenCode 免费',
   'run.openCodeHint': '任务、读取的文件和工具结果会发给 OpenCode 及模型提供方，请勿提交敏感信息。浏览器、NAS 操作和文件修改需逐次确认。不执行终端命令。',
+  'run.ocSystem': '系统',
+  'run.ocServices': '系统模型服务',
+  'run.ocSystemHint': '使用系统已配置的密钥，沿用默认助手的工具和审批设置。任务、文件和工具结果会发给 OpenCode 及模型提供方。',
+  'run.ocSharedHint': '消耗工作区 Go 共享订阅额度。开启 Use balance 后，超额可能扣除工作区余额。',
+  'run.ocMeteredHint': '按用量扣除工作区余额。',
+  'run.ocUnavailable': '系统服务或模型已更改或停用，请重新选择。',
+  'run.ocSystemRetry': '使用原系统 OpenCode 服务和模型重新运行？任务、文件和工具结果会发给外部服务，并消耗工作区余额或订阅额度。',
   'run.ocIsolated': '该助手未开启 Shell，OpenCode 无法读取或修改项目工作区。',
   'run.ocContinue': '连续对话',
   'run.ocHistory': '保持当前选择，仅带上同一会话、仓库和 OpenCode 选项下最近 12 轮连续问答。切换助手或清空上下文后重新开始。',
@@ -621,7 +628,7 @@ export const zh_CN: Record<MessageKey, string> = {
 
   'settings.llmgw.intro': '管理可用的模型服务。更改系统默认模型会影响跟随系统设置的用户。',
   'settings.ocChat': '我的对话默认设置',
-  'settings.ocScope': '仅对你重新打开的网页助手对话生效。OpenCode 需要助手能访问开发站点。系统模型、定时任务和后台 Agent 的设置保持不变。',
+  'settings.ocScope': '仅对你重新打开的网页助手对话生效。免费模式和个人 Go 需要助手能访问开发站点。系统模型、定时任务和后台 Agent 的设置保持不变。',
   'settings.ocCurrent': '当前默认',
   'settings.ocPersonalGo': 'OpenCode Go（个人）',
   'settings.ocGuest': '无需 OpenCode 账号或 API Key。通过官方客户端选择零价格模型，额度用尽或模型不可用时停止，不转付费。',
@@ -1036,9 +1043,9 @@ export const zh_CN: Record<MessageKey, string> = {
   'settings.itemOption.llm.vendor.opencode': 'OpenCode（按量计费）',
   'settings.itemOption.llm.vendor.opencode-go': 'OpenCode Go（订阅）',
   'settings.itemOptionHint.llm.vendor.opencode':
-    '填写 OpenCode Console 工作区的 API Key。使用此服务的用户共享工作区余额。如需免密钥对话，请返回「添加模型服务」选择「OpenCode 免费」。',
+    '填写 OpenCode Console 工作区的 API Key。启用后可在 Run 的 OpenCode 面板直接选择，使用此服务的用户共享工作区余额。如需免密钥对话，请返回「添加模型服务」选择「OpenCode 免费」。',
   'settings.itemOptionHint.llm.vendor.opencode-go':
-    '填写已订阅 Go 的工作区 API Key。使用此服务的用户共享订阅额度。若开启 Use balance，超额后会扣除工作区余额。',
+    '填写已订阅 Go 的工作区 API Key。启用后可在 Run 的 OpenCode 面板直接选择，使用此服务的用户共享订阅额度。若开启 Use balance，超额后会扣除工作区余额。',
   'settings.itemOptionHint.llm.vendor.custom': '自行填写协议、接口地址和 API Key。',
   'settings.itemOptionHint.llm.vendor.deepseek':
     '只需 API Key 和模型。联网搜索使用 DeepSeek 自己的搜索。',

@@ -1,4 +1,3 @@
-import { assistantsApi } from '../api'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import {
@@ -6,6 +5,8 @@ import {
   IconChevronDown, IconChevronRight, IconClock, IconCode, IconFolder, IconHistory, IconPlay,
   IconPlus, IconSearch, IconShieldStroked, IconStop, IconTerminal, IconTickCircle,
 } from '@douyinfe/semi-icons'
+import { agents, assistantsApi, type OpenCodeService } from '../api'
+import { systemOpenCode } from '../lib/openCode'
 import { OpenCodePanel } from './OpenCodePanel'
 import { RunRepoPicker } from './RunRepoPicker'
 import { useT } from '../i18n'
@@ -112,6 +113,7 @@ type ComposerProps = {
   change: (value: string) => void
   submit: (text: string) => void
   showOpenCode: boolean
+  services?: OpenCodeService[]
   continueChat: boolean
   setContinueChat: (value: boolean) => void
   openCode: string
@@ -146,12 +148,30 @@ export function RunComposer(props: ComposerProps) {
   }, [homeAssistant])
   const [preparing, setPreparing] = useState(false)
   const locked = busy || queued
+  const [updatedServices, setUpdatedServices] = useState<OpenCodeService[]>()
+  const services = updatedServices ?? props.services ?? []
+  const effective = services.find(service => service.effective)
+  const system = systemOpenCode(props.openCode)
+  const panelOpen = !!props.openCode && !locked
+  // Refresh on opening the picker or returning from another settings tab.
+  // Never silently replace an explicit choice if its service has changed.
+  useEffect(() => {
+    if (!panelOpen) return
+    const controller = new AbortController()
+    const refresh = () => agents.openCodeChat(undefined, controller.signal)
+      .then(result => { if (!controller.signal.aborted) setUpdatedServices(result.services ?? []) })
+      .catch(() => { /* The server revalidates the selection before sending. */ })
+    void refresh()
+    window.addEventListener('focus', refresh)
+    return () => { controller.abort(); window.removeEventListener('focus', refresh) }
+  }, [panelOpen])
   const { repository, setRepository } = props
   const valid = repository === null || (
     /^[\p{L}\p{N}_./ -]{1,240}$/u.test(repository.trim()) &&
     (repository.trim() === '.' || !repository.trim().split('/').some(part => ['', '.', '..', '.git', '.roundpen'].includes(part.toLowerCase())))
   )
   const ready = !preparing && valid && !!draft.trim() && props.openCode !== 'opencode-go/'
+    && (!system || services.some(service => service.executor === props.openCode))
   const send = () => { if (!locked && ready) submit(draft.trim()) }
   const hint = t(auto ? 'run.autoHint' : 'run.manualHint')
   return (
@@ -174,7 +194,7 @@ export function RunComposer(props: ComposerProps) {
           <RunRepoPicker sessionId={props.sessionId} value={repository} onChange={setRepository}
             valid={valid} locked={locked || preparing} onPreparing={setPreparing} />
         )}
-        {props.openCode && !locked && <OpenCodePanel isolated={shell === false} executor={props.openCode} change={props.setOpenCode}
+        {panelOpen && <OpenCodePanel services={services} allowCLI={props.showOpenCode} isolated={shell === false} executor={props.openCode} change={props.setOpenCode}
           continueChat={props.continueChat} setContinueChat={props.setContinueChat} />}
         <div className="run-composer-actions">
           <Link to={props.project ? '/workspace?path=' + encodeURIComponent(props.project.repoPath) : '/workspace'} state={{ fromComposer: location.pathname + location.search }} title={t('run.workspace')} aria-label={t('run.workspace')} className="rp-link run-path">
@@ -187,13 +207,14 @@ export function RunComposer(props: ComposerProps) {
               <IconBranch />Git{repository === null && <IconChevronDown size="small" />}
             </button>
           )}
-          {(props.showOpenCode || props.openCode) && (
+          {(props.showOpenCode || props.openCode || services.length > 0) && (
             <button className="rp-link run-opencode" aria-label="OpenCode" aria-pressed={!!props.openCode} disabled={locked}
-              title={t('run.openCodeHint')} onClick={() => props.setOpenCode(props.openCode ? '' : 'opencode')}>
-              <IconCode />OpenCode<IconChevronDown size="small" />
+              title={t(system || (!props.openCode && effective) ? 'run.ocSystemHint' : 'run.openCodeHint')}
+              onClick={() => props.setOpenCode(props.openCode ? '' : effective?.executor ?? (props.showOpenCode ? 'opencode' : services[0].executor))}>
+              <IconCode />OpenCode{!props.openCode && effective && (effective.vendor === 'opencode-go' ? ' Go' : '') + ' · ' + t('run.ocSystem')}<IconChevronDown size="small" />
             </button>
           )}
-          {!props.openCode && <button className="rp-link run-policy" title={hint} aria-pressed={auto} disabled={!connected || locked}
+          {(!props.openCode || system) && <button className="rp-link run-policy" title={hint} aria-pressed={auto} disabled={!connected || locked}
             onClick={() => { if (auto || window.confirm(t('run.autoConfirm'))) toggleAuto() }}>
             <IconShieldStroked />{t(auto ? 'run.auto' : 'run.autoOff')}
           </button>}

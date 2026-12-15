@@ -7,6 +7,7 @@ import { AgentBrowserPanel } from '../components/AgentBrowserPanel'
 import { useAssistantLayout } from '../components/AssistantLayout'
 import { RunComposer, RunStatus } from '../components/RunHome'
 import { useT } from '../i18n'
+import { systemOpenCode } from '../lib/openCode'
 import { useRunDrafts } from '../lib/runDrafts'
 import { approvalLabels, collectRuns, runPrompt, type Run } from '../lib/runs'
 import { useRunSession } from '../lib/useRunSession'
@@ -147,13 +148,14 @@ function Session({ id }: { id: string }) {
   const retry = () => {
     if (!run?.request.runId || busy || queued) return
     const executor = run.request.meta?.executor
-    const confirmKey = executor?.startsWith('opencode-go/') ? 'run.ocRetry' : executor ? 'run.openCodeRetry' : 'run.retryConfirm'
+    const confirmKey = systemOpenCode(executor) ? 'run.ocSystemRetry' : executor?.startsWith('opencode-go/') ? 'run.ocRetry' : executor ? 'run.openCodeRetry' : 'run.retryConfirm'
     if (!window.confirm(t(confirmKey))) return
     live.submit(runPrompt(run.request), { repository: run.request.repository, retryOf: run.request.runId, executor })
     setParams({ run: String((current?.number ?? 0) + 1) })
   }
   const composer = (
     <RunComposer project={project} assistantId={assistant?.id} sessionId={id} draft={draft} change={setDraft} submit={submit} repository={repository} setRepository={setRepository}
+      services={session?.openCodeServices}
       showOpenCode={session?.providerId === 'sysadmin' && !!assistant && assistant.networkTier !== 'none'}
       openCode={busy || queued ? current?.request.meta?.executor || '' : openCode} setOpenCode={value => { setOpenCode(value); if (!value) setContinueChat(false) }}
       continueChat={continueChat} setContinueChat={setContinueChat}

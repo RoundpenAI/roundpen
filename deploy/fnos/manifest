@@ -23,4 +23,4 @@ service_port          = 9527
 checkport             = true
 ctl_stop              = true
 disable_authorization_path = false
-changelog             = 2.6.7 内置 FREE 更名为「Roundpen 免费体验」，标明每台设备终身共享 100 轮。其他模型服务临时限流时不再误报体验用尽。
+changelog             = 2.6.8 Run 可直接选用系统已配置的 OpenCode 按量服务和 Go 共享订阅，无需重复填写密钥。支持设为个人对话默认，保留免费模式和个人 Go 订阅。

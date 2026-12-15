@@ -29,6 +29,13 @@ type ModelRunner interface {
 	Run(ctx context.Context, system, user string) (string, error)
 }
 
+type webModelKey struct{}
+
+// WithWebModel keeps page extraction on the same provider as this turn.
+func WithWebModel(ctx context.Context, model ModelRunner) context.Context {
+	return context.WithValue(ctx, webModelKey{}, model)
+}
+
 // WebBinder runs the WebFetch tool.
 type WebBinder struct {
 	HTTP  *http.Client // 生产用 NewWebHTTPClient 构造
@@ -166,7 +173,11 @@ func webContentToText(u *url.URL, contentType string, body []byte) (string, erro
 }
 
 func (b *WebBinder) extract(ctx context.Context, prompt, content string) (string, error) {
-	if b.Model == nil {
+	model, _ := ctx.Value(webModelKey{}).(ModelRunner)
+	if model == nil {
+		model = b.Model
+	}
+	if model == nil {
 		return "", fmt.Errorf("web fetch extraction is not configured")
 	}
 	if len(content) > maxWebMarkdown {
@@ -176,7 +187,7 @@ func (b *WebBinder) extract(ctx context.Context, prompt, content string) (string
 	defer cancel()
 	user := "Web page content:\n---\n" + content + "\n---\n\n" + prompt +
 		"\n\nProvide a concise response based only on the content above. Include relevant details and code examples as needed."
-	out, err := b.Model.Run(ctx, "", user)
+	out, err := model.Run(ctx, "", user)
 	if err != nil {
 		return "", fmt.Errorf("web fetch extraction failed: %w", err)
 	}

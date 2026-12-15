@@ -291,6 +291,9 @@ func main() {
 
 	agentHandler, ticketStore, provisioner := newAgentAPI(cfg, db, logger, agentStore, assistantStore, mgr, gw, browserHub, envSvc, acpMgr, autoEvaluator, publicURL, proxyForUser, userVKey, itemsCat, pushSvc)
 	agentHandler.OpenCode = &opencode.Accounts{DB: db.SQL, Box: secretBox}
+	if cfg.LLMGW.Enabled {
+		agentHandler.OpenCode.Items = itemsCat
+	}
 
 	// A pending assist ticket is only actionable while the process that raised
 	// its permission request still holds the wait; nothing survives a restart,

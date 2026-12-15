@@ -11,6 +11,7 @@ export type AgentProvider = {
 
 export type AgentSession = {
   defaultExecutor?: string
+  openCodeServices?: OpenCodeService[]
   projectId?: string
   id: string
   userId: string
@@ -80,6 +81,14 @@ export type AgentBrowserStatus = {
   takeover: boolean
 }
 
+export type OpenCodeService = {
+  executor: string
+  name: string
+  vendor: 'opencode' | 'opencode-go'
+  model: string
+  effective?: boolean
+}
+
 export type OpenCodePreferences = { routine: string; worker: string }
 
 export type OpenCodeAccount = {
@@ -90,7 +99,7 @@ export type OpenCodeAccount = {
 
 export const agents = {
   openCodeChat: (executor?: string, signal?: AbortSignal) =>
-    api<{ executor: string }>('/v1/me/opencode-chat', {
+    api<{ executor: string; services?: OpenCodeService[] | null }>('/v1/me/opencode-chat', {
       method: executor === undefined ? 'GET' : 'PUT', signal,
       body: executor === undefined ? undefined : JSON.stringify({ executor }),
     }),

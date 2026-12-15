@@ -26,6 +26,7 @@ const keepLastToolResults = 6
 
 // PromptMetaRepositoryKey carries the workspace-relative checkout selected by the Run.
 const PromptMetaRepositoryKey = "roundpen.repository"
+const PromptMetaExecutorKey = "roundpen.executor"
 
 type runShellDirKey struct{}
 
@@ -74,8 +75,9 @@ type session struct {
 
 // Deps wires LLM + tools for one agent instance.
 type Deps struct {
-	LLM       LLMConfig
-	Tools     *tools.Registry
+	LLM        LLMConfig
+	ResolveLLM func(executor string) (LLMConfig, error)
+	Tools      *tools.Registry
 	// Gateway is the unified tool invoke path. When nil, New wraps Tools.
 	Gateway *toolgw.Gateway
 	// Policy is the optional assistant constitution enforced inside toolgw
@@ -86,10 +88,10 @@ type Deps struct {
 	// PolicyLookup reloads the constitution on each tool invoke when set.
 	PolicyLookup func(ctx context.Context) *policy.Profile
 	Actor        tools.Actor
-	History     MessageSource
-	SessionID   string // Roundpen agent session id (for history replay)
-	AssistantID string
-	Evaluator   automode.Evaluator
+	History      MessageSource
+	SessionID    string // Roundpen agent session id (for history replay)
+	AssistantID  string
+	Evaluator    automode.Evaluator
 	// Profile selects system prompt + is mirrored in tools.SessionSurface.
 	// Empty means the default System Agent persona.
 	Profile string
@@ -312,7 +314,19 @@ func (a *Agent) Prompt(_ context.Context, params acp.PromptRequest) (acp.PromptR
 		}
 	}
 
-	if err := a.turn(ctx, s, userText); err != nil {
+	executor, _ := params.Meta[PromptMetaExecutorKey].(string)
+	cfg := a.deps.LLM
+	if a.deps.ResolveLLM != nil {
+		var err error
+		cfg, err = a.deps.ResolveLLM(executor)
+		if err != nil {
+			return acp.PromptResponse{}, err
+		}
+	} else if executor != "" {
+		return acp.PromptResponse{}, ErrLLMNotConfigured
+	}
+	ctx = tools.WithWebModel(ctx, cfg)
+	if err := a.turn(ctx, s, userText, cfg, executor != ""); err != nil {
 		if ctx.Err() != nil {
 			return acp.PromptResponse{StopReason: acp.StopReasonCancelled}, nil
 		}
@@ -349,13 +363,13 @@ func (a *Agent) SteerSession(sid, text string) error {
 	}
 }
 
-func (a *Agent) turn(ctx context.Context, s *session, userText string) error {
+func (a *Agent) turn(ctx context.Context, s *session, userText string, llm LLMConfig, isolated bool) error {
 	sid := s.id
 	quotaUnit, err := newQuotaUnit()
 	if err != nil {
 		return err
 	}
-	messages := a.buildPromptMessages(ctx, userText)
+	messages := a.buildPromptMessages(ctx, userText, isolated)
 	// Steers that arrived before this turn started are already part of the
 	// replay above (they were persisted); keep only ones delivered from here on.
 	discardInbox(s.inbox)
@@ -376,7 +390,7 @@ func (a *Agent) turn(ctx context.Context, s *session, userText string) error {
 		}
 		var streamed bool
 		streamOnce := func() (chatMessage, string, error) {
-			cfg := a.deps.LLM
+			cfg := llm
 			if u := strings.TrimSpace(a.deps.Actor.Username); u != "" {
 				cfg.UserID = u
 			}

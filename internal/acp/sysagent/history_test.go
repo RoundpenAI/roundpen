@@ -125,7 +125,7 @@ func TestSystemPromptMentionsWebTools(t *testing.T) {
 	reg := tools.NewRegistry()
 	tools.RegisterWebSearch(reg, &tools.WebSearchBinder{APIKey: "k"})
 	a := New(Deps{Tools: reg})
-	msgs := a.buildPromptMessages(context.Background(), "hi")
+	msgs := a.buildPromptMessages(context.Background(), "hi", false)
 	if len(msgs) == 0 || msgs[0].Role != "system" {
 		t.Fatalf("unexpected messages: %+v", msgs)
 	}
@@ -138,7 +138,7 @@ func TestSystemPromptMentionsWebTools(t *testing.T) {
 
 func TestSystemPromptPrefersWebFetchOverBrowser(t *testing.T) {
 	a := New(Deps{})
-	msgs := a.buildPromptMessages(context.Background(), "hi")
+	msgs := a.buildPromptMessages(context.Background(), "hi", false)
 	if len(msgs) == 0 || msgs[0].Role != "system" {
 		t.Fatalf("unexpected messages: %+v", msgs)
 	}
@@ -155,7 +155,7 @@ func TestSystemPromptPrefersWebFetchOverBrowser(t *testing.T) {
 
 func TestSystemPromptMentionsWorkspaceLayout(t *testing.T) {
 	a := New(Deps{})
-	msgs := a.buildPromptMessages(context.Background(), "hi")
+	msgs := a.buildPromptMessages(context.Background(), "hi", false)
 	if len(msgs) == 0 || msgs[0].Role != "system" {
 		t.Fatalf("unexpected messages: %+v", msgs)
 	}
@@ -168,7 +168,7 @@ func TestSystemPromptMentionsWorkspaceLayout(t *testing.T) {
 
 func TestSystemPromptTeachesHostGrantWrites(t *testing.T) {
 	a := New(Deps{})
-	msgs := a.buildPromptMessages(context.Background(), "hi")
+	msgs := a.buildPromptMessages(context.Background(), "hi", false)
 	if len(msgs) == 0 || msgs[0].Role != "system" {
 		t.Fatalf("unexpected messages: %+v", msgs)
 	}
@@ -236,7 +236,7 @@ func TestRestorePreambleHonorsClearMarker(t *testing.T) {
 
 func TestSystemPromptOmitsWebSearchWhenUnconfigured(t *testing.T) {
 	a := New(Deps{})
-	msgs := a.buildPromptMessages(context.Background(), "hi")
+	msgs := a.buildPromptMessages(context.Background(), "hi", false)
 	if len(msgs) == 0 || msgs[0].Role != "system" {
 		t.Fatalf("unexpected messages: %+v", msgs)
 	}

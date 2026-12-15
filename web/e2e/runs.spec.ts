@@ -594,7 +594,16 @@ test('offline toolchains allow cached projects and keep blocked projects out of 
   await expect(panel.getByRole('button', { name: '准备所选环境' })).toBeEnabled()
 })
 
-async function mockChatDefault(page: Page) {
+const goService = {
+  executor: 'opencode-system/opencode-go/office/glm-5.4', vendor: 'opencode-go',
+  model: 'glm-5.4', name: '团队 Go', effective: true,
+}
+const meteredService = {
+  executor: 'opencode-system/opencode/console/kimi-k3', vendor: 'opencode',
+  model: 'kimi-k3', name: '工作区 Console', effective: false,
+}
+
+async function mockChatDefault(page: Page, services: typeof goService[] = []) {
   const writes: unknown[] = []
   let executor = ''
   await page.route('**/v1/me/opencode-chat', async route => {
@@ -603,14 +612,65 @@ async function mockChatDefault(page: Page) {
       writes.push(body)
       executor = body.executor
     }
-    await route.fulfill({ json: { executor } })
+    await route.fulfill({ json: { executor, services } })
   })
   await page.route('**/v1/agent-sessions/sess-seed', async route => {
     const response = await route.fetch()
-    await route.fulfill({ response, json: { ...await response.json(), defaultExecutor: executor } })
+    await route.fulfill({ response, json: { ...await response.json(), defaultExecutor: executor, openCodeServices: services } })
   })
   return writes
 }
+
+test('OpenCode uses configured Go and metered services without connecting a personal account', async ({ page }) => {
+  const sent: ChatActionFrame[] = []
+  const personal: string[] = []
+  page.on('request', req => { if (req.url().includes('/v1/me/opencode-go')) personal.push(req.method()) })
+  const writes = await mockChatDefault(page, [goService, meteredService])
+  await page.setViewportSize({ width: 375, height: 740 })
+  await openRuns(page, frame => { if (frame.type === 'prompt') sent.push(frame) })
+  const toggle = page.getByRole('button', { name: 'OpenCode', exact: true })
+  await expect(toggle).toContainText('OpenCode Go · 系统')
+  await toggle.click()
+  const shared = page.getByRole('button', { name: /团队 Go · glm-5.4 · 共享订阅/ })
+  await expect(shared).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByLabel('OpenCode 个人 API Key')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'OpenCode Go（个人）' })).toBeVisible()
+  await page.getByRole('button', { name: 'OpenCode 免费', exact: true }).click()
+  await expect(shared).toHaveAttribute('aria-pressed', 'false')
+  await page.getByRole('button', { name: /工作区 Console · kimi-k3 · 按量计费/ }).click()
+  await expect(page.getByText(/按用量扣除工作区余额/)).toBeVisible()
+  await page.getByLabel('任务描述').fill('检查项目')
+  await page.getByRole('button', { name: '开始 Run' }).click()
+  await expect.poll(() => sent[0]?.executor).toBe(meteredService.executor)
+  expect(writes).toEqual([])
+  expect(personal).toEqual([])
+})
+
+test('OpenCode chat default links to the selected system service and fails closed when disabled', async ({ page }) => {
+  const services = [goService]
+  const writes = await mockChatDefault(page, services)
+  await loginViaApi(page)
+  await page.goto('/settings/slots')
+  const defaults = page.getByRole('group', { name: '我的对话默认设置' })
+  await defaults.getByRole('button', { name: /团队 Go/ }).click()
+  await defaults.getByRole('button', { name: '设为我的对话默认' }).click()
+  await expect(defaults.getByRole('status')).toContainText('已保存')
+  expect(writes).toEqual([{ executor: goService.executor }])
+  const sent: ChatActionFrame[] = []
+  await openRuns(page, frame => { if (frame.type === 'prompt') sent.push(frame) })
+  await expect(page.getByRole('button', { name: /团队 Go/ })).toHaveAttribute('aria-pressed', 'true')
+  await page.getByLabel('任务描述').fill('总结')
+  await page.getByRole('button', { name: '开始 Run' }).click()
+  await expect.poll(() => sent[0]?.executor).toBe(goService.executor)
+  services.pop()
+  await page.goto(session)
+  await expect(page.getByText(/系统服务或模型已更改或停用/)).toBeVisible()
+  await page.getByLabel('任务描述').fill('再试')
+  await expect(page.getByRole('button', { name: '开始 Run' })).toBeDisabled()
+  await page.getByRole('button', { name: 'OpenCode 免费' }).click()
+  await expect(page.getByRole('button', { name: '开始 Run' })).toBeEnabled()
+  expect(sent).toHaveLength(1)
+})
 
 test('OpenCode Free in Model services saves a personal chat default without a key', async ({ page }) => {
   const sent: ChatActionFrame[] = []

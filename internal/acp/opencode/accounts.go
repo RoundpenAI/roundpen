@@ -11,12 +11,14 @@ import (
 	"time"
 
 	"github.com/RoundpenAI/roundpen/internal/secretbox"
+	"github.com/RoundpenAI/roundpen/internal/settingitems"
 )
 
 // Accounts stores a separate, encrypted OpenCode Console key per Roundpen user.
 type Accounts struct {
-	DB  *sql.DB
-	Box *secretbox.Box
+	DB    *sql.DB
+	Box   *secretbox.Box
+	Items *settingitems.Catalog
 }
 
 var (

@@ -60,6 +60,13 @@ export const en = {
   'run.auto': 'Auto-approve',
   'run.openCode': 'OpenCode Free',
   'run.openCodeHint': 'OpenCode and the model provider receive tasks, files read and tool results. Keep sensitive data out. Browser and NAS actions and edits require approval. Shell commands are disabled.',
+  'run.ocSystem': 'System',
+  'run.ocServices': 'System model services',
+  'run.ocSystemHint': 'Uses the configured system key and the default assistant’s tools and approval settings. OpenCode and the model provider receive tasks, files and tool results.',
+  'run.ocSharedHint': 'Uses the shared Go subscription. With Use balance enabled, overages may draw from the workspace balance.',
+  'run.ocMeteredHint': 'Usage is billed to the workspace balance.',
+  'run.ocUnavailable': 'This service or model has changed or is disabled. Choose another option.',
+  'run.ocSystemRetry': 'Retry with the original system OpenCode service and model? Tasks, files and tool results are shared externally. This uses the workspace balance or subscription.',
   'run.ocIsolated': 'Shell is off for this assistant. OpenCode cannot read or edit the project workspace.',
   'run.ocContinue': 'Continue this conversation',
   'run.ocHistory': 'Keep this selection and share up to 12 recent consecutive exchanges in this session with the same checkout and OpenCode selection. Switching assistants or clearing context starts fresh.',
@@ -624,7 +631,7 @@ export const en = {
 
   'settings.llmgw.intro': 'Manage model services. Changing the default affects users who follow system settings.',
   'settings.ocChat': 'My chat default',
-  'settings.ocScope': 'Applies when you open or reopen an assistant chat on the web. OpenCode needs access to developer sites. System models, schedules and background agents stay unchanged.',
+  'settings.ocScope': 'Applies when you open or reopen an assistant chat on the web. Free and personal Go require access to developer sites. System models, schedules and background agents stay unchanged.',
   'settings.ocCurrent': 'Current default',
   'settings.ocPersonalGo': 'OpenCode Go (personal)',
   'settings.ocGuest': 'No OpenCode account or API key required. The official client uses only zero-cost models. If the allowance runs out or no free model is available, the run stops without switching to a paid model.',
@@ -1051,9 +1058,9 @@ export const en = {
   'settings.itemOption.llm.vendor.opencode': 'OpenCode (pay as you go)',
   'settings.itemOption.llm.vendor.opencode-go': 'OpenCode Go (subscription)',
   'settings.itemOptionHint.llm.vendor.opencode':
-    'Use an OpenCode Console workspace API key. Users of this service share the workspace balance. For keyless chat, return to Add model service and choose OpenCode Free.',
+    'Use an OpenCode Console workspace API key. Once enabled, this service appears in the OpenCode panel in Run. Users share the workspace balance. For keyless chat, return to Add model service and choose OpenCode Free.',
   'settings.itemOptionHint.llm.vendor.opencode-go':
-    'Use a workspace API key with a Go subscription. Users of this service share the allowance. With Use balance enabled, overages draw from the workspace balance.',
+    'Use a workspace API key with a Go subscription. Once enabled, this service appears in the OpenCode panel in Run. Users share the allowance. With Use balance enabled, overages draw from the workspace balance.',
   'settings.itemOptionHint.llm.vendor.custom':
     'Fill in the protocol, base URL and API key yourself.',
   'settings.itemOptionHint.llm.vendor.deepseek':

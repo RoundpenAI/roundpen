@@ -580,6 +580,8 @@ func (r *runner) executeTurn(ctx context.Context, text string, job *manager.Open
 		if errors.Is(openCodeCtx.Err(), context.Canceled) {
 			stop, err = acp.StopReasonCancelled, nil
 		}
+	} else if executor != "" {
+		stop, err = r.promptSystemService(ctx, runID, repo, promptText, executor, job)
 	} else {
 		stop, err = r.acp.PromptInRepository(ctx, r.session.ID, promptText, repo)
 	}

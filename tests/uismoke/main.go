@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 
+	"github.com/RoundpenAI/roundpen/internal/acp/opencode"
 	"github.com/RoundpenAI/roundpen/internal/api/auth"
 	"github.com/RoundpenAI/roundpen/internal/api/envapi"
 	"github.com/RoundpenAI/roundpen/internal/browser"
@@ -171,7 +173,7 @@ func main() {
 		writeJSON(w, llmgw.Vendors())
 	})
 	mux.HandleFunc("GET /v1/me/opencode-chat", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, map[string]string{"executor": ""})
+		writeJSON(w, map[string]any{"executor": "", "services": opencode.SystemServices(itemsCat, "admin")})
 	})
 	mux.HandleFunc("GET /v1/me/oauth/providers", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, map[string]any{"providers": providers.list()})
@@ -251,7 +253,9 @@ func main() {
 	})
 	mux.HandleFunc("GET /v1/agent-sessions/{id}", func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("id") == seed.sessionID() {
-			writeJSON(w, seed.session)
+			session := maps.Clone(seed.session)
+			session["openCodeServices"] = opencode.SystemServices(itemsCat, "admin")
+			writeJSON(w, session)
 			return
 		}
 		http.NotFound(w, r)

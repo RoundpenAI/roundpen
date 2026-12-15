@@ -125,8 +125,8 @@ func Vendors() []Vendor {
 			SearchBase: "https://open.bigmodel.cn/api/paas/v4",
 		},
 		// Console and Go have different billing paths. These are system
-		// providers with their own workspace keys, independent of Run's ACP
-		// executor. Free chat models require the OpenCode client.
+		// providers with their own workspace keys, also selectable per Run.
+		// Free chat models require the OpenCode client.
 		{
 			ID:       VendorOpenCode,
 			Name:     "OpenCode",

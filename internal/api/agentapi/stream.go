@@ -9,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/RoundpenAI/roundpen/internal/acp/opencode"
 	"github.com/RoundpenAI/roundpen/internal/acp/providers"
 	"github.com/RoundpenAI/roundpen/internal/agentsession"
 	"github.com/RoundpenAI/roundpen/internal/api/auth"
@@ -237,7 +236,11 @@ func (h *Handler) sessionAction(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case in.Executor == "":
 			run.prompt(in.Text, in.ClientMsgID, in.Repository, in.RetryOf)
-		case opencode.Valid(in.Executor) && sess.Kind == "chat":
+		case sess.Kind == "chat" && sess.UserID == user.Username && sess.AssistantID != "" && sess.ProviderID == DefaultAssistantProvider:
+			if err := h.OpenCode.ValidateChat(user.Username, in.Executor); err != nil {
+				httpx.WriteErr(w, http.StatusBadRequest, err.Error())
+				return
+			}
 			run.startUserTurn(in.Text, map[string]any{"type": "user", "executor": in.Executor, "continueChat": in.ContinueChat}, in.ClientMsgID, in.Repository, in.RetryOf)
 		default:
 			httpx.WriteErr(w, http.StatusBadRequest, "unknown Run executor")
