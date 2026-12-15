@@ -177,7 +177,7 @@ export function LlmSetupChooser({
             <div style={cardStyle}>
               <Typography.Text strong>自己的 API Key（BYOK）</Typography.Text>
               <Typography.Text type="tertiary" size="small">
-                在模型配置中添加 DeepSeek / Kimi / GLM / OpenRouter 或自定义上游，并设为默认。不受 FREE 配额约束。
+                在模型服务中添加 OpenCode、DeepSeek、Kimi、GLM、OpenRouter 或自定义接口并设为默认。用量按所选服务计费。
               </Typography.Text>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 {!inSettings ? (

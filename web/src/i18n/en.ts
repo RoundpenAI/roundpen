@@ -627,7 +627,7 @@ export const en = {
     'Enable relay (required for Agent Chats & memory embeddings)',
   'settings.llmgw.upstreamTitle': '1 · Upstream providers',
   'settings.llmgw.upstreamHint':
-    'Add FREE, DeepSeek, Kimi, GLM, OpenRouter, or a custom endpoint and set one as default — Agents and chat use it automatically. Built-in platforms need an API key and a model; custom also needs protocol and base URL. Keys are injected into Docker agents only.',
+    'Set a provider as default for users who follow system settings. Built-in platforms need an API key and a model. Custom endpoints also need a protocol and base URL.',
   'settings.llmgw.keepSecret': 'Leave masked to keep the stored secret.',
   'settings.llmgw.agentsTitle': '2 · What Agents use',
   'settings.llmgw.agentsHint':
@@ -1037,6 +1037,12 @@ export const en = {
   'settings.itemOption.llm.vendor.kimi': 'Kimi',
   'settings.itemOption.llm.vendor.glm': 'GLM (Zhipu)',
   'settings.itemOption.llm.vendor.openrouter': 'OpenRouter',
+  'settings.itemOption.llm.vendor.opencode': 'OpenCode (pay as you go)',
+  'settings.itemOption.llm.vendor.opencode-go': 'OpenCode Go (subscription)',
+  'settings.itemOptionHint.llm.vendor.opencode':
+    'Use an OpenCode Console workspace API key. Users of this service share the workspace balance. Personal Run connections and free models stay separate.',
+  'settings.itemOptionHint.llm.vendor.opencode-go':
+    'Use a workspace API key with a Go subscription. Users of this service share the allowance. With Use balance enabled, overages draw from the workspace balance.',
   'settings.itemOptionHint.llm.vendor.custom':
     'Fill in the protocol, base URL and API key yourself.',
   'settings.itemOptionHint.llm.vendor.deepseek':

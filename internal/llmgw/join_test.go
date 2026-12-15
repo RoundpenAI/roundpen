@@ -6,6 +6,8 @@ func TestJoinUpstreamURL(t *testing.T) {
 	cases := []struct {
 		base, path, want string
 	}{
+		{LookupVendor(VendorOpenCode).BaseURL, "/v1/chat/completions", "https://opencode.ai/inference/openai/v1/chat/completions"},
+		{LookupVendor(VendorOpenCodeGo).BaseURL, "/v1/chat/completions", "https://opencode.ai/inference/go/openai/v1/chat/completions"},
 		{"https://openrouter.ai/api/v1", "/v1/messages", "https://openrouter.ai/api/v1/messages"},
 		{"https://openrouter.ai/api/v1/", "/v1/chat/completions", "https://openrouter.ai/api/v1/chat/completions"},
 		{"https://openrouter.ai/api/v1", "/chat/completions", "https://openrouter.ai/api/v1/chat/completions"},

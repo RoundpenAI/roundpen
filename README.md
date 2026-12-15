@@ -36,6 +36,12 @@ Direct access on port `9527` uses a separate `admin` account. The generated init
 3. **Prepare the tools you need.** Open **Development environment** to inspect requirements, source files and available space. Select the relevant folders and click **Prepare selected**. Minimal images prompt for a one-time setup. Skip this step for a code review.
 4. **Run and review.** Click **Start run**. Review the answer, command output and Git diff. The diff includes new, unignored files. Avoid concurrent edits to the repository during a Run. You can confirm a local branch commit and draft a pull request. You control when to push or publish it.
 
+### Use OpenCode as a system model provider
+
+In **Administration → Model services**, add **OpenCode** (pay as you go) or **OpenCode Go** (subscription). Enter a workspace API key, select a model and save. **Set as default** applies the service to regular and system assistants for users following system settings. Individual provider choices still take precedence.
+
+Requests to this service share workspace usage. With [Use balance](https://opencode.ai/docs/console/go/#usage-beyond-limits) enabled, Go overages draw from the workspace balance. Personal Run connections remain separate. Use the OpenCode option in Run for free chat models.
+
 ### Chat and run tasks with OpenCode
 
 Choose an assistant with network access to developer sites or higher. Click **OpenCode** in the composer. The first launch can take a few minutes. OpenCode and the model provider receive your task, files read and tool results. Keep sensitive data out. With Shell off, the assistant uses an empty temporary directory. With Shell on, use **Git** to select a checkout. OpenCode has no terminal access.

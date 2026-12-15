@@ -40,10 +40,8 @@ type Props = {
   defaultSlot?: string
   /** Extra slots bound to the same item when setting the default. */
   alsoBindSlots?: string[]
-  /** When binding, send the item's defaultModel as the slot model param. */
-  bindModelFromItem?: boolean
   /** Replace the default "Add" button (e.g. preset picker). */
-  renderAdd?: (openCreate: (seed?: Partial<SettingItem>) => void) => ReactNode
+  renderAdd?: (openCreate: (seed?: Partial<SettingItem>) => void, vendors: LlmgwVendor[]) => ReactNode
   /** Replace the generic item editor (e.g. browser's two-mode form). */
   renderEditor?: (props: ItemEditorRenderProps) => ReactNode
   /** Notify parent after items reload. */
@@ -78,7 +76,6 @@ export function ItemListSection({
   renderItemTags,
   defaultSlot,
   alsoBindSlots = [],
-  bindModelFromItem,
   renderAdd,
   renderEditor,
   onItemsChange,
@@ -182,12 +179,9 @@ export function ItemListSection({
     setError(null)
     setNotice(null)
     try {
-      const model =
-        bindModelFromItem && typeof item.config.defaultModel === 'string'
-          ? item.config.defaultModel.trim()
-          : ''
-      const params = model ? { model } : undefined
-      await settingItems.setBinding(defaultSlot, item.id, params, alsoBindSlots)
+      // A system default follows the service's current model. An explicit
+      // model parameter would pin every slot to the value at binding time.
+      await settingItems.setBinding(defaultSlot, item.id, undefined, alsoBindSlots)
       setDefaultItemId(item.id)
       setNotice(t('settings.items.defaultSet'))
     } catch (e) {
@@ -253,7 +247,7 @@ export function ItemListSection({
       <Typography.Text type="tertiary">{t(introKey)}</Typography.Text>
       <div>
         {renderAdd ? (
-          renderAdd(openCreate)
+          renderAdd(openCreate, vendors)
         ) : (
           <Button theme="solid" onClick={() => openCreate()}>
             {t(`settings.add.${kind}`)}

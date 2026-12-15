@@ -13,6 +13,8 @@ const (
 	VendorDeepSeek   = "deepseek"
 	VendorKimi       = "kimi"
 	VendorGLM        = "glm"
+	VendorOpenCode   = "opencode"
+	VendorOpenCodeGo = "opencode-go"
 	VendorOpenRouter = "openrouter"
 )
 
@@ -121,6 +123,36 @@ func Vendors() []Vendor {
 			},
 			Search:     true,
 			SearchBase: "https://open.bigmodel.cn/api/paas/v4",
+		},
+		// Console and Go have different billing paths. These are system
+		// providers with their own workspace keys, independent of Run's ACP
+		// executor. Free chat models require the OpenCode client.
+		{
+			ID:       VendorOpenCode,
+			Name:     "OpenCode",
+			Protocol: ProtocolOpenAI,
+			BaseURL:  "https://opencode.ai/inference/openai/v1",
+			Models: []VendorModel{
+				{ID: "deepseek-v4.1-flash", Label: "DeepSeek V4.1 Flash"},
+				{ID: "deepseek-v4-pro", Label: "DeepSeek V4 Pro"},
+				{ID: "kimi-k3", Label: "Kimi K3"},
+				{ID: "kimi-k3.1-pro", Label: "Kimi K3.1 Pro"},
+				{ID: "glm-5.3", Label: "GLM-5.3"},
+				{ID: "qwen3.8-max", Label: "Qwen3.8 Max"},
+				{ID: "minimax-m3", Label: "MiniMax M3"},
+			},
+		},
+		{
+			ID:       VendorOpenCodeGo,
+			Name:     "OpenCode Go",
+			Protocol: ProtocolOpenAI,
+			BaseURL:  "https://opencode.ai/inference/go/openai/v1",
+			Models: []VendorModel{
+				{ID: "kimi-k3", Label: "Kimi K3"},
+				{ID: "glm-5.4", Label: "GLM-5.4"},
+				{ID: "qwen4-max", Label: "Qwen4 Max"},
+				{ID: "deepseek-v4.1-flash", Label: "DeepSeek V4.1 Flash"},
+			},
 		},
 		{
 			ID:       VendorOpenRouter,

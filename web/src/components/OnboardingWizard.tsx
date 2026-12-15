@@ -27,6 +27,7 @@ import { isFnOSApp } from '../api/client'
 import { useAuth } from '../auth'
 import { useT } from '../i18n'
 import { pickUserDirectory } from '../lib/fnosPickFolder'
+import { optionDescription } from '../lib/settingItemLabels'
 import {
   isOnboardingConfigComplete,
   isOnboardingDone,
@@ -67,6 +68,8 @@ export function OnboardingWizard() {
   const [vendors, setVendors] = useState<LlmgwVendor[]>([])
   const [byokVendor, setByokVendor] = useState('')
   const [byokKey, setByokKey] = useState('')
+  const vendorHint =
+    byokVendor && optionDescription('llm', { key: 'vendor', type: 'enum' }, byokVendor, t)
 
   /** Close without persisting — user said they'll set up later. */
   const closeLater = useCallback(() => {
@@ -269,10 +272,7 @@ export function OnboardingWizard() {
         },
       }
       await settingItems.save(item)
-      const params = { model }
-      for (const slot of LLM_BIND_SLOTS) {
-        await settingItems.setBinding(slot, item.id, params)
-      }
+      await settingItems.setBinding(LLM_BIND_SLOTS[0], item.id, undefined, LLM_BIND_SLOTS.slice(1))
       setByokKey('')
       Toast.success(t('onboarding.llm.byokSaved'))
       await refreshLlm()
@@ -471,6 +471,11 @@ export function OnboardingWizard() {
                     label: v.name,
                   }))}
                 />
+                {vendorHint && (
+                  <Typography.Text type="tertiary" size="small">
+                    {vendorHint}
+                  </Typography.Text>
+                )}
                 <Input
                   mode="password"
                   placeholder={t('onboarding.llm.apiKey')}

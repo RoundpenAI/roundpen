@@ -163,6 +163,66 @@ test('same platform can be added twice and the default updates in one request', 
   }
 })
 
+test('OpenCode providers use workspace billing and leave Run accounts alone', async ({ page }) => {
+  const personal: string[] = []
+  page.on('request', (req) => {
+    if (req.url().includes('/v1/me/opencode-')) personal.push(req.url())
+  })
+  await page.goto('/admin/settings/llmgw')
+  const bindings = async () => {
+    const response = await page.request.get('/v1/admin/setting-bindings')
+    expect(response.ok()).toBeTruthy()
+    return (await response.json()).bindings
+  }
+  const original = await bindings()
+  for (const [provider, hint, model, id] of [
+    ['OpenCode', '共享工作区余额', 'DeepSeek V4 Pro', 'deepseek-v4-pro'],
+    ['OpenCode Go', '共享订阅额度', 'GLM-5.4', 'glm-5.4'],
+  ]) {
+    await page.getByRole('button', { name: '添加模型服务' }).click()
+    await page.getByText(provider, { exact: true }).last().click()
+    const modal = page.getByRole('dialog', { name: '添加模型服务' })
+    await expect(modal).toContainText(hint)
+    const modelPicker = modal.getByRole('combobox').nth(1)
+    await modelPicker.click()
+    await page.getByRole('listbox').getByText(model, { exact: true }).click()
+    await expect(modelPicker).toContainText(model)
+    await modal.locator('input[type="password"]').fill('fixture-workspace-key')
+    const create = page.waitForRequest(
+      (req) => req.method() === 'POST' && req.url().endsWith('/v1/admin/setting-items'),
+    )
+    await modal.getByRole('button', { name: '保存', exact: true }).click()
+    expect((await create).postDataJSON().config.defaultModel).toBe(id)
+    await expect(modal).toBeHidden()
+    await expect(page.getByRole('group', { name: provider, exact: true })).toContainText(id)
+  }
+  expect(await bindings()).toEqual(original)
+  const go = page.getByRole('group', { name: 'OpenCode Go', exact: true })
+  page.once('dialog', (d) => d.accept())
+  await go.getByRole('button', { name: '设为默认' }).click()
+  await expect(go).toContainText('系统默认')
+  const enabled = await bindings()
+  for (const slot of ['llm.default', 'llm.agent', 'llm.sysagent']) {
+    const entry = enabled.find((b: { slot: string }) => b.slot === slot)
+    expect(entry.itemId).toEqual('opencode-go')
+    expect(entry.params?.model).toBeUndefined()
+  }
+  await go.getByRole('button', { name: '编辑' }).click()
+  const editor = page.getByRole('dialog', { name: '编辑服务' })
+  const modelPicker = editor.getByRole('combobox').nth(1)
+  await expect(modelPicker).toContainText('GLM-5.4')
+  await modelPicker.click()
+  await page.getByRole('listbox').getByText('Qwen4 Max', { exact: true }).click()
+  await expect(modelPicker).toContainText('Qwen4 Max')
+  await editor.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(editor).toBeHidden()
+  await page.reload()
+  await expect(go).toContainText('系统默认')
+  await expect(go).toContainText('qwen4-max')
+  expect(await bindings()).toEqual(enabled)
+  expect(personal).toEqual([])
+})
+
 test('notification loading failure offers a working retry', async ({ page }) => {
   let broken = true
   await page.route('**/v1/me/push/status', (r) =>

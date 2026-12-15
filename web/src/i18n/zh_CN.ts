@@ -623,7 +623,7 @@ export const zh_CN: Record<MessageKey, string> = {
   'settings.llmgw.enable': '启用中继（Agent 对话与记忆嵌入所需）',
   'settings.llmgw.upstreamTitle': '模型提供商',
   'settings.llmgw.upstreamHint':
-    '添加 FREE、DeepSeek、Kimi、GLM、OpenRouter 或自定义接口，选中一条为默认即可；Agent 与对话会自动使用它。内置平台只需 API Key 和模型，自定义再填协议与地址。密钥只注入 Docker 里的 Agent，不对外发放。',
+    '添加内置平台或自定义接口，设为默认后，跟随系统设置的用户会使用该服务。内置平台只需 API Key 和模型，自定义接口还需填写协议和地址。',
   'settings.llmgw.keepSecret': '保持掩码以保留已存储的密钥。',
   'settings.llmgw.agentsTitle': '2 · Agent 使用的配置',
   'settings.llmgw.agentsHint':
@@ -1022,6 +1022,12 @@ export const zh_CN: Record<MessageKey, string> = {
   'settings.itemOption.llm.vendor.kimi': 'Kimi',
   'settings.itemOption.llm.vendor.glm': 'GLM（智谱）',
   'settings.itemOption.llm.vendor.openrouter': 'OpenRouter',
+  'settings.itemOption.llm.vendor.opencode': 'OpenCode（按量计费）',
+  'settings.itemOption.llm.vendor.opencode-go': 'OpenCode Go（订阅）',
+  'settings.itemOptionHint.llm.vendor.opencode':
+    '填写 OpenCode Console 工作区的 API Key。使用此服务的用户共享工作区余额。Run 中的个人绑定和免费模型保持独立。',
+  'settings.itemOptionHint.llm.vendor.opencode-go':
+    '填写已订阅 Go 的工作区 API Key。使用此服务的用户共享订阅额度。若开启 Use balance，超额后会扣除工作区余额。',
   'settings.itemOptionHint.llm.vendor.custom': '自行填写协议、接口地址和 API Key。',
   'settings.itemOptionHint.llm.vendor.deepseek':
     '只需 API Key 和模型。联网搜索使用 DeepSeek 自己的搜索。',

@@ -6,13 +6,7 @@ import { ItemListSection } from './items/ItemListSection'
 import { sectionGap } from './constants'
 import type { SectionBase } from './helpers'
 
-const PRESET_VENDORS = [
-  { id: 'deepseek', name: 'DeepSeek' },
-  { id: 'kimi', name: 'Kimi' },
-  { id: 'glm', name: 'GLM' },
-  { id: 'openrouter', name: 'OpenRouter' },
-  { id: 'custom', name: 'Custom' },
-] as const
+const CUSTOM = { id: 'custom', name: 'Custom' }
 
 // Providers are setting items (kind "llm"). Picking one as default binds
 // agent / sysagent slots automatically. Relay is always on; body logging is
@@ -52,8 +46,7 @@ export function LlmgwSection({ isAdmin, loading, t }: SectionBase) {
         t={t}
         defaultSlot="llm.default"
         alsoBindSlots={['llm.agent', 'llm.sysagent']}
-        bindModelFromItem
-        renderAdd={(openCreate) => (
+        renderAdd={(openCreate, vendors) => (
           <Dropdown
             trigger="click"
             visible={open}
@@ -70,7 +63,7 @@ export function LlmgwSection({ isAdmin, loading, t }: SectionBase) {
                 >
                   FREE
                 </Dropdown.Item>
-                {PRESET_VENDORS.map((v) => (
+                {(vendors.length ? vendors : [CUSTOM]).map((v) => (
                   <Dropdown.Item
                     key={v.id}
                     onClick={() => {
