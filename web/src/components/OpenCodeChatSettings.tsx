@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { Button } from '@douyinfe/semi-ui-19'
-import { agents } from '../api'
+import { agents, type OpenCodeService } from '../api'
 import { useT } from '../i18n'
-import { GoAccount } from './OpenCodePanel'
+import { openCodeLabel, systemOpenCode } from '../lib/openCode'
+import { GoAccount, SystemServices } from './OpenCodePanel'
 
 type Props = { suggestFree?: boolean; onSaved?: (executor: string) => void }
 
@@ -11,6 +12,7 @@ type Props = { suggestFree?: boolean; onSaved?: (executor: string) => void }
 export function OpenCodeChatSettings({ suggestFree, onSaved }: Props) {
   const t = useT()
   const [saved, setSaved] = useState<string>()
+  const [services, setServices] = useState<OpenCodeService[]>([])
   const [choice, setChoice] = useState<string>()
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState('')
@@ -18,7 +20,7 @@ export function OpenCodeChatSettings({ suggestFree, onSaved }: Props) {
   useEffect(() => {
     const controller = new AbortController()
     agents.openCodeChat(undefined, controller.signal)
-      .then(({ executor }) => setSaved(executor))
+      .then(({ executor, services }) => { setSaved(executor); setServices(services ?? []) })
       .catch(err => { if (!controller.signal.aborted) setError(err.message) })
     return () => controller.abort()
   }, [])
@@ -36,6 +38,7 @@ export function OpenCodeChatSettings({ suggestFree, onSaved }: Props) {
     try {
       const result = await agents.openCodeChat(executor)
       setSaved(result.executor)
+      setServices(result.services ?? [])
       setNotice(t('settings.saved'))
       onSaved?.(result.executor)
     } catch (err) {
@@ -51,8 +54,7 @@ export function OpenCodeChatSettings({ suggestFree, onSaved }: Props) {
       <span className="settings-account">{t('settings.ocScope')}</span>
       {saved === undefined ? !error && <span role="status">{t('settings.loading')}</span> : <>
         <div>
-          {t('settings.ocCurrent')} · <strong>{!saved ? t('run.ocDefault') : saved === 'opencode'
-            ? t('run.openCode') : 'OpenCode Go · ' + saved.split('/')[1]}</strong>
+          {t('settings.ocCurrent')} · <strong>{openCodeLabel(t, saved)}</strong>
         </div>
         <div className="settings-actions">
           {['', 'opencode', 'opencode-go/'].map(value => {
@@ -64,13 +66,15 @@ export function OpenCodeChatSettings({ suggestFree, onSaved }: Props) {
             </Button>
           })}
         </div>
+        <SystemServices services={services} executor={executor} change={change} disabled={saving} />
         {go && <GoAccount executor={executor} change={change} />}
-        {executor && <>
+        {executor && !systemOpenCode(executor) && <>
           <span>{t(go ? 'run.ocBilling' : 'settings.ocGuest')}</span>
           <span className="settings-account">{t('run.openCodeHint')}</span>
         </>}
         <div className="settings-actions">
-          <Button theme="solid" loading={saving} disabled={saving || saved === executor || executor === 'opencode-go/'}
+          <Button theme="solid" loading={saving} disabled={saving || saved === executor || executor === 'opencode-go/'
+            || (systemOpenCode(executor) && !services.some(s => s.executor === executor))}
             onClick={save}>{t('settings.ocSaveChat')}</Button>
           {notice && <span role="status" className="settings-status">{notice}</span>}
         </div>

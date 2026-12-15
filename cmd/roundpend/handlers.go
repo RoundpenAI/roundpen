@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/RoundpenAI/roundpen/internal/acp/manager"
+	"github.com/RoundpenAI/roundpen/internal/acp/opencode"
 	"github.com/RoundpenAI/roundpen/internal/acp/providers"
 	"github.com/RoundpenAI/roundpen/internal/acp/sysagent"
 	"github.com/RoundpenAI/roundpen/internal/acp/sysagent/tools"
@@ -531,6 +532,19 @@ func llmConfigFor(items *settingitems.Catalog, loopback, key string) func(userID
 	}
 }
 
+// A Run carries only the public selection across ACP. Resolve it against
+// the latest catalog here, keeping both credentials on the server.
+func openCodeLLMFor(items *settingitems.Catalog, loopback, key string) func(string, string) (sysagent.LLMConfig, error) {
+	return func(userID, executor string) (sysagent.LLMConfig, error) {
+		service, err := opencode.ResolveSystem(items, userID, executor)
+		if err != nil {
+			return sysagent.LLMConfig{}, err
+		}
+		target := llmgw.Target{ItemID: service.ItemID, Model: service.Model}
+		return sysagent.LLMConfig{BaseURL: strings.TrimRight(loopback, "/") + target.RelayPath(), APIKey: key, Model: target.Model}, nil
+	}
+}
+
 // agentJobSlots adapts userenv.EnsureAgentJob to the tools.AgentSlot interface
 // so routine / worker sessions do not block the interactive agent container.
 type agentJobSlots struct {
@@ -557,6 +571,7 @@ func newACPManager(loopback, previewZone string, mgr sandbox.Manager, envSvc *us
 		LoopbackBase:    loopback,
 		LLMKey:          gw.InternalKey(),
 		LLM:             llmConfigFor(items, loopback, gw.InternalKey()),
+		OpenCodeLLM:     openCodeLLMFor(items, loopback, gw.InternalKey()),
 		AutoMode:        autoEvaluator,
 		BrowserHub:      browserHub,
 		BrowserSlots:    envSvc,

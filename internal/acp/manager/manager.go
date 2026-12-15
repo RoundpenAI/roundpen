@@ -43,6 +43,7 @@ type SysDeps struct {
 	LLMKey       string
 	// LLM resolves the System Agent's provider, model and key for a user.
 	LLM          func(userID string) sysagent.LLMConfig
+	OpenCodeLLM  func(userID, executor string) (sysagent.LLMConfig, error)
 	BrowserHub   *browser.Hub
 	BrowserSlots tools.BrowserSlot
 	AgentSlots   tools.AgentSlot
@@ -331,13 +332,6 @@ func (m *Manager) Start(ctx context.Context, sessionID, sandboxID string, provid
 	case "sysadmin", "mock", "":
 		c2aR, c2aW := io.Pipe()
 		a2cR, a2cW := io.Pipe()
-		llmCfg := sysagent.LLMConfig{APIKey: m.sys.LLMKey}
-		if m.sys.LLM != nil {
-			llmCfg = m.sys.LLM(opts.Actor.Username)
-			if llmCfg.APIKey == "" {
-				llmCfg.APIKey = m.sys.LLMKey
-			}
-		}
 		reg = tools.NewRegistry()
 		controlPlane = &tools.RoundpenHTTP{BaseURL: m.sys.LoopbackBase}
 		agentSlots := m.sys.AgentSlots
@@ -367,6 +361,16 @@ func (m *Manager) Start(ctx context.Context, sessionID, sandboxID string, provid
 		})
 		userID := opts.Actor.Username
 		assistantID := opts.AssistantID
+		defaultLLM := func() sysagent.LLMConfig {
+			var cfg sysagent.LLMConfig
+			if m.sys.LLM != nil {
+				cfg = m.sys.LLM(userID)
+			}
+			if cfg.APIKey == "" {
+				cfg.APIKey = m.sys.LLMKey
+			}
+			return cfg
+		}
 		tools.RegisterSession(reg, tools.SessionSurface{
 			Roundpen:       m.sys.Roundpen,
 			API:            controlPlane,
@@ -381,7 +385,7 @@ func (m *Manager) Start(ctx context.Context, sessionID, sandboxID string, provid
 			ExpertRun:      m.expertRunner(),
 			ModelSourceOwn: m.sys.ModelSourceOwn,
 			PreviewZone:    m.sys.PreviewZone,
-			Web:            &tools.WebBinder{HTTP: webClient, Model: llmCfg},
+			Web:            &tools.WebBinder{HTTP: webClient, Model: defaultLLM()},
 			WebHTTP:        webClient,
 			Search: &tools.WebSearchBinder{
 				Endpoint: searchCfg.Endpoint,
@@ -415,7 +419,15 @@ func (m *Manager) Start(ctx context.Context, sessionID, sandboxID string, provid
 			userCtx = m.sys.UserContext(ctx, opts.Actor.Username)
 		}
 		agent := sysagent.New(sysagent.Deps{
-			LLM:          llmCfg,
+			ResolveLLM: func(executor string) (sysagent.LLMConfig, error) {
+				if executor != "" {
+					if m.sys.OpenCodeLLM == nil {
+						return sysagent.LLMConfig{}, sysagent.ErrLLMNotConfigured
+					}
+					return m.sys.OpenCodeLLM(userID, executor)
+				}
+				return defaultLLM(), nil
+			},
 			Tools:        reg,
 			Gateway:      toolgw.New(reg),
 			PolicyLookup: policyLookup,
@@ -657,6 +669,11 @@ func (m *Manager) Prompt(ctx context.Context, sessionID, text string) (acp.StopR
 // PromptInRepository carries the Git Run's checkout across the ACP pipe for
 // this turn only. A later prompt can use another checkout on the same runtime.
 func (m *Manager) PromptInRepository(ctx context.Context, sessionID, text, repo string) (acp.StopReason, error) {
+	return m.PromptRun(ctx, sessionID, text, repo, "")
+}
+
+// PromptRun keeps the model choice and checkout scoped to one turn.
+func (m *Manager) PromptRun(ctx context.Context, sessionID, text, repo, executor string) (acp.StopReason, error) {
 	rt, ok := m.Get(sessionID)
 	if !ok {
 		return "", fmt.Errorf("runtime not found")
@@ -667,12 +684,15 @@ func (m *Manager) PromptInRepository(ctx context.Context, sessionID, text, repo 
 	case <-ctx.Done():
 		return "", ctx.Err()
 	}
+	if executor != "" && rt.Provider.Mode != "sysadmin" {
+		return "", errors.New("system service requires the system assistant")
+	}
 	blocks := []acp.ContentBlock{acp.TextBlock(text)}
 	rt.mu.Lock()
 	seed := rt.seedHistory
 	rt.seedHistory = false
 	rt.mu.Unlock()
-	if seed {
+	if seed && executor == "" {
 		if pre := m.restorePreamble(ctx, sessionID, text); pre != "" {
 			blocks = []acp.ContentBlock{acp.TextBlock(pre), acp.TextBlock(text)}
 		}
@@ -681,8 +701,8 @@ func (m *Manager) PromptInRepository(ctx context.Context, sessionID, text, repo 
 		SessionId: rt.acpSID,
 		Prompt:    blocks,
 	}
-	if repo != "" && rt.Provider.Mode != "stdio" {
-		req.Meta = map[string]any{sysagent.PromptMetaRepositoryKey: repo}
+	if rt.Provider.Mode != "stdio" {
+		req.Meta = map[string]any{sysagent.PromptMetaRepositoryKey: repo, sysagent.PromptMetaExecutorKey: executor}
 	}
 	resp, err := rt.conn.Prompt(ctx, req)
 	if err != nil {

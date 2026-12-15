@@ -23,9 +23,9 @@ const (
 	noResponseSentinel = "(no response)"
 )
 
-// buildPromptMessages is the Claude Code-shaped replay:
-// system + prior user/assistant/tool pairs from the database + this turn's user text.
-func (a *Agent) buildPromptMessages(ctx context.Context, userText string) []chatMessage {
+// Explicit OpenCode turns already carry their opt-in history. Do not add
+// profile data, project notes or prior conversations from other services.
+func (a *Agent) buildPromptMessages(ctx context.Context, userText string, isolated bool) []chatMessage {
 	system := systemPromptForProfile(a.deps.Profile)
 	if cwd := strings.TrimSpace(a.deps.Cwd); cwd != "" {
 		system += "\n\nWorking directory for this session: " + cwd +
@@ -48,7 +48,7 @@ func (a *Agent) buildPromptMessages(ctx context.Context, userText string) []chat
 			system += ". Work directly in this project. Do not create issues or delegate unless explicitly requested."
 		}
 	}
-	if ctx := strings.TrimSpace(a.deps.UserContext); ctx != "" {
+	if ctx := strings.TrimSpace(a.deps.UserContext); !isolated && ctx != "" {
 		system += "\n\n" + ctx
 	}
 
@@ -62,7 +62,7 @@ func (a *Agent) buildPromptMessages(ctx context.Context, userText string) []chat
 	}
 
 	out := []chatMessage{{Role: "system", Content: system}}
-	if a.deps.History != nil && a.deps.SessionID != "" {
+	if !isolated && a.deps.History != nil && a.deps.SessionID != "" {
 		if src, ok := a.deps.History.(interface {
 			SessionProjectNotes(context.Context, string) ([]agentsession.ProjectNote, error)
 		}); ok && a.deps.ProjectKey != "" && a.deps.Profile == ProfileDefault {

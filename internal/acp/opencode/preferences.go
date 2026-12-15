@@ -69,7 +69,7 @@ func (a *Accounts) ChatExecutor(ctx context.Context, owner string) (string, erro
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
-	if err != nil || (executor != "" && !Valid(executor)) {
+	if err != nil || (executor != "" && !Valid(executor) && !IsSystem(executor)) {
 		return "", errors.New("无法读取 OpenCode 对话设置")
 	}
 	return executor, nil
@@ -78,8 +78,13 @@ func (a *Accounts) ChatExecutor(ctx context.Context, owner string) (string, erro
 // SaveChatExecutor never overwrites routine/worker preferences, including
 // when a user has an older version of the settings form open in another tab.
 func (a *Accounts) SaveChatExecutor(ctx context.Context, owner, executor string) error {
-	if a == nil || a.DB == nil || owner == "" || (executor != "" && !Valid(executor)) {
+	if a == nil || a.DB == nil || owner == "" {
 		return errors.New("OpenCode 对话设置无效")
+	}
+	if executor != "" {
+		if err := a.ValidateChat(owner, executor); err != nil {
+			return err
+		}
 	}
 	if strings.HasPrefix(executor, GoID+"/") {
 		_, u, err := a.Check(ctx, owner)

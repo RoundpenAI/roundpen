@@ -482,7 +482,9 @@ func (h *Handler) getSession(w http.ResponseWriter, r *http.Request) {
 	// Only the owner sees a personal default. The web composer shows it
 	// before submitting a prompt, and can still opt out on any turn.
 	var executor string
+	var services []opencode.SystemService
 	if h.OpenCode != nil && sess.UserID == user.Username && sess.Kind == "chat" && sess.ProviderID == DefaultAssistantProvider && sess.AssistantID != "" {
+		services = opencode.SystemServices(h.OpenCode.Items, user.Username)
 		executor, err = h.OpenCode.ChatExecutor(r.Context(), user.Username)
 		if err != nil {
 			httpx.WriteErr(w, http.StatusInternalServerError, err.Error())
@@ -492,8 +494,9 @@ func (h *Handler) getSession(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	httpx.WriteJSON(w, http.StatusOK, struct {
 		*agentsession.Session
-		DefaultExecutor string `json:"defaultExecutor,omitempty"`
-	}{sess, executor})
+		DefaultExecutor  string                   `json:"defaultExecutor,omitempty"`
+		OpenCodeServices []opencode.SystemService `json:"openCodeServices,omitempty"`
+	}{sess, executor, services})
 }
 
 func (h *Handler) deleteSession(w http.ResponseWriter, r *http.Request) {

@@ -36,7 +36,7 @@ func (r *runner) setActiveRun(run *agentsession.Run) {
 		return
 	}
 	r.runExecutor = run.Executor
-	if run.Executor != "" {
+	if run.Executor != "" && !opencode.IsSystem(run.Executor) {
 		r.openCodeCtx, r.openCodeCancel = context.WithTimeout(r.ctx, turnTimeout)
 	}
 	r.runID = run.ID
@@ -69,8 +69,8 @@ func (r *runner) beginTrackedRun(ctx context.Context, text, repo, retryOf string
 			retryMeta["display"] = prev.Display
 		}
 		if prev.Executor != "" {
-			if !opencode.Valid(prev.Executor) {
-				return nil, errors.New("unknown Run executor")
+			if err := r.handler.OpenCode.ValidateChat(r.session.UserID, prev.Executor); err != nil {
+				return nil, err
 			}
 			retryMeta["executor"] = prev.Executor
 		}
@@ -157,6 +157,27 @@ func (r *runner) finishTrackedRun(ctx context.Context, status, stopReason string
 		},
 	})
 	r.clearActiveRun()
+}
+
+// System providers use the in-process assistant and its normal tool policy.
+// Only free and personal subscriptions are sent to the isolated CLI.
+func (r *runner) promptSystemService(ctx context.Context, runID, repo, text, executor string, job *manager.OpenCodeJob) (acp.StopReason, error) {
+	if job != nil || r.session.Kind != "chat" || r.session.ProviderID != DefaultAssistantProvider ||
+		r.session.UserID != r.actor.Username || r.session.AssistantID == "" || !opencode.IsSystem(executor) {
+		return "", errors.New("OpenCode 执行身份或会话无效")
+	}
+	if err := r.handler.OpenCode.ValidateChat(r.session.UserID, executor); err != nil {
+		return "", err
+	}
+	rows, err := r.handler.Store.ListRecentMessages(ctx, r.session.ID, 200)
+	if err != nil {
+		return "", err
+	}
+	history := agentsession.OpenCodeHistory(rows, runID, executor, repo)
+	if history != "" {
+		text = history + "Current request:\n" + text
+	}
+	return r.acp.PromptRun(ctx, r.session.ID, text, repo, executor)
 }
 
 func (r *runner) promptOpenCode(ctx context.Context, runID, repo, text, executor string, job *manager.OpenCodeJob) (acp.StopReason, error) {

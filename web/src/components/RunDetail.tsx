@@ -7,6 +7,7 @@ import {
 } from '@douyinfe/semi-icons'
 import { runsApi, type StoredRun } from '../api'
 import { useT } from '../i18n'
+import { openCodeLabel } from '../lib/openCode'
 import { publicAsset } from '../lib/publicAsset'
 import { activityCounts, runPrompt, type Run } from '../lib/runs'
 import { RunProject } from './ProjectRuns'
@@ -118,7 +119,7 @@ export function RunDetail({ run, latest, assistantName, fill, shell, retry, stor
         <div className="run-byline">
           <img src={publicAsset('favicon.svg')} width="20" height="20" alt="" />
           <strong className="rp-truncate">{run.request.meta?.executor
-            ? [run.request.meta.executor === 'opencode' ? t('run.openCode') : 'OpenCode Go', run.model || run.request.meta.executor.split('/')[1]].filter(Boolean).join(' · ')
+            ? openCodeLabel(t, run.request.meta.executor, run.model)
             : assistantName || stored?.assistantName || 'Roundpen'}</strong>
           <span role="status">
             {run.state === 'running' ? <span className="run-progress"><Spin size="small" />

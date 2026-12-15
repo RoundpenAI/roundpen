@@ -265,7 +265,7 @@ body[theme-mode=dark] {
 .run-oc-jobs[open] { max-height: min(32vh, 260px); overflow: auto; }
 .run-oc-jobs .rp-link:enabled { color: var(--accent); }
 .run-oc-options { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.run-oc-options .rp-link { font-size: 12px; padding: 4px 8px; }
+.run-oc-options .rp-link { max-width: 100%; white-space: normal; overflow-wrap: anywhere; font-size: 12px; padding: 4px 8px; }
 .run-oc-options a { margin-left: auto; }
 .run-oc-options input, .run-oc-options select { max-width: 100%; border: 1px solid var(--outline); background: var(--panel); color: var(--ink); border-radius: 6px; padding: 6px; }
 .run-oc-options input { flex: 1; min-width: 120px; }

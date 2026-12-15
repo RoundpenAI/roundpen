@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react'
 import { Banner, Button, Dropdown, Modal } from '@douyinfe/semi-ui-19'
 import { Loading } from '../../components/Loading'
+import { openCodeLabel } from '../../lib/openCode'
 import { OpenCodeChatSettings } from '../../components/OpenCodeChatSettings'
 import { setupApi, type SettingItem } from '../../api'
 import { ItemListSection } from './items/ItemListSection'
@@ -43,8 +44,7 @@ export function LlmgwSection({ isAdmin, loading, t }: SectionBase) {
         <span className="settings-account">{t('settings.ocNoKey')}</span>
         <Button onClick={() => setChatOpen(true)}>{t('settings.ocChat')}</Button>
         {chatSaved !== undefined && <span role="status" className="settings-status">
-          {t('settings.saved')} · {chatSaved === 'opencode' ? t('run.openCode')
-            : chatSaved ? 'OpenCode Go · ' + chatSaved.split('/')[1] : t('run.ocDefault')}
+          {t('settings.saved')} · {openCodeLabel(t, chatSaved)}
         </span>}
       </div>
       {chatOpen && (

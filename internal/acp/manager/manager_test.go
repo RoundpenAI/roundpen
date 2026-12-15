@@ -285,3 +285,56 @@ func TestStartReadsWebSearchGetter(t *testing.T) {
 		t.Fatal("WebSearch resolver must be read when a runtime starts")
 	}
 }
+
+func TestSystemOpenCodeIsScopedToOneRun(t *testing.T) {
+	const selection = "opencode-system/opencode-go/office/glm-5.4"
+	var count atomic.Int32
+	relay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := count.Add(1)
+		buf, _ := io.ReadAll(r.Body)
+		var req struct{ Model string }
+		if err := json.Unmarshal(buf, &req); err != nil {
+			t.Error(err)
+		}
+		if n == 1 {
+			if r.URL.Path != "/llmgw/office/v1/chat/completions" || req.Model != "glm-5.4" || strings.Contains(string(buf), "profile-private") || strings.Contains(string(buf), selection) {
+				t.Error("incorrect system service route or unrequested history")
+			}
+		} else if r.URL.Path != "/llmgw/default/v1/chat/completions" || req.Model != "default" || !strings.Contains(string(buf), "profile-private") {
+			t.Error("explicit selection leaked into the next turn")
+		}
+		io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`)
+	}))
+	defer relay.Close()
+	m := manager.New(slog.Default(), noopMgr{}, providers.Default(), manager.SysDeps{
+		LLM: func(string) sysagent.LLMConfig {
+			return sysagent.LLMConfig{BaseURL: relay.URL + "/llmgw/default", Model: "default", APIKey: "fixture"}
+		},
+		OpenCodeLLM: func(owner, executor string) (sysagent.LLMConfig, error) {
+			if owner != "me" || executor != selection {
+				return sysagent.LLMConfig{}, sysagent.ErrLLMNotConfigured
+			}
+			return sysagent.LLMConfig{BaseURL: relay.URL + "/llmgw/office", Model: "glm-5.4", APIKey: "fixture"}, nil
+		},
+		UserContext: func(context.Context, string) string { return "profile-private" },
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	_, err := m.Start(ctx, "chat", "", "sysadmin", manager.StartOpts{Actor: manager.Actor{Username: "me", Role: "user"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Stop("chat")
+	if _, err := m.PromptRun(ctx, "chat", "hello", "", selection); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.PromptRun(ctx, "chat", "reject stale", "", "stale"); err == nil {
+		t.Fatal("unexpected fallback")
+	}
+	if _, err := m.Prompt(ctx, "chat", "next"); err != nil {
+		t.Fatal(err)
+	}
+	if count.Load() != 2 {
+		t.Fatal(count.Load())
+	}
+}

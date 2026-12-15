@@ -129,5 +129,5 @@ func (h *Handler) openCodeChat(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]string{"executor": executor})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"executor": executor, "services": opencode.SystemServices(h.OpenCode.Items, user.Username)})
 }

@@ -1,4 +1,5 @@
 import { expect, test } from './fixtures'
+import { installChatStreamMock, type ChatActionFrame } from './chatStreamMock'
 import { live, loginViaApi, resetSmoke } from './helpers'
 
 test.skip(live, 'Uses a disposable settings catalog and simulated failures')
@@ -279,6 +280,25 @@ test('OpenCode providers use workspace billing and leave Run accounts alone', as
   await expect(go).toContainText('qwen4-max')
   expect(await bindings()).toEqual(enabled)
   expect(personal).toEqual([])
+
+  // Use the same catalog the admin just edited, including the updated model.
+  const sent: ChatActionFrame[] = []
+  await installChatStreamMock(page, { initialFrames: [], onAction: frame => {
+    if (frame.type === 'prompt') sent.push(frame)
+  } })
+  await page.route('**/v1/assistants', r => r.fulfill({ json: { assistants: [
+    { id: 'as-seed', name: '助手', kind: 'system', status: 'active', networkTier: 'all' },
+  ] } }))
+  await page.goto('/a/as-seed/s/sess-seed')
+  await page.getByRole('button', { name: 'OpenCode', exact: true }).click()
+  await expect(page.getByRole('button', { name: /OpenCode Go · qwen4-max · 共享订阅/ })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: /OpenCode · deepseek-v4-pro · 按量计费/ })).toBeVisible()
+  await expect(page.getByLabel('OpenCode 个人 API Key')).toHaveCount(0)
+  await page.getByLabel('任务描述').fill('测试系统订阅')
+  await page.getByRole('button', { name: '开始 Run' }).click()
+  await expect.poll(() => sent[0]?.executor).toBe('opencode-system/opencode-go/opencode-go/qwen4-max')
+  expect(JSON.stringify(sent)).not.toContain('fixture-workspace-key')
+  expect(personal.every(url => url.endsWith('/v1/me/opencode-chat'))).toBeTruthy()
 })
 
 test('notification loading failure offers a working retry', async ({ page }) => {
