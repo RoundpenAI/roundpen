@@ -64,6 +64,7 @@ func formatTurnTimeout(d time.Duration) string {
 // permWait tracks an outstanding interactive permission request that may outlive
 // any single stream attachment.
 type permWait struct {
+	input       any
 	ch          chan string
 	title       string
 	options     any
@@ -190,6 +191,7 @@ type queueSnapshot struct {
 }
 
 type permSnapshot struct {
+	Input       any    `json:"input,omitempty"`
 	RequestID   string `json:"requestId"`
 	Title       string `json:"title"`
 	Options     any    `json:"options"`
@@ -215,6 +217,7 @@ func (r *runner) snapshot() statusSnapshot {
 		s.Perm = &permSnapshot{
 			RequestID:   reqID,
 			Title:       pw.title,
+			Input:       pw.input,
 			Options:     pw.options,
 			TicketID:    pw.ticketID,
 			MultiSelect: pw.multiSelect,
@@ -492,14 +495,14 @@ func (r *runner) beginTurnLocked(text string) {
 func (r *runner) runTurn(text string) {
 	ctx, cancel := context.WithTimeout(r.ctx, turnTimeout)
 	defer cancel()
-	_ = r.executeTurn(ctx, text)
+	_ = r.executeTurn(ctx, text, nil)
 	r.finishTurn()
 }
 
 // promptAndWait persists a user turn and runs it synchronously so callers
 // (project workers) can wait for completion while SSE clients see the same
 // stream as an interactive chat.
-func (r *runner) promptAndWait(ctx context.Context, text string) error {
+func (r *runner) promptAndWait(ctx context.Context, text, executor string, job *manager.OpenCodeJob) error {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return nil
@@ -510,7 +513,11 @@ func (r *runner) promptAndWait(ctx context.Context, text string) error {
 		return fmt.Errorf("session busy")
 	}
 	r.mu.Unlock()
-	run, err := r.beginTrackedRun(ctx, text, "", "", nil)
+	var meta any
+	if executor != "" {
+		meta = map[string]string{"type": "user", "executor": executor}
+	}
+	run, err := r.beginTrackedRun(ctx, text, "", "", meta)
 	if err != nil {
 		return err
 	}
@@ -524,12 +531,12 @@ func (r *runner) promptAndWait(ctx context.Context, text string) error {
 
 	runCtx, cancel := context.WithTimeout(ctx, turnTimeout)
 	defer cancel()
-	err = r.executeTurn(runCtx, run.Prompt)
+	err = r.executeTurn(runCtx, run.Prompt, job)
 	r.finishTurn()
 	return err
 }
 
-func (r *runner) executeTurn(ctx context.Context, text string) error {
+func (r *runner) executeTurn(ctx context.Context, text string, job *manager.OpenCodeJob) error {
 	// Tell connected clients a turn started (queued turn, other tabs) so the
 	// composer locks immediately, not on the first streamed event.
 	r.broadcast(r.snapshot())
@@ -562,7 +569,14 @@ func (r *runner) executeTurn(ctx context.Context, text string) error {
 	var stop acp.StopReason
 	var err error
 	if openCodeCtx != nil {
-		stop, err = r.promptOpenCode(openCodeCtx, runID, repo, promptText, executor)
+		turnCtx, cancel := context.WithCancel(openCodeCtx)
+		defer cancel()
+		stopCancel := context.AfterFunc(ctx, cancel)
+		defer stopCancel()
+		stop, err = r.promptOpenCode(turnCtx, runID, repo, promptText, executor, job)
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
 		if errors.Is(openCodeCtx.Err(), context.Canceled) {
 			stop, err = acp.StopReasonCancelled, nil
 		}
@@ -580,7 +594,7 @@ func (r *runner) executeTurn(ctx context.Context, text string) error {
 		if isDeadlineExceeded(err) || errors.Is(err, context.Canceled) {
 			status = "interrupted"
 		}
-		r.finishTrackedRun(ctx, status, "")
+		r.finishTrackedRun(context.WithoutCancel(ctx), status, "")
 		r.broadcast(streamOut{Type: "error", Message: msg, RunID: runID, RunStatus: status})
 		return err
 	}
@@ -925,6 +939,10 @@ func (r *runner) waitPermission(ctx context.Context, req acp.RequestPermissionRe
 		return resp, nil
 	}
 
+	var preview any
+	if manual {
+		preview = req.ToolCall.RawInput
+	}
 	r.markRunApproval(true)
 	r.persist(agentsession.RolePermission, title, agentsession.PermissionMeta{
 		Type:      "permission",
@@ -949,6 +967,7 @@ func (r *runner) waitPermission(ctx context.Context, req acp.RequestPermissionRe
 				"requestId": reqID,
 				"options":   req.Options,
 				"toolTitle": title,
+				"input":     preview,
 			},
 		})
 		if err == nil {
@@ -963,6 +982,7 @@ func (r *runner) waitPermission(ctx context.Context, req acp.RequestPermissionRe
 	r.mu.Lock()
 	if pw := r.perms[reqID]; pw != nil {
 		pw.title = title
+		pw.input = preview
 		pw.options = req.Options
 		pw.ticketID = ticketID
 		pw.multiSelect = multi
@@ -971,6 +991,7 @@ func (r *runner) waitPermission(ctx context.Context, req acp.RequestPermissionRe
 	r.mu.Unlock()
 	r.broadcast(streamOut{
 		Type:        "permission_request",
+		Event:       preview,
 		RequestID:   reqID,
 		Title:       title,
 		Options:     req.Options,
@@ -1352,7 +1373,7 @@ func (h *Handler) runnerFor(sess *agentsession.Session, user *storage.User) (*ru
 	profile := h.profileFor(context.Background(), user, sess)
 
 	if r, ok := h.runners[sess.ID]; ok {
-		if rt, ok := h.ACP.Get(sess.ID); ok && rt.Profile == profile {
+		if rt, ok := h.ACP.Get(sess.ID); ok && rt == r.rt && rt.Profile == profile {
 			if sess.Kind == "worker" {
 				r.setPermMode(automode.ModeAll)
 			}
@@ -1363,7 +1384,7 @@ func (h *Handler) runnerFor(sess *agentsession.Session, user *storage.User) (*ru
 			r.cancel()
 		}
 		delete(h.runners, sess.ID)
-		if _, ok := h.ACP.Get(sess.ID); ok {
+		if rt, ok := h.ACP.Get(sess.ID); ok && rt.Profile != profile {
 			h.ACP.Stop(sess.ID)
 		}
 	} else if rt, ok := h.ACP.Get(sess.ID); ok && rt.Profile != profile {

@@ -1,11 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
-import { agents, type OpenCodeAccount } from '../api'
+import { agents, type OpenCodeAccount, type OpenCodePreferences } from '../api'
 import { useT } from '../i18n'
 
 type Props = { executor: string; change: (value: string) => void }
 
-export function OpenCodePanel({ executor, change }: Props) {
+export function OpenCodePanel({ executor, change, continueChat, setContinueChat, isolated }: Props & {
+  isolated: boolean
+  continueChat: boolean
+  setContinueChat: (value: boolean) => void
+}) {
   const t = useT()
+  const [expanded, setExpanded] = useState(false)
   const go = executor.startsWith('opencode-go/')
   return (
     <div className="run-external-note">
@@ -15,9 +20,73 @@ export function OpenCodePanel({ executor, change }: Props) {
         <a href="https://opencode.ai/console" target="_blank" rel="noreferrer">{t('run.ocConsole')} ↗</a>
       </div>
       {go && <GoAccount executor={executor} change={change} />}
-      <p>{t('run.openCodeHint')} {t(go ? 'run.ocBilling' : 'run.ocFree')}</p>
+      <p>{isolated && t('run.ocIsolated')} {t('run.openCodeHint')} {t(go ? 'run.ocBilling' : 'run.ocFree')}</p>
+      <label className="run-oc-continue">
+        <input type="checkbox" checked={continueChat} onChange={e => setContinueChat(e.target.checked)} />
+        {t('run.ocContinue')}
+      </label>
+      {continueChat && <p>{t('run.ocHistory')}</p>}
+      <details className="run-oc-jobs" onToggle={e => setExpanded(e.currentTarget.open)}>
+        <summary>{t('run.ocBackground')}</summary>
+        {expanded && <BackgroundSettings executor={executor} />}
+      </details>
     </div>
   )
+}
+
+function BackgroundSettings({ executor }: { executor: string }) {
+  const t = useT()
+  const [prefs, setPrefs] = useState<OpenCodePreferences>()
+  const [saved, setSaved] = useState<OpenCodePreferences>()
+  const [saving, setSaving] = useState(false)
+  const [notice, setNotice] = useState('')
+  const [error, setError] = useState('')
+  useEffect(() => {
+    const controller = new AbortController()
+    agents.openCodePreferences(undefined, controller.signal)
+      .then(p => { setPrefs(p); setSaved(p) })
+      .catch(err => { if (!controller.signal.aborted) setError(err.message) })
+    return () => controller.abort()
+  }, [])
+  const save = async () => {
+    if (!prefs || saving) return
+    setSaving(true)
+    setError('')
+    setNotice('')
+    try {
+      setSaved(await agents.openCodePreferences(prefs))
+      setNotice(t('run.ocSaved'))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('settings.saveFailed'))
+    } finally {
+      setSaving(false)
+    }
+  }
+  const changed = prefs?.routine !== saved?.routine || prefs?.worker !== saved?.worker
+  return <>
+    <p>{t('run.ocScope')}</p>
+    {prefs && saved ? <div className="run-oc-options">
+      {(['routine', 'worker'] as const).map(kind => {
+        const options = new Set(['', 'opencode', saved[kind], prefs[kind], executor])
+        options.delete('opencode-go/')
+        return <label key={kind}>
+          {t(kind === 'routine' ? 'run.ocRoutine' : 'run.ocWorker')}
+          <select value={prefs[kind]} disabled={saving} onChange={e => {
+            setPrefs({ ...prefs, [kind]: e.target.value })
+            setNotice('')
+            setError('')
+          }}>
+            {[...options].map(value => <option key={value} value={value}>
+              {!value ? t('run.ocDefault') : value === 'opencode' ? t('run.openCode') : 'Go · ' + value.split('/')[1]}
+            </option>)}
+          </select>
+        </label>
+      })}
+      <button className="rp-link" disabled={!changed || saving} onClick={save}>{t('run.ocSave')}</button>
+    </div> : !error && <span role="status">{t('settings.loading')}</span>}
+    {notice && <span role="status">{notice}</span>}
+    {error && <span role="alert">{error}</span>}
+  </>
 }
 
 function GoAccount({ executor, change }: Props) {

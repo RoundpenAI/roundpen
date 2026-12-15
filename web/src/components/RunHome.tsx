@@ -112,6 +112,8 @@ type ComposerProps = {
   change: (value: string) => void
   submit: (text: string) => void
   showOpenCode: boolean
+  continueChat: boolean
+  setContinueChat: (value: boolean) => void
   openCode: string
   setOpenCode: (value: string) => void
   connected: boolean
@@ -172,7 +174,8 @@ export function RunComposer(props: ComposerProps) {
           <RunRepoPicker sessionId={props.sessionId} value={repository} onChange={setRepository}
             valid={valid} locked={locked || preparing} onPreparing={setPreparing} />
         )}
-        {props.openCode && !locked && <OpenCodePanel executor={props.openCode} change={props.setOpenCode} />}
+        {props.openCode && !locked && <OpenCodePanel isolated={shell === false} executor={props.openCode} change={props.setOpenCode}
+          continueChat={props.continueChat} setContinueChat={props.setContinueChat} />}
         <div className="run-composer-actions">
           <Link to={props.project ? '/workspace?path=' + encodeURIComponent(props.project.repoPath) : '/workspace'} state={{ fromComposer: location.pathname + location.search }} title={t('run.workspace')} aria-label={t('run.workspace')} className="rp-link run-path">
             <IconFolder />{runs && <span>/workspace</span>}

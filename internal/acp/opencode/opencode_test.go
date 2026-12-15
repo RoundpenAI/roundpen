@@ -7,8 +7,10 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -117,10 +119,55 @@ func TestPersonalKeyIsolation(t *testing.T) {
 	if k, _, err := a.Check(ctx, "other"); !errors.Is(err, ErrMissing) || k != "" {
 		t.Fatal("unexpected account access")
 	}
+	if p, err := a.Preferences(ctx, owner); err != nil || p != (Preferences{}) {
+		t.Fatal("opt-in required", p, err)
+	}
+	if err := a.SavePreferences(ctx, owner, Preferences{Worker: "opencode-go/bogus"}); err == nil {
+		t.Fatal("accepted unknown Go model")
+	}
+	chosen := Preferences{Routine: ID, Worker: "opencode-go/kimi-k3"}
+	if err := a.SavePreferences(ctx, owner, chosen); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := a.Preferences(ctx, owner); err != nil || p != chosen {
+		t.Fatal(p, err)
+	}
+	if p, err := a.Preferences(ctx, "other"); err != nil || p != (Preferences{}) {
+		t.Fatal("cross-account preferences", p, err)
+	}
 	if err = a.Disconnect(ctx, owner); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err = a.Check(ctx, owner); err != ErrMissing {
 		t.Fatal("disconnect failed", err)
+	}
+	if err := a.SavePreferences(ctx, owner, Preferences{Routine: "opencode-go/kimi-k3"}); !errors.Is(err, ErrMissing) {
+		t.Fatal("unbound model", err)
+	}
+	if err := a.SavePreferences(ctx, owner, Preferences{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFreeMonitorStopsTerminalRefusal(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(root+"/opencode/log", 0700); err != nil {
+		t.Fatal(err)
+	}
+	record := `timestamp=now level=ERROR run=fixture message="stream error" providerID=opencode modelID=test error.error="AI_APICallError: Free usage limit reached. private diagnostic"`
+	if err := os.WriteFile(root+"/opencode/log/test.log", []byte(record), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", freeMonitor+"\n"+`
+ XDG_DATA_HOME=$1
+ cli=fixture
+ timeout(){ exec sleep 12; }
+ run_free
+ `, "fixture", root)
+	b, err := cmd.CombinedOutput()
+	if err == nil || ctx.Err() != nil || !strings.Contains(string(b), "ROUNDPEN_OPENCODE_FREE_LIMIT") || strings.Contains(string(b), "private") {
+		t.Fatalf("unexpected refusal signal: %q %v %v", b, err, ctx.Err())
 	}
 }

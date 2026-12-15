@@ -246,3 +246,31 @@ func TestOpenCodeRetryKeepsOriginalExecutor(t *testing.T) {
 	}
 	r.finishTrackedRun(t.Context(), "cancelled", "cancelled")
 }
+
+func TestOpenCodeHistoryPersistsOnlyOptedInDialogue(t *testing.T) {
+	r, store := queueTestRunner(t, "")
+	ctx := t.Context()
+	meta := map[string]any{"executor": "opencode", "continueChat": true}
+	if _, err := r.beginTrackedRun(ctx, "问一", "", "", meta); err != nil {
+		t.Fatal(err)
+	}
+	r.persist(agentsession.RoleTool, "private", nil)
+	r.persist(agentsession.RoleAssistant, "答一", nil)
+	r.finishTrackedRun(ctx, "finished", "end_turn")
+	run, err := r.beginTrackedRun(ctx, "问二", "", "", meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := store.ListRecentMessages(ctx, r.session.ID, 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := agentsession.OpenCodeHistory(rows, run.ID, "opencode", "")
+	if !strings.Contains(got, "问一") || !strings.Contains(got, "答一") || strings.Contains(got, "private") || strings.Contains(got, "问二") {
+		t.Fatal("unexpected replay", got)
+	}
+	if ordinary := agentsession.AssistantHistory(rows); len(ordinary) != 0 {
+		t.Fatal("OpenCode turns in system assistant history")
+	}
+	r.finishTrackedRun(ctx, "finished", "end_turn")
+}

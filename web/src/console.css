@@ -258,6 +258,12 @@ body[theme-mode=dark] {
 .run-composer-actions { margin: 10px 0 0 -6px; flex-wrap: wrap; }
 .run-external-note { margin: 6px 4px; padding: 8px 10px; border-radius: 8px; background: var(--inset); color: var(--muted); font-size: 12px; line-height: 1.6; }
 .run-external-note p { margin: 5px 0 0; }
+.run-oc-continue, .run-oc-jobs label { display: inline-flex; align-items: center; gap: 6px; margin: 5px 0; color: var(--ink); }
+.run-oc-continue input { margin: 0; accent-color: var(--accent); }
+.run-oc-jobs { border-top: 1px solid var(--outline); padding-top: 4px; margin-top: 2px; }
+.run-oc-jobs summary { cursor: pointer; color: var(--ink); }
+.run-oc-jobs[open] { max-height: min(32vh, 260px); overflow: auto; }
+.run-oc-jobs .rp-link:enabled { color: var(--accent); }
 .run-oc-options { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .run-oc-options .rp-link { font-size: 12px; padding: 4px 8px; }
 .run-oc-options a { margin-left: auto; }

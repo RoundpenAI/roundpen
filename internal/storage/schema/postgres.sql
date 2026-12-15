@@ -825,6 +825,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS routine_runs_one_open_idx
     WHERE status IN ('queued', 'running', 'waiting_user');
 
 
+-- Account owner explicitly opts each class of unattended jobs in.
+CREATE TABLE IF NOT EXISTS user_opencode_preferences (
+    user_id TEXT PRIMARY KEY REFERENCES users (username) ON DELETE CASCADE,
+    routine TEXT NOT NULL DEFAULT '',
+    worker TEXT NOT NULL DEFAULT ''
+);
+
 -- Personal OpenCode Go keys are sealed with the installation secret.
 CREATE TABLE IF NOT EXISTS user_opencode_go (
     user_id TEXT PRIMARY KEY REFERENCES users (username) ON DELETE CASCADE,

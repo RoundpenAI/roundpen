@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/RoundpenAI/roundpen/internal/acp/providers"
 	"github.com/RoundpenAI/roundpen/internal/sandbox"
 )
@@ -26,6 +28,11 @@ func Valid(executor string) bool {
 	id, ok := strings.CutPrefix(executor, GoID+"/")
 	return executor == ID || (ok && slices.Contains(GoModels, id))
 }
+
+//go:embed free.sh
+var freeMonitor string
+
+var ErrFreeLimit = errors.New("OpenCode 免费额度已用尽，请稍后重试或手动切换执行方式")
 
 //go:embed guest.sh
 var guest string
@@ -105,16 +112,28 @@ func zero(value any) bool {
 }
 
 func command(args ...string) []string {
-	return append([]string{"/usr/bin/env", "-i", "PATH=/usr/local/bin:/usr/bin:/bin", "LANG=C.UTF-8", "/bin/sh", "-c", guest, "roundpen"}, args...)
+	return append([]string{"/usr/bin/env", "-i", "PATH=/usr/local/bin:/usr/bin:/bin", "LANG=C.UTF-8", "/bin/sh", "-c", freeMonitor + "\n" + guest, "roundpen"}, args...)
 }
 
-func Prepare(ctx context.Context, sb sandbox.Manager, sandboxID, cwd, executor string) (providers.Provider, string, error) {
+const isolatedPrefix = "/tmp/roundpen-chat-"
+
+// ChatDirectory is outside /workspace so all ACP workspace callbacks
+// fail their normal checkout containment check.
+func ChatDirectory() string { return isolatedPrefix + uuid.NewString() }
+
+func isolated(cwd string) bool {
+	suffix, ok := strings.CutPrefix(cwd, isolatedPrefix)
+	id, err := uuid.Parse(suffix)
+	return ok && err == nil && id.String() == suffix
+}
+
+func Prepare(ctx context.Context, sb sandbox.Manager, sandboxID, cwd, executor string, readOnly bool) (providers.Provider, string, error) {
 	var empty providers.Provider
 	if !Valid(executor) {
 		return empty, "", errors.New("unknown OpenCode executor")
 	}
 	provider, _, _ := strings.Cut(executor, "/")
-	if path.Clean(cwd) != cwd || (cwd != "/workspace" && !strings.HasPrefix(cwd, "/workspace/")) {
+	if path.Clean(cwd) != cwd || (cwd != "/workspace" && !strings.HasPrefix(cwd, "/workspace/") && !isolated(cwd)) {
 		return empty, "", errors.New("OpenCode 工作目录无效")
 	}
 	result, err := sb.Exec(ctx, sandboxID, sandbox.ExecRequest{WorkDir: "/tmp", Cmd: command("models", provider), Timeout: 10 * time.Minute})
@@ -133,13 +152,23 @@ func Prepare(ctx context.Context, sb sandbox.Manager, sandboxID, cwd, executor s
 	}
 	// Do not expose terminal, external directories, network tools or sub-agents.
 	// Order matters to OpenCode: wildcard first, then the specific overrides.
+	read, edit := "allow", "ask"
+	if isolated(cwd) {
+		read, edit = "deny", "deny"
+	}
+	if readOnly {
+		edit = "deny"
+	}
 	config, _ := json.Marshal(map[string]any{
 		"enabled_providers": []string{provider}, "model": model, "small_model": model,
+		"mcp":   map[string]any{"timeout": map[string]int{"execution": 600000}},
 		"share": "disabled", "autoupdate": false, "lsp": false, "formatter": false,
-		"permission": map[string]string{"*": "deny", "read": "allow", "list": "allow", "glob": "allow", "grep": "allow", "edit": "ask", "external_directory": "deny"},
+		"permission": map[string]string{"*": "deny", "read": read, "list": read, "glob": read, "grep": read, "edit": edit, "roundpen_*": "allow", "external_directory": "deny"},
 	})
 	repo := strings.TrimPrefix(cwd, "/workspace/")
-	if cwd == "/workspace" {
+	if isolated(cwd) {
+		repo = ""
+	} else if cwd == "/workspace" {
 		repo = "."
 	}
 	cmd := command("acp", repo, cwd, string(config), provider)

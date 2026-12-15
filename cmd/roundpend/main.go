@@ -386,6 +386,7 @@ func main() {
 		Log:      logger,
 	}).Mount(mux)
 	routineRunner := &routine.Runner{
+		External:   agentHandler.OpenCodeRoutine,
 		Store:      routineStore,
 		Users:      userStore,
 		Assistants: assistantStore,

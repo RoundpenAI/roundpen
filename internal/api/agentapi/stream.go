@@ -74,8 +74,9 @@ type streamIn struct {
 	// Repository is an optional workspace-relative git repo for Run delivery.
 	Repository string `json:"repository,omitempty"`
 	// RetryOf restarts a previous Run with the same prompt/repo.
-	RetryOf  string `json:"retryOf,omitempty"`
-	Executor string `json:"executor,omitempty"`
+	RetryOf      string `json:"retryOf,omitempty"`
+	Executor     string `json:"executor,omitempty"`
+	ContinueChat bool   `json:"continueChat,omitempty"`
 }
 
 type streamOut struct {
@@ -236,8 +237,8 @@ func (h *Handler) sessionAction(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case in.Executor == "":
 			run.prompt(in.Text, in.ClientMsgID, in.Repository, in.RetryOf)
-		case opencode.Valid(in.Executor):
-			run.startUserTurn(in.Text, map[string]string{"type": "user", "executor": in.Executor}, in.ClientMsgID, in.Repository, in.RetryOf)
+		case opencode.Valid(in.Executor) && sess.Kind == "chat":
+			run.startUserTurn(in.Text, map[string]any{"type": "user", "executor": in.Executor, "continueChat": in.ContinueChat}, in.ClientMsgID, in.Repository, in.RetryOf)
 		default:
 			httpx.WriteErr(w, http.StatusBadRequest, "unknown Run executor")
 			return

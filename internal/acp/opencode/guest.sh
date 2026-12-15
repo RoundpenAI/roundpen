@@ -50,7 +50,14 @@ if [ "$1" = models ]; then
   fi
   "$cli" models "$2" --verbose
 else
-  cd "./$2"
+  if [ -z "$2" ]; then
+    # Chat-only assistants get a new empty directory, with no checkout.
+    mkdir "$3"
+    trap 'rm -rf "$home"; rmdir "$3" 2>/dev/null || :' EXIT
+    cd "$3"
+  else
+    cd "./$2"
+  fi
   test "$(pwd -P)" = "$3" || exit 14
   export OPENCODE_CONFIG_CONTENT="$4"
   if [ "$5" = opencode-go ]; then
@@ -58,6 +65,8 @@ else
     IFS= read -r OPENCODE_API_KEY
     test -n "$OPENCODE_API_KEY"
     export OPENCODE_API_KEY
+    timeout 2h "$cli" acp
+  else
+    run_free
   fi
-  timeout 2h "$cli" acp
 fi

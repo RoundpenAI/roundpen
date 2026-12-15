@@ -28,6 +28,7 @@ function Session({ id }: { id: string }) {
   const drafts = useRunDrafts()
   const [draft, setDraft] = useState(() => drafts.get(id))
   const [openCode, setOpenCode] = useState('')
+  const [continueChat, setContinueChat] = useState(false)
   const [choice, setRepository] = useState<string | null | undefined>()
   const [project, setProject] = useState<Project>()
   const [projectError, setProjectError] = useState(false)
@@ -96,8 +97,9 @@ function Session({ id }: { id: string }) {
   }, [drafts, id, session, location.pathname, location.search])
 
   const submit = (text: string, replace = false) => {
-    live.submit(text, { repository: repository?.trim(), executor: openCode || undefined })
-    setOpenCode('')
+    const ongoing = !!openCode && continueChat && !replace
+    live.submit(text, { repository: repository?.trim(), executor: replace ? undefined : openCode || undefined, continueChat: ongoing || undefined })
+    if (!ongoing) setOpenCode('')
     setDraft('')
     setRepository(undefined)
     setParams({ run: String((current?.number ?? 0) + 1) }, { replace })
@@ -147,8 +149,9 @@ function Session({ id }: { id: string }) {
   }
   const composer = (
     <RunComposer project={project} assistantId={assistant?.id} sessionId={id} draft={draft} change={setDraft} submit={submit} repository={repository} setRepository={setRepository}
-      showOpenCode={session?.providerId === 'sysadmin' && !!assistant?.capabilities?.shell && assistant.networkTier !== 'none'}
-      openCode={busy || queued ? current?.request.meta?.executor || '' : openCode} setOpenCode={setOpenCode}
+      showOpenCode={session?.providerId === 'sysadmin' && !!assistant && assistant.networkTier !== 'none'}
+      openCode={busy || queued ? current?.request.meta?.executor || '' : openCode} setOpenCode={value => { setOpenCode(value); if (!value) setContinueChat(false) }}
+      continueChat={continueChat} setContinueChat={setContinueChat}
       connected={wsOpen} auto={live.autoMode} toggleAuto={live.toggleAuto}
       busy={busy} queued={queued} shell={assistant?.capabilities?.shell}
       runs={run ? undefined : runs}

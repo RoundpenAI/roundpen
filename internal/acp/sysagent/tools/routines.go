@@ -135,6 +135,10 @@ func RegisterRoutines(r *Registry, api *RoundpenHTTP, sessionID string) {
 			return api.do(ctx, actor, http.MethodPatch, "/v1/routines/"+url.PathEscape(key), a)
 		},
 	})
+	RegisterRoutineState(r, api, sessionID)
+}
+
+func RegisterRoutineState(r *Registry, api *RoundpenHTTP, sessionID string) {
 	r.Register(Tool{
 		Name: "UpdateRoutineState",
 		Description: "Replace the cursor JSON for a routine you are assigned (seen ids, last covered date). " +

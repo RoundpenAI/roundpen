@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	acp "github.com/coder/acp-go-sdk"
@@ -49,16 +50,22 @@ type AgentJobReady interface {
 
 // Runner claims due routines and executes them.
 type Runner struct {
+	// FinishRun may enqueue the next segment before the current CLI exits.
+	// Wait for its final token accounting and tracked Run to be committed.
+	finishing  sync.Map // run ID -> chan struct{}
 	Store      *Store
 	Users      UserLookup
 	Assistants *assistant.Store
 	Envs       EnvReady
 	Starter    SessionStarter
 	ACP        Prompter
-	Sessions   *agentsession.Store
-	Notify     func(ctx context.Context, assistantID, text string) error
-	Log        *slog.Logger
-	Tick       time.Duration
+	// External handles explicitly selected personal executors. A selection
+	// error must never trigger a second prompt through the platform model.
+	External func(context.Context, *storage.User, Claim, string, string) (bool, error)
+	Sessions *agentsession.Store
+	Notify   func(ctx context.Context, assistantID, text string) error
+	Log      *slog.Logger
+	Tick     time.Duration
 	// BudgetLimit caps a run's wall clock in tests. Zero uses the routine's max duration.
 	BudgetLimit time.Duration
 	// WaitLimit is how long a confirm gate may sit. Zero means 24 hours.
@@ -172,7 +179,7 @@ func (r *Runner) execute(ctx context.Context, c Claim) {
 		return
 	}
 	c.Run.SessionID = sessionID
-	r.prompt(ctx, c, sessionID, promptText, r.budget(c.Routine.MaxDurationSec))
+	r.prompt(ctx, user, c, sessionID, promptText, r.budget(c.Routine.MaxDurationSec))
 }
 
 func (r *Runner) ensureJobEnv(ctx context.Context, userID string) error {
@@ -227,12 +234,23 @@ func (r *Runner) tokenBudgetRemaining(ctx context.Context, rt Routine) int {
 	return left
 }
 
-func (r *Runner) prompt(ctx context.Context, c Claim, sessionID, text string, budget time.Duration) {
+func (r *Runner) prompt(ctx context.Context, user *storage.User, c Claim, sessionID, text string, budget time.Duration) {
+	done := make(chan struct{})
+	r.finishing.Store(c.Run.ID, done)
+	defer r.finishing.Delete(c.Run.ID)
+	defer close(done)
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stop := make(chan struct{})
 	go r.watch(runCtx, c.Run.ID, sessionID, budget, cancel, stop)
-	_, err := r.ACP.Prompt(runCtx, sessionID, text)
+	var handled bool
+	var err error
+	if r.External != nil {
+		handled, err = r.External(runCtx, user, c, sessionID, text)
+	}
+	if err == nil && !handled {
+		_, err = r.ACP.Prompt(runCtx, sessionID, text)
+	}
 	close(stop)
 	rn, gerr := r.Store.GetRunByKey(ctx, c.Routine.UserID, c.Run.ID)
 	if gerr != nil {
@@ -300,7 +318,12 @@ func (r *Runner) StartContinue(ctx context.Context, claim Claim) {
 	if r == nil {
 		return
 	}
-	go r.execute(ctx, claim)
+	go func() {
+		if wait, ok := r.finishing.Load(claim.Run.ContinueFrom); ok {
+			<-wait.(chan struct{})
+		}
+		r.execute(context.WithoutCancel(ctx), claim)
+	}()
 }
 
 func (r *Runner) hasQueuedContinue(ctx context.Context, routineID string) bool {
@@ -414,7 +437,7 @@ func (r *Runner) HandleTicket(ctx context.Context, t *assistticket.Ticket) {
 		note = "可以继续"
 	}
 	text := "用户已确认继续。确认说明：" + note + "。不可逆动作仍然要再停一次。"
-	r.prompt(ctx, c, rn.SessionID, text, r.budget(left))
+	r.prompt(ctx, user, c, rn.SessionID, text, r.budget(left))
 }
 
 func (r *Runner) sweepWaiting(ctx context.Context) {

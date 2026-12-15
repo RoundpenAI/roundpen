@@ -79,6 +79,8 @@ export type AgentBrowserStatus = {
   takeover: boolean
 }
 
+export type OpenCodePreferences = { routine: string; worker: string }
+
 export type OpenCodeAccount = {
   connected: boolean
   usage: Record<'rolling' | 'weekly' | 'monthly', { status: string; percent: number }> | null
@@ -86,6 +88,10 @@ export type OpenCodeAccount = {
 }
 
 export const agents = {
+  openCodePreferences: (preferences?: OpenCodePreferences, signal?: AbortSignal) =>
+    api<OpenCodePreferences>('/v1/me/opencode-preferences', {
+      method: preferences ? 'PUT' : 'GET', signal, body: preferences && JSON.stringify(preferences),
+    }),
   openCodeGo: (method: 'GET' | 'PUT' | 'DELETE', apiKey?: string, signal?: AbortSignal) =>
     api<OpenCodeAccount>('/v1/me/opencode-go', {
       method, signal, body: method === 'PUT' ? JSON.stringify({ apiKey }) : undefined,

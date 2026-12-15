@@ -116,9 +116,14 @@ type Runtime struct {
 	// RunKey is the standing-routine firing bound at Start (empty for chat).
 	RunKey string
 
-	bridge *acpclient.Bridge
-	conn   *acp.ClientSideConnection
-	acpSID acp.SessionId
+	registry       *tools.Registry
+	actor          Actor
+	assistantID    string
+	routine        RoutineStart
+	externalCancel context.CancelFunc
+	bridge         *acpclient.Bridge
+	conn           *acp.ClientSideConnection
+	acpSID         acp.SessionId
 
 	// seedHistory: stdio/Claude just did NewSession; first Prompt gets a
 	// Postgres transcript preamble (same projection as System Agent).
@@ -151,9 +156,10 @@ func (rt *Runtime) RebindRoutine(runKey, autonomy string, tokenBudget int) {
 	if rt == nil || rt.rebindRoutine == nil {
 		return
 	}
-	rt.rebindRoutine(runKey, autonomy, tokenBudget)
 	rt.mu.Lock()
+	rt.rebindRoutine(runKey, autonomy, tokenBudget)
 	rt.RunKey = runKey
+	rt.routine = RoutineStart{RunKey: runKey, Autonomy: autonomy, TokenBudget: tokenBudget}
 	rt.mu.Unlock()
 }
 
@@ -239,6 +245,8 @@ type StartOpts struct {
 	Routine     RoutineStart
 	Project     ProjectStart
 	// A one-shot provider must confirm its configured model before any prompt.
+	mcpServers    []acp.McpServer
+	stderr        io.Writer
 	expectedModel string
 	stdinPrelude  string // delivered before ACP, never put user secrets in command arguments
 }
@@ -446,10 +454,14 @@ func (m *Manager) Start(ctx context.Context, sessionID, sandboxID string, provid
 		if opts.stdinPrelude != "" {
 			input = io.MultiReader(strings.NewReader(opts.stdinPrelude), stdinR)
 		}
+		stderr := opts.stderr
+		if stderr == nil {
+			stderr = io.Discard
+		}
 		go func(gen uint64) {
 			err := m.sandboxes.AttachExec(runCtx, sandboxID, sandbox.AttachExecOpts{
 				Cmd: cmd, WorkDir: "/workspace",
-			}, input, stdoutW, io.Discard)
+			}, input, stdoutW, stderr)
 			_ = stdinR.Close()
 			_ = stdoutW.Close()
 			if err != nil && runCtx.Err() == nil {
@@ -502,7 +514,7 @@ func (m *Manager) Start(ctx context.Context, sessionID, sandboxID string, provid
 	}
 	sess, err := conn.NewSession(initCtx, acp.NewSessionRequest{
 		Cwd:        cwd,
-		McpServers: []acp.McpServer{},
+		McpServers: append([]acp.McpServer{}, opts.mcpServers...),
 	})
 	if err != nil {
 		cancel()
@@ -529,6 +541,10 @@ func (m *Manager) Start(ctx context.Context, sessionID, sandboxID string, provid
 		Profile:     opts.Project.Profile,
 		Cwd:         strings.TrimSpace(opts.Project.Cwd),
 		RunKey:      opts.Routine.RunKey,
+		registry:    reg,
+		actor:       opts.Actor,
+		assistantID: opts.AssistantID,
+		routine:     opts.Routine,
 		bridge:      bridge,
 		conn:        conn,
 		acpSID:      sess.SessionId,
@@ -576,6 +592,7 @@ func (m *Manager) Stop(sessionID string) {
 	delete(m.runtimes, sessionID)
 	m.mu.Unlock()
 	if rt != nil && rt.cancel != nil {
+		rt.stopExternal()
 		rt.cancel()
 	}
 }
@@ -679,6 +696,9 @@ func (m *Manager) Cancel(ctx context.Context, sessionID string) error {
 	rt, ok := m.Get(sessionID)
 	if !ok {
 		return fmt.Errorf("runtime not found")
+	}
+	if rt.stopExternal() {
+		return nil
 	}
 	return rt.conn.Cancel(ctx, acp.CancelNotification{SessionId: rt.acpSID})
 }

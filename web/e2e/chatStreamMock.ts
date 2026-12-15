@@ -10,6 +10,7 @@ export type ChatActionFrame = {
   repository?: string
   retryOf?: string
   executor?: string
+  continueChat?: boolean
   enabled?: boolean
 }
 

@@ -42,3 +42,16 @@ func TestApprovalIsOneFileOnce(t *testing.T) {
 		t.Fatal("approval scope mismatch")
 	}
 }
+
+func TestChatDirectoryBlocksWorkspaceCallbacks(t *testing.T) {
+	w := &Workspace{Cwd: ChatDirectory()}
+	if !isolated(w.Cwd) || isolated(w.Cwd+"/..") || isolated("/tmp/shared") {
+		t.Fatal("invalid chat directory")
+	}
+	if _, err := w.ReadFile(t.Context(), "test", "notes.txt"); err == nil {
+		t.Fatal("workspace read in isolated chat")
+	}
+	if err := w.WriteFile(t.Context(), "test", "notes.txt", nil); err == nil {
+		t.Fatal("workspace write in isolated chat")
+	}
+}

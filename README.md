@@ -36,14 +36,18 @@ Direct access on port `9527` uses a separate `admin` account. The generated init
 3. **Prepare the tools you need.** Open **Development environment** to inspect requirements, source files and available space. Select the relevant folders and click **Prepare selected**. Minimal images prompt for a one-time setup. Skip this step for a code review.
 4. **Run and review.** Click **Start run**. Review the answer, command output and Git diff. The diff includes new, unignored files. Avoid concurrent edits to the repository during a Run. You can confirm a local branch commit and draft a pull request. You control when to push or publish it.
 
-### Run a task with OpenCode
+### Chat and run tasks with OpenCode
 
-Choose an assistant with Shell and network access to developer sites or higher. Click **OpenCode** in the composer. Use **Git** to select a checkout if needed. The first launch can take a few minutes. Each Run starts a fresh ACP session. OpenCode and the model provider receive the task and code read. Keep sensitive data out. Edits require individual approval. Shell commands are disabled.
+Choose an assistant with network access to developer sites or higher. Click **OpenCode** in the composer. The first launch can take a few minutes. OpenCode and the model provider receive your task, files read and tool results. Keep sensitive data out. With Shell off, the assistant uses an empty temporary directory. With Shell on, use **Git** to select a checkout. OpenCode has no terminal access.
 
 - **OpenCode Free** needs no key. Roundpen checks the CLI catalog and stops if no eligible zero-cost model is available.
 - **OpenCode Go** uses your personal [OpenCode Console](https://opencode.ai/console) API key. Verify your key, check five-hour, weekly and monthly usage, then pick a model. Keys are encrypted per user. Disconnect to remove yours. Roundpen blocks a new Run if a limit is already reached. Disable [Use balance](https://opencode.ai/docs/console/go/#usage-beyond-limits) in OpenCode to prevent overage charges during a Run.
 
-The next new Run uses the default assistant. Retrying preserves the original executor and Go model. OpenCode transcripts remain in Run history and are excluded from default assistant context and project summaries.
+The selection applies to one Run by default. **Continue this conversation** keeps your selection on the current page. Each turn can include up to 12 consecutive question and answer pairs (32 KiB total) from the same session, checkout and OpenCode selection. The default assistant history, raw tool outputs and thoughts stay out of replay. Retrying runs the original prompt separately with its original executor and Go model.
+
+- **Browser and NAS** actions include navigating, inspecting, clicking and typing, listing granted folders, finding files, reading text, creating folders, copying, moving and renaming. Approve each action and workspace edit individually. Assistant capabilities, network rules and directory grants still apply. Deletion, page scripts and batch file operations are unavailable.
+- **Schedules and background agents** can use separate executors. Select a Go model above first if desired. Save your choices in the OpenCode panel. Both default to the platform assistant. Changes apply to future jobs across your account, including existing schedules. If your allowance runs out, a model becomes unavailable or you disconnect Go, affected jobs stop with an error. You can switch back to the default assistant.
+- **Scheduled tasks** can read granted files, save progress, request confirmation and submit results. Browse mode allows navigation and snapshots of listed sites. **Project workers** require Shell access. Implementers and testers can edit project files directly. Reviewers are read-only. Keep the default assistant for jobs requiring terminal commands.
 
 ### On-demand development environments
 

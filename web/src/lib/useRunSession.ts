@@ -49,7 +49,7 @@ function isStreamingMessage(m: AgentMessage): boolean {
   return m.meta?.status === 'in_progress' || m.meta?.status === 'pending'
 }
 
-type RunOptions = { executor?: string; repository?: string; retryOf?: string }
+type RunOptions = { executor?: string; continueChat?: boolean; repository?: string; retryOf?: string }
 
 function finishTurn(prev: AgentMessage[], stopReason: string, status?: StoredRunStatus): AgentMessage[] {
   const last = prev.at(-1)

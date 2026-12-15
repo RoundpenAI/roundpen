@@ -97,6 +97,8 @@ type SessionProjectResolver interface {
 // Mount registers routes.
 func (h *Handler) Mount(mux *http.ServeMux) {
 	h.mountRuns(mux)
+	mux.HandleFunc("GET /v1/me/opencode-preferences", h.openCodePreferences)
+	mux.HandleFunc("PUT /v1/me/opencode-preferences", h.openCodePreferences)
 	for _, method := range []string{"GET", "PUT", "DELETE"} {
 		mux.HandleFunc(method+" /v1/me/opencode-go", h.openCodeGo)
 	}
@@ -274,7 +276,18 @@ func (h *Handler) PromptTurn(ctx context.Context, user *storage.User, sessionID,
 	if err != nil {
 		return err
 	}
-	return run.promptAndWait(ctx, text)
+	var executor string
+	if sess.Kind == "worker" && h.OpenCode != nil {
+		if sess.UserID != user.Username {
+			return fmt.Errorf("forbidden")
+		}
+		p, err := h.OpenCode.Preferences(ctx, user.Username)
+		if err != nil {
+			return err
+		}
+		executor = p.Worker
+	}
+	return run.promptAndWait(ctx, text, executor, &manager.OpenCodeJob{})
 }
 
 // StartWorkerRuntime starts (or restarts) the System Agent for a worker session
