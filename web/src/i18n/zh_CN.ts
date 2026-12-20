@@ -30,6 +30,7 @@ export const zh_CN: Record<MessageKey, string> = {
   'projects.contextHint': "沿用项目目录和近期记录",
   'nav.projects': '项目',
   'nav.issues': '事项',
+  'nav.store': '专业技能商店',
   'nav.workspace': '文件',
   'nav.settings': '个人设置',
   'nav.admin': '系统管理',

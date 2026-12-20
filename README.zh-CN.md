@@ -80,6 +80,8 @@ docker compose exec roundpend cat /data/bootstrap-admin-credentials.txt
 
 ## 日常使用与管理
 
+从侧边栏进入[专业技能商店](docs/skill-store.md)，可免费查看样例和试做。活动策划包可直接使用，股票研究和投标自查支持按设备买断。未配置支付服务时不收款。
+
 | 想做的事 | 入口 |
 | --- | --- |
 | 回看一次失败的运行，继续修复 | Runs 历史、任务详情和重试 |

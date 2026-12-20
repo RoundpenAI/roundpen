@@ -1,0 +1,69 @@
+.skill-store { container-type: inline-size; color: var(--ink); flex: 1; }
+.skill-store * { box-sizing: border-box; }
+.pack-width { max-width: 1140px; margin: auto; padding: 42px clamp(16px, 4cqw, 48px) 68px; }
+.skill-store h1, .skill-store h2, .skill-store p { margin: 0; }
+.skill-store h1 { font-size: 26px; letter-spacing: -.6px; }
+.skill-store h2 { font-size: 17px; }
+.skill-store p { margin-top: 6px; color: var(--muted); line-height: 1.75; }
+.skill-store small { font-size: 12px; color: var(--muted); display: block; overflow-wrap: anywhere; }
+.skill-store [role=alert] { color: var(--bad); }
+.pack-heading, .pack-title, .pack-row, .pack-filters, .pack-buttons, .pack-offer, .pack-search,
+.pack-feature, .pack-qr { display: flex; align-items: center; gap: 10px; }
+.pack-heading, .pack-row { justify-content: space-between; }
+.pack-filters, .pack-buttons, .pack-heading { flex-wrap: wrap; }
+.pack-search, .skill-store textarea { border: 1px solid var(--outline); color: var(--ink); background: var(--panel); border-radius: 9px; padding: 10px 12px; }
+.pack-search:focus-within, .skill-store textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pack-search { color: var(--muted); width: 228px; }
+.pack-search input { outline: none; min-width: 0; flex: 1; background: transparent; color: var(--ink); border: none; font: inherit; }
+.pack-filters { margin: 26px 0 18px; gap: 5px; }
+.pack-filters .rp-link { padding-inline: 14px; }
+.pack-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 18px; }
+.pack-card, .pack-panel, .pack-paper { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+.pack-card { color: inherit; padding: 20px; text-decoration: none; display: flex; flex-direction: column; }
+.pack-card:hover, .pack-card:focus-visible { border-color: var(--accent); }
+.pack-mark { background: var(--accent-bg); color: var(--accent); width: 48px; height: 48px; border-radius: 12px; display: grid; place-items: center; flex: none; }
+.pack-mark:is([data-sku=stock],[data-sku=insurance]) { color: var(--ok); background: color-mix(in srgb, currentColor 11%,var(--panel)); }
+.pack-mark:is([data-sku=bid],[data-sku=office]) { color: var(--semi-color-primary); background: var(--semi-color-primary-light-default); }
+.pack-mark:is([data-sku=sales],[data-sku=video]) { color: var(--semi-color-tertiary); background: var(--inset); }
+.pack-kind { color: var(--muted); font-size: 12px; border-radius: 5px; padding: 3px 7px; background: var(--inset); white-space: nowrap; }
+.pack-card h2 { margin-top: 17px; }
+.pack-card p { flex: 1; padding-bottom: 21px; }
+.pack-offer { border-top: 1px solid var(--line); padding-top: 14px; gap: 6px; }
+.pack-offer span { margin-left: auto; color: var(--accent); font-size: 13px; display: inline-flex; align-items: center; }
+.skill-store strong { font-size: 17px; font-variant-numeric: tabular-nums; }
+.skill-store .pack-note { margin-top: 24px; font-size: 13px; }
+.pack-title { gap: 16px; margin: 28px 0; }
+.pack-detail { display: grid; grid-template-columns: minmax(0,1.6fr) minmax(300px,1fr); align-items: start; gap: 24px; }
+.pack-panel { padding: 20px; }
+.pack-feature { color: var(--body); padding: 8px 0; }
+.pack-feature .semi-icon { color: var(--ok); }
+.pack-panel .pack-row { padding-bottom: 14px; margin-bottom: 10px; border-bottom: 1px solid var(--line); }
+.pack-panel > button { width: 100%; justify-content: start; padding-block: 10px; }
+.pack-panel p, .pack-paper p { font-size: 13px; }
+.pack-paper { margin-bottom: 24px; overflow: hidden; }
+.pack-paper .pack-row { padding: 14px 18px; }
+.pack-paper .pack-row:first-child { background: var(--inset); flex-wrap: wrap; }
+.pack-paper .pack-row + .pack-row { border-top: 1px solid var(--line); }
+.pack-paper h2 { font-size: 15px; }
+.skill-store textarea { width: 100%; font: inherit; resize: vertical; margin: 12px 0 6px; }
+.pack-buttons, .pack-qr { margin-top: 16px; flex-wrap: wrap; }
+.pack-checkout { margin-top: 14px; }
+.pack-qr { flex-direction: column; text-align: center; }
+@container (max-width: 900px) { .pack-grid { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+@container (max-width: 730px) {
+  .pack-detail { grid-template-columns: minmax(0,1fr); }
+  .pack-detail.available .pack-panel { grid-row: 1; }
+  .pack-width { padding-top: 20px; }
+  .pack-title { margin: 16px 0; }
+  .pack-search { width: 100%; }
+  .pack-heading { gap: 16px; }
+  .pack-filters { margin: 14px 0; gap: 2px; }
+  .pack-filters .rp-link { padding: 7px 10px; }
+  .skill-store textarea, .pack-search input { font-size: 16px; }
+}
+@container (max-width: 570px) {
+  .pack-grid { grid-template-columns: minmax(0,1fr); gap: 12px; }
+  .pack-card { padding: 16px; }
+  .pack-card h2 { margin-top: 12px; }
+  .pack-card p { padding-bottom: 14px; }
+}

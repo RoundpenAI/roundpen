@@ -14,6 +14,7 @@ import { LoginPage } from './pages/LoginPage'
 import { SettingsLayout } from './pages/SettingsLayout'
 import { WorkspacePage } from './pages/WorkspacePage'
 
+const SkillStore = lazy(() => import('./pages/SkillStore'))
 const RunsPage = lazy(() => import('./pages/RunsPage'))
 const WorkbenchPage = lazy(() =>
   import('./pages/WorkbenchPage').then((m) => ({ default: m.WorkbenchPage })),
@@ -105,6 +106,7 @@ const router = createBrowserRouter(createRoutesFromElements(
       </Route>
       <Route path="/runs/:runId?" element={<RunsPage />} />
       <Route path="/workspace" element={<WorkspacePage />} />
+      <Route path="/store/:sku?" element={<SkillStore />} />
       <Route path="/feedback" element={<FeedbackPage />} />
       <Route path="/projects" element={<ProjectsPage />} />
       <Route path="/projects/:key" element={<ProjectDetailPage />} />

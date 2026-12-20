@@ -21,6 +21,7 @@ describe('visiblePrimaryMenus', () => {
       'history',
       'workspace',
       'projects',
+      'store',
       'feedback',
       'settings',
     ])
@@ -33,6 +34,7 @@ describe('visiblePrimaryMenus', () => {
       'history',
       'workspace',
       'projects',
+      'store',
       'feedback',
       'settings',
       'admin',
@@ -195,6 +197,7 @@ describe('matchPrimaryMenu', () => {
     assert.equal(matchPrimaryMenu('/projects/PRJ-1'), 'projects')
     assert.equal(matchPrimaryMenu('/issues/ISS-1'), 'projects')
     assert.equal(matchPrimaryMenu('/a/x'), 'assistants')
+    assert.equal(matchPrimaryMenu('/store/bid'), 'store')
     assert.equal(matchPrimaryMenu('/feedback'), 'feedback')
   })
 

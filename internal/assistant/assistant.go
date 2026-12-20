@@ -43,6 +43,7 @@ type DirectoryGrant struct {
 }
 
 type Assistant struct {
+	SkillPack        string           `json:"skillPack,omitempty"`
 	ID               string           `json:"id"`
 	UserID           string           `json:"userId"`
 	Name             string           `json:"name"`

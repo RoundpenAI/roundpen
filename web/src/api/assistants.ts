@@ -14,6 +14,7 @@ export type AssistantDirectoryGrant = {
 }
 
 export type Assistant = {
+  skillPack?: string
   id: string
   userId: string
   name: string

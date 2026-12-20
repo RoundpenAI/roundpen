@@ -28,6 +28,7 @@ export const en = {
   'projects.contextHint': "Using project directory and recent work",
   'nav.projects': 'Projects',
   'nav.issues': 'Issues',
+  'nav.store': 'Skill store',
   'nav.workspace': 'Files',
   'nav.settings': 'Personal settings',
   'nav.admin': 'Administration',
