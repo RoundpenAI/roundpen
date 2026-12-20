@@ -285,3 +285,9 @@ func SetHostIDPathsForTest(paths []string) {
 
 // SanitizeInstallIDForTest exports sanitizeInstallID for unit tests.
 func SanitizeInstallIDForTest(raw string) string { return sanitizeInstallID(raw) }
+
+// SignPurchase signs only pay-gateway requests; the private key stays on this host.
+func (i *Identity) SignPurchase(action, product, amount, timestamp, nonce string) string {
+	msg := strings.Join([]string{"pay-v1", action, product, amount, timestamp, nonce}, "\n")
+	return hex.EncodeToString(ed25519.Sign(i.priv, []byte(msg)))
+}

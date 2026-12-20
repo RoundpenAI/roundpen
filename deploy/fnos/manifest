@@ -23,4 +23,4 @@ service_port          = 9527
 checkport             = true
 ctl_stop              = true
 disable_authorization_path = false
-changelog             = 2.6.8 Run 可直接选用系统已配置的 OpenCode 按量服务和 Go 共享订阅，无需重复填写密钥。支持设为个人对话默认，保留免费模式和个人 Go 订阅。
+changelog             = 2.6.9 新增专业技能商店，可查看股票研究、投标自查等 7 个专业包的成果样例，用自己的资料试做。活动策划包免费提供执行表、预算与签到复盘技能，使用前可检查任务草稿。

@@ -5,6 +5,7 @@ export type PrimaryMenuId =
   | 'history'
   | 'projects'
   | 'workspace'
+  | 'store'
   | 'feedback'
   | 'settings'
   | 'admin'
@@ -21,6 +22,7 @@ export const PRIMARY_MENUS: PrimaryMenu[] = [
   { id: 'history', to: '/runs', labelKey: 'run.history' },
   { id: 'workspace', to: '/workspace', labelKey: 'nav.workspace' },
   { id: 'projects', to: '/projects', labelKey: 'nav.projects' },
+  { id: 'store', to: '/store', labelKey: 'nav.store' },
   { id: 'feedback', to: '/feedback', labelKey: 'nav.feedback' },
   { id: 'settings', to: '/settings', labelKey: 'nav.settings' },
   { id: 'admin', to: '/admin/settings', labelKey: 'nav.admin', admin: true },
@@ -234,6 +236,7 @@ export function matchPrimaryMenu(pathname: string): PrimaryMenuId {
   // Issue detail still lives under /issues/:key; highlight Projects (project → issue).
   if (pathname.startsWith('/issues')) return 'projects'
   if (pathname.startsWith('/workspace')) return 'workspace'
+  if (pathname.startsWith('/store')) return 'store'
   if (pathname.startsWith('/feedback')) return 'feedback'
   if (pathname.startsWith('/admin')) return 'admin'
   if (pathname.startsWith('/settings')) return 'settings'

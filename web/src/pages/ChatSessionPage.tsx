@@ -197,6 +197,7 @@ function Session({ id }: { id: string }) {
           <Link to=".">Runs</Link><IconChevronRight />
           <span className="rp-truncate">{assistant?.name || session?.title || t('nav.agents')}</span>
         </>}
+        {assistant?.skillPack && <Link className="rp-link" to={'/store/' + assistant.skillPack}>选择技能</Link>}
         <span className={'run-connection ' + live.wsStatus} title={connection} aria-label={t(connectionKey)}>
           {wsOpen ? <span className="rp-sr-only">{t(connectionKey)}</span> : t(connectionKey)}
         </span>

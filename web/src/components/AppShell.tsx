@@ -4,6 +4,7 @@ import { SideSheet } from '@douyinfe/semi-ui-19'
 import {
   IconApps,
   IconBox,
+  IconCartStroked,
   IconChevronRight,
   IconComment,
   IconExit,
@@ -40,6 +41,7 @@ const icons: Partial<Record<PrimaryMenuId, ReactNode>> = {
   history: <IconHistory />,
   workspace: <IconFolder />,
   projects: <IconApps />,
+  store: <IconCartStroked />,
   feedback: <IconComment />,
   settings: <IconSetting />,
   admin: <IconServer />,
@@ -47,6 +49,7 @@ const icons: Partial<Record<PrimaryMenuId, ReactNode>> = {
 
 const PRIMARY_CORE: PrimaryMenuId[] = ['assistants', 'history', 'workspace']
 const PRIMARY_SECONDARY: PrimaryMenuId[] = [
+  'store',
   'feedback',
   'settings',
   'admin',

@@ -22,7 +22,7 @@ type Store struct {
 
 const assistantSelectCols = `id, user_id, name, bio, identity_mode, capabilities,
 			network_tier, network_allowlist, directory_grants, status, kind,
-			COALESCE(im_channels, '{}'::jsonb), created_at, updated_at`
+			COALESCE(im_channels, '{}'::jsonb), created_at, updated_at, COALESCE(skill_pack, '')`
 
 // Create inserts a new assistant.
 func (s *Store) Create(ctx context.Context, userID string, in CreateInput) (*Assistant, error) {
@@ -309,7 +309,7 @@ func scanAssistant(row interface{ Scan(dest ...any) error }) (*Assistant, error)
 	if err := row.Scan(
 		&a.ID, &a.UserID, &a.Name, &a.Bio, &a.IdentityMode, &capRaw,
 		&a.NetworkTier, &allowRaw, &dirRaw, &a.Status, &a.Kind, &imRaw,
-		&a.CreatedAt, &a.UpdatedAt,
+		&a.CreatedAt, &a.UpdatedAt, &a.SkillPack,
 	); err != nil {
 		return nil, err
 	}

@@ -176,6 +176,7 @@ export function AssistantCreatePage() {
         <Typography.Title heading={3} style={{ margin: 0 }}>
           新建助手
         </Typography.Title>
+        <Button theme="borderless" onClick={() => navigate('/store')}>从专业技能商店选择</Button>
         <Typography.Text type="tertiary" size="small" style={{ display: 'block', marginTop: 4 }}>
           步骤 {stepIndex + 1} / {stepTotal}
         </Typography.Text>

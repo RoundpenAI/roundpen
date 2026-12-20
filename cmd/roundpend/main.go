@@ -46,6 +46,7 @@ import (
 	"github.com/RoundpenAI/roundpen/internal/secretbox"
 	"github.com/RoundpenAI/roundpen/internal/settingitems"
 	"github.com/RoundpenAI/roundpen/internal/settings"
+	"github.com/RoundpenAI/roundpen/internal/skillstore"
 	"github.com/RoundpenAI/roundpen/internal/storage"
 	"github.com/RoundpenAI/roundpen/internal/template"
 	"github.com/RoundpenAI/roundpen/internal/ui"
@@ -461,6 +462,7 @@ func main() {
 	}
 	asstHandler.Mount(mux)
 	(&nasscene.Handler{Store: nasSceneStore}).Mount(mux)
+	skillstore.Mount(ctx, mux, db.SQL, installIdentity)
 	(&download.Handler{Store: downloadStore}).Mount(mux)
 	if imSup != nil {
 		routineRunner.Notify = imSup.Notify
