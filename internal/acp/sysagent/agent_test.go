@@ -267,4 +267,7 @@ func TestLoopbackBase(t *testing.T) {
 	if got := sysagent.LoopbackBase("[::]:19001"); got != "http://127.0.0.1:19001" {
 		t.Fatalf("got %q", got)
 	}
+	if got := sysagent.LoopbackBase("local:9527"); got != "http://127.0.0.1:9527" {
+		t.Fatalf("got %q", got)
+	}
 }

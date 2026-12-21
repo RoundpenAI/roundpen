@@ -900,5 +900,8 @@ func LoopbackBase(httpAddr string) string {
 	if strings.HasPrefix(host, "[::]:") {
 		return "http://127.0.0.1" + host[len("[::]"):]
 	}
+	if strings.HasPrefix(host, "local:") {
+		return "http://127.0.0.1:" + strings.TrimPrefix(host, "local:")
+	}
 	return "http://" + host
 }

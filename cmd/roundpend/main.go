@@ -25,6 +25,7 @@ import (
 	"github.com/RoundpenAI/roundpen/internal/developervoice"
 	"github.com/RoundpenAI/roundpen/internal/download"
 	"github.com/RoundpenAI/roundpen/internal/gitcred"
+	"github.com/RoundpenAI/roundpen/internal/httplisten"
 	"github.com/RoundpenAI/roundpen/internal/httpx"
 	"github.com/RoundpenAI/roundpen/internal/imconnect"
 	"github.com/RoundpenAI/roundpen/internal/installid"
@@ -574,7 +575,7 @@ func main() {
 
 	go func() {
 		logger.Info("http listening", slog.String("addr", cfg.HTTPAddr))
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		if err := httplisten.Serve(srv, cfg.HTTPAddr); err != nil && err != http.ErrServerClosed {
 			logger.Error("http server", slog.Any("err", err))
 			stop()
 		}

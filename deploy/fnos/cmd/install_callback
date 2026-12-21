@@ -45,7 +45,7 @@ case "$mirror" in cn|official|offline) ;; *) mirror=cn ;; esac
 {
     echo "DATABASE_URL=${DATABASE_URL}"
     echo "ROUNDPEN_DATA_ROOT=${TRIM_PKGVAR}/data"
-    echo "ROUNDPEN_HTTP_ADDR=:${PORT}"
+    echo "ROUNDPEN_HTTP_ADDR=local:${PORT}"
     echo "ROUNDPEN_BACKEND=docker"
     echo "ROUNDPEN_BOOTSTRAP_ADMIN=true"
     # Do not ship a published admin password. First start generates a random
