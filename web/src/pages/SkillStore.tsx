@@ -55,7 +55,7 @@ function Catalogue({ store }: { store?: Store }) {
         <h2>{p.name}</h2><p>{p.summary}</p>
         <div className="pack-offer"><strong>{price(p)}</strong>
           {!!p.amount && !p.owned && <small>{p.preview || !store.payments ? '预计买断价' : '/ 台买断'}</small>}
-          <span>{p.owned ? '使用技能' : '查看样例'} <IconChevronRight /></span>
+          <span>{p.owned ? '使用技能' : p.runtime ? '免费试做' : '查看样例'} <IconChevronRight /></span>
         </div>
       </Link>)}
     </div>
@@ -132,7 +132,7 @@ function Details({ pack, store, reload }: { pack: Pack; store: Store; reload: ()
   const [selection, select] = useState('')
   const selected = Math.max(0, pack.skills?.findIndex(s => s.title === selection) ?? 0)
   const extension = panelFor(pack)
-  const feature = extension?.feature(pack.runtime?.features ?? [])
+  const feature = extension?.feature(pack.runtime?.features ?? [], pack.sku)
   const [snapshot, setSnapshot] = useState('')
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
@@ -183,7 +183,7 @@ function Details({ pack, store, reload }: { pack: Pack; store: Store; reload: ()
           <div className="pack-feature" key={s.title}><IconTickCircle aria-hidden />{s.title}</div>)}
         {feature && <div className="pack-feature"><IconTickCircle aria-hidden />{feature}</div>}
         {pack.owned && <p>首次使用会添加到你的助手。仅共享使用权，账号之间不共享任务资料。</p>}
-        {extension?.notice && <p className="skill-notice"><b>研究用途与风险提示</b><br />{extension.notice}</p>}
+        {extension?.notice && <p className="skill-notice"><b>使用与风险提示</b><br />{extension.notice}</p>}
         {pack.preview ? <p>开发中，标价为预计买断价。目前可试做单次任务。</p> :
           !!pack.amount && (!store.payments ? <p>预计买断价，暂未开放收款。可先用系统助手试做。</p> :
             admin ? <Purchase pack={pack} store={store} reload={reload} /> :

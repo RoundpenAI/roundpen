@@ -23,4 +23,4 @@ service_port          = 9527
 checkport             = true
 ctl_stop              = true
 disable_authorization_path = false
-changelog             = 2.6.14 专业技能商店和对话页共用技能工具，可通过独立输入框绑定个人 TickFlow API Key。股票研究新增历史日线试做，绑定变更时自动暂停已有跟踪。
+changelog             = 2.6.15 投标、自媒体、企业办公、保险和展会销售新增公开信息查询与本地资料核对。解锁后可跟踪关键词和关键日期，选用已绑定会话或浏览器接收提醒。
