@@ -137,10 +137,13 @@ func (h *Handler) sync(ctx context.Context, p *product, action string) (receipt,
 		_, err = h.db.ExecContext(ctx, `INSERT INTO skill_pack_receipts(device,sku,receipt) VALUES ($1,$2,$3)
    ON CONFLICT(device,sku) DO UPDATE SET receipt=excluded.receipt,updated_at=now()`, o.Device, o.SKU, data)
 	}
+	if err == nil {
+		h.metrics.payment(ctx, action, o)
+	}
 	return o, err
 }
 
-// Only check previously initiated orders. Store browsing never discloses activity.
+// Only check previously initiated orders. Browsing never initiates a gateway request.
 func (h *Handler) reconcile(ctx context.Context) {
 	ticker := time.NewTicker(5 * time.Minute)
 	defer ticker.Stop()

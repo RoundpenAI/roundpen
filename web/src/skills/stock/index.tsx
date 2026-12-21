@@ -7,6 +7,6 @@ export const stock = {
   feature: (features:string[])=>features.includes('watch') ? '本机试验 · 到价、日涨跌、均线、财报与收盘复盘' : '',
   Panel({pack,onSnapshot}:PanelProps) {
     const features=pack.runtime?.features ?? []
-    return <StockResearch onSnapshot={onSnapshot} watch={features.includes('watch')} personal={features.includes('personal')} owned={pack.owned}/>
+    return <StockResearch analytics={pack.analytics} onSnapshot={onSnapshot} watch={features.includes('watch')} personal={features.includes('personal')} owned={pack.owned}/>
   },
 }

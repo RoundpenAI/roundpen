@@ -1,3 +1,4 @@
+import { skillMetrics } from '../../api/skillStore'
 import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
 import type { PanelProps } from '../registry'
@@ -226,6 +227,7 @@ function Panel({ pack, onSnapshot }: PanelProps) {
     return () => c.abort()
   }, [fresh, pack.owned])
   function change(next: Event[]) {
+    if (pack.analytics && next.length > selected.length) skillMetrics.event({ sku: pack.sku, kind: 'tool' })
     select(next)
     onSnapshot(
       next.length
@@ -358,7 +360,7 @@ function Panel({ pack, onSnapshot }: PanelProps) {
                 {e.deadline && <div className={soon(e) ? 'yat-soon' : ''}>报名截止 {date(e.deadline)}</div>}
                 {e.prize && <div>奖金 {e.prize}</div>}
                 <div className="yat-flex">
-                  <a href={e.url} target="_blank" rel="noreferrer">
+                  <a onClick={() => { if (pack.analytics) skillMetrics.event({ sku: pack.sku, kind: 'tool' }) }} href={e.url} target="_blank" rel="noreferrer">
                     官方报名 ↗
                   </a>
                   <button

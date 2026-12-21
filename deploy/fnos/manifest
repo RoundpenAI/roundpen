@@ -23,4 +23,4 @@ service_port          = 9527
 checkport             = true
 ctl_stop              = true
 disable_authorization_path = false
-changelog             = 2.6.16 新增 Yat’s List 活动雷达。免费查深港活动与全球黑客松，9.9 元整机买断后可按账号开启每日 09:00 提醒，优先查看临近截止的报名。
+changelog             = 2.6.17 专业技能商店新增使用统计，可按账号关闭。仅发送去标识化的操作和任务状态，不含对话、文件或密钥。
