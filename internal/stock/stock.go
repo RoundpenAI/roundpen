@@ -17,6 +17,7 @@ import (
 
 	"github.com/RoundpenAI/roundpen/internal/api/auth"
 	"github.com/RoundpenAI/roundpen/internal/httpx"
+	"github.com/RoundpenAI/roundpen/internal/skillruntime"
 	"golang.org/x/time/rate"
 )
 
@@ -27,6 +28,7 @@ type Security struct {
 	symbol string
 }
 type Report struct {
+	revision string
 	Security
 	Fetched time.Time `json:"fetched"`
 	Quote   *Quote    `json:"quote,omitempty"`
@@ -38,14 +40,16 @@ type result struct {
 	Report  *Report    `json:"report,omitempty"`
 }
 type Service struct {
-	client *http.Client
-	limit  *rate.Limiter
-	mu     sync.Mutex
-	cached map[string]*Report
+	personal bool
+	key      *skillruntime.Credential
+	client   *http.Client
+	limit    *rate.Limiter
+	mu       sync.Mutex
+	cached   map[string]*Report
 }
 
 func New() *Service {
-	return &Service{client: &http.Client{Timeout: 7 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, limit: rate.NewLimiter(1, 8), cached: map[string]*Report{}}
+	return &Service{personal: true, client: &http.Client{Timeout: 7 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, limit: rate.NewLimiter(1, 8), cached: map[string]*Report{}}
 }
 
 var queryRE = regexp.MustCompile(`^[\p{Han}a-zA-Z0-9.*_-]{1,26}$`)
@@ -81,7 +85,16 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := normalize(req.Query)
-	cacheKey := u.Username + "\x00" + q
+	binding, err := s.binding(r.Context(), u.Username)
+	if err != nil {
+		httpx.WriteErr(w, 503, "凭证不可用，请重新绑定")
+		return
+	}
+	if binding.Key != "" && auth.GetSessionID(r.Context()) == "" {
+		httpx.WriteErr(w, 403, "请在本机控制台登录后使用个人凭证")
+		return
+	}
+	cacheKey := u.Username + "\x00" + binding.Revision + "\x00" + q
 	s.mu.Lock()
 	cached := s.cached[cacheKey]
 	s.mu.Unlock()
@@ -95,7 +108,11 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 	defer cancel()
-	out, err := s.research(ctx, q)
+	out, err := s.lookup(ctx, q, binding)
+	if binding.Key != "" && (err != nil || out.Report != nil && out.Report.Quote == nil) {
+		httpx.WriteErr(w, 502, "TickFlow 行情不可用，请检查密钥、调用频率和服务状态")
+		return
+	}
 	if err != nil {
 		httpx.WriteErr(w, 502, "暂时无法取得数据，请稍后重试或粘贴资料")
 		return
@@ -181,7 +198,14 @@ func (s *Service) resolve(ctx context.Context, q string) ([]Security, error) {
 	return choices, nil
 }
 func (s *Service) research(ctx context.Context, q string) (result, error) {
-	list, err := s.resolve(ctx, q)
+	return s.lookup(ctx, q, skillruntime.Binding{})
+}
+func (s *Service) lookup(ctx context.Context, q string, binding skillruntime.Binding) (result, error) {
+	list := codeOnly(q)
+	var err error
+	if s.personal {
+		list, err = s.resolve(ctx, q)
+	}
 	if err != nil {
 		return result{}, err
 	}
@@ -189,11 +213,13 @@ func (s *Service) research(ctx context.Context, q string) (result, error) {
 		return result{Choices: list}, nil
 	}
 	v := list[0]
-	r := &Report{Security: v, Fetched: time.Now().UTC()}
+	r := &Report{revision: binding.Revision, Security: v, Fetched: time.Now().UTC()}
 	var wg sync.WaitGroup
-	wg.Go(func() { r.Quote = s.quote(ctx, v) })
-	wg.Go(func() { r.Finance = s.finance(ctx, v) })
-	wg.Go(func() { r.News = s.news(ctx, v) })
+	wg.Go(func() { r.Quote = s.readQuote(ctx, binding, v) })
+	if s.personal {
+		wg.Go(func() { r.Finance = s.finance(ctx, v) })
+		wg.Go(func() { r.News = s.news(ctx, v) })
+	}
 	wg.Wait()
 	if r.Quote == nil && r.Finance == nil && len(r.News) == 0 {
 		return result{}, errors.New("no sources")

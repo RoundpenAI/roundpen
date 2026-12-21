@@ -18,6 +18,6 @@
 .watch-editor input[type=checkbox] { accent-color:var(--accent); vertical-align:middle; margin:0 5px 0 0; }
 .watch-editor .rp-primary { margin-top:6px; }
 .watch-note { margin-top:12px; }
-.watch-consent, .stock-notice { display:block; padding:10px 12px; margin:12px 0; font-size:13px; line-height:1.6; border-inline-start:3px solid var(--accent); border-radius:4px; background:var(--panel); color:var(--ink); }
+.watch-consent, .skill-notice { display:block; padding:10px 12px; margin:12px 0; font-size:13px; line-height:1.6; border-inline-start:3px solid var(--accent); border-radius:4px; background:var(--panel); color:var(--ink); }
 .watch-fields label { min-width:0; }
 .watch-fields select { text-overflow:ellipsis; }

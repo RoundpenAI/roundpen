@@ -13,6 +13,7 @@ import (
 
 	"github.com/RoundpenAI/roundpen/internal/api/auth"
 	"github.com/RoundpenAI/roundpen/internal/imconnect"
+	"github.com/RoundpenAI/roundpen/internal/skillruntime"
 	"github.com/RoundpenAI/roundpen/internal/storage"
 	"github.com/google/uuid"
 )
@@ -182,6 +183,40 @@ func TestUserWatches(t *testing.T) {
 	if err = m.scan(ctx, ts.Add(15*time.Minute)); err != nil || tr.n != 2 {
 		t.Fatal(err)
 	}
+	// A provider change must invalidate the old baseline atomically
+	// without affecting another member's watches.
+	module := Module()
+	ext := module.Setup(skillruntime.Host{SKU: module.SKU, Services: skillruntime.Services{DB: db.SQL}, Mux: http.NewServeMux()})
+	m.Source.key = ext.Credentials[0]
+	old := m.Source.cached[a+"\x00600519"]
+	if err = m.save(ctx, b, old, Rules{Above: 110}); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.SQL.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if err = m.Source.key.OnChange(ctx, tx, a); err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	other, err := m.load(ctx, b)
+	if err != nil || len(other) != 1 || other[0].Paused {
+		t.Fatal("other account affected", err)
+	}
+	list, err = m.load(ctx, a)
+	if err != nil || len(list) != 1 || !list[0].Paused || list[0].Issue != changedFeed {
+		t.Fatal("missing pause", err)
+	}
+	stale := *old
+	stale.revision = uuid.NewString()
+	if err = m.save(ctx, a, &stale, Rules{Above: 120}); err != errFeed {
+		t.Fatal("accepted stale credential", err)
+	}
+	m.Source.key = nil
 	call(a, `{"action":"remove","code":"600519"}`, 200)
 	if len(call(a, "", 200)) != 0 {
 		t.Fatal("retained")

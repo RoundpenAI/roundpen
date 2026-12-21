@@ -16,17 +16,19 @@ type Point struct {
 	Average *float64 `json:"average,omitempty"`
 }
 type Quote struct {
-	Time     string   `json:"time"`
-	Currency string   `json:"currency"`
-	Price    float64  `json:"price"`
-	Day      *float64 `json:"day,omitempty"`
-	History  []Point  `json:"history,omitempty"`
-	Adjusted bool     `json:"adjusted"`
-	MA5      *float64 `json:"ma5,omitempty"`
-	MA20     *float64 `json:"ma20,omitempty"`
-	MA60     *float64 `json:"ma60,omitempty"`
-	Return20 *float64 `json:"return20,omitempty"`
-	RSI      *float64 `json:"rsi,omitempty"`
+	Source     string   `json:"source,omitempty"`
+	Historical bool     `json:"historical,omitempty"`
+	Time       string   `json:"time"`
+	Currency   string   `json:"currency"`
+	Price      float64  `json:"price"`
+	Day        *float64 `json:"day,omitempty"`
+	History    []Point  `json:"history,omitempty"`
+	Adjusted   bool     `json:"adjusted"`
+	MA5        *float64 `json:"ma5,omitempty"`
+	MA20       *float64 `json:"ma20,omitempty"`
+	MA60       *float64 `json:"ma60,omitempty"`
+	Return20   *float64 `json:"return20,omitempty"`
+	RSI        *float64 `json:"rsi,omitempty"`
 }
 
 func number(raw string) float64 {

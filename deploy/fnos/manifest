@@ -23,4 +23,4 @@ service_port          = 9527
 checkport             = true
 ctl_stop              = true
 disable_authorization_path = false
-changelog             = 2.6.13 股票研究页新增 TickFlow 免费邀请注册入口，可在新标签页打开官网，保留当前研究内容。
+changelog             = 2.6.14 专业技能商店和对话页共用技能工具，可通过独立输入框绑定个人 TickFlow API Key。股票研究新增历史日线试做，绑定变更时自动暂停已有跟踪。

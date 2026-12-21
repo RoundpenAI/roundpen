@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -29,6 +28,7 @@ type Monitor struct {
 	Push   webpush.Notifier
 }
 
+const changedFeed = "行情凭证已变化，请重新查询并更新跟踪规则"
 const watchPath = "/v1/me/skill-store/stock/watches"
 
 func (m *Monitor) Mount(mux *http.ServeMux) {
@@ -62,7 +62,7 @@ func (m *Monitor) load(ctx context.Context, user string) ([]Watch, error) {
 
 // Use only server-resolved securities, without accepting a client-supplied
 // upstream symbol, price, currency, or financial reporting period.
-func (s *Service) recent(user, code string) *Report {
+func (s *Service) recent(user, code, revision string) *Report {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var latest *Report
@@ -70,7 +70,7 @@ func (s *Service) recent(user, code string) *Report {
 		if !strings.HasPrefix(key, user+"\x00") {
 			continue
 		}
-		if r.Code == code && r.Quote != nil && time.Since(r.Fetched) < 10*time.Minute && (latest == nil || r.Fetched.After(latest.Fetched)) {
+		if r.revision == revision && r.Code == code && r.Quote != nil && time.Since(r.Fetched) < 10*time.Minute && (latest == nil || r.Fetched.After(latest.Fetched)) {
 			latest = r
 		}
 	}
@@ -85,6 +85,10 @@ func (m *Monitor) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, user := r.Context(), u.Username
+	if m.Source.key != nil && auth.GetSessionID(ctx) == "" {
+		httpx.WriteErr(w, 403, "请在本机控制台登录后管理跟踪")
+		return
+	}
 	if r.Method == "GET" {
 		items, err := m.load(ctx, user)
 		if err != nil {
@@ -139,7 +143,12 @@ func (m *Monitor) serve(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteErr(w, 400, "请检查提醒条件和阈值")
 			return
 		}
-		rep := m.Source.recent(user, req.Code)
+		binding, e := m.Source.binding(ctx, user)
+		if e != nil {
+			httpx.WriteErr(w, 503, "无法读取凭证")
+			return
+		}
+		rep := m.Source.recent(user, req.Code, binding.Revision)
 		if rep == nil {
 			httpx.WriteErr(w, 409, "请先重新查询行情再保存")
 			return
@@ -149,14 +158,34 @@ func (m *Monitor) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		err = m.save(ctx, user, rep, req.Rules)
+		if errors.Is(err, errFeed) {
+			httpx.WriteErr(w, 409, "行情来源已更改，请重新查询")
+			return
+		}
 		if errors.Is(err, errLimit) {
 			httpx.WriteErr(w, 409, "个人试验每个账号最多关注 10 只股票")
 			return
 		}
 	case "pause", "resume":
+		var version string
+		if req.Action == "resume" {
+			b, e := m.Source.binding(ctx, user)
+			var rev string
+			if e != nil || m.DB.QueryRowContext(ctx, "SELECT COALESCE(config->>'revision',''),version FROM stock_watches WHERE user_id=$1 AND code=$2", user, req.Code).Scan(&rev, &version) != nil || rev != b.Revision {
+				httpx.WriteErr(w, 409, changedFeed)
+				return
+			}
+		}
 		// Resuming starts a fresh price baseline, so a pause cannot produce retroactive alerts.
-		_, err = m.DB.ExecContext(ctx, `UPDATE stock_watches SET paused=$3,version=gen_random_uuid(),
- snapshot=CASE WHEN $3 THEN snapshot ELSE snapshot-'last'-'issue' END WHERE user_id=$1 AND code=$2 AND paused<>$3`, user, req.Code, req.Action == "pause")
+		var updated sql.Result
+		updated, err = m.DB.ExecContext(ctx, `UPDATE stock_watches SET paused=$3,version=gen_random_uuid(),
+ snapshot=CASE WHEN $3 THEN snapshot ELSE snapshot-'last'-'issue' END WHERE user_id=$1 AND code=$2 AND paused<>$3 AND ($3 OR version::text=$4)`, user, req.Code, req.Action == "pause", version)
+		if err == nil && req.Action == "resume" {
+			if n, _ := updated.RowsAffected(); n == 0 {
+				httpx.WriteErr(w, 409, "跟踪状态已变化，请刷新")
+				return
+			}
+		}
 	case "remove":
 		_, err = m.DB.ExecContext(ctx, "DELETE FROM stock_watches WHERE user_id=$1 AND code=$2", user, req.Code)
 	default:
@@ -188,7 +217,16 @@ func (m *Monitor) save(ctx context.Context, user string, rep *Report, rules Rule
 	if n >= 10 {
 		return errLimit
 	}
-	config, err := json.Marshal(Config{rep.Security, rep.symbol, rules})
+	if m.Source.key != nil {
+		rev, err := m.Source.key.Revision(ctx, tx, user)
+		if err != nil {
+			return err
+		}
+		if rev != rep.revision {
+			return errFeed
+		}
+	}
+	config, err := json.Marshal(Config{Security: rep.Security, Symbol: rep.symbol, Revision: rep.revision, Rules: rules})
 	if err != nil {
 		return err
 	}
@@ -215,38 +253,51 @@ type sample struct {
 	quote, finance bool
 }
 
-func (m *Monitor) Run(ctx context.Context) {
-	ticker := time.NewTicker(5 * time.Minute)
-	defer ticker.Stop()
-	for {
-		if err := m.scan(ctx, time.Now()); err != nil && ctx.Err() == nil {
-			slog.Warn("stock watch scan failed", "error", err)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-	}
-}
-
 func (m *Monitor) scan(ctx context.Context, now time.Time) error {
 	items, err := m.load(ctx, "")
 	if err != nil || len(items) == 0 || !m.Owned(ctx) {
 		return err
 	}
+	started := time.Now()
 	samples := map[string]*sample{}
+	keyed := map[string]*rate.Limiter{}
 	limiter := rate.NewLimiter(2, 1)
 	for i := range items {
 		w := &items[i]
-		quote, finance := w.due(now)
+		quote, finance := w.due(now.Add(time.Since(started)))
 		if !quote && !finance {
 			continue
 		}
-		s := samples[w.Symbol]
+		// A TickFlow check requests one quote and one daily series. Pace
+		// each account separately, then reload in case it was unbound.
+		if quote && w.Revision != "" {
+			if keyed[w.user] == nil {
+				keyed[w.user] = rate.NewLimiter(rate.Every(15*time.Second), 1)
+			}
+			if err = keyed[w.user].Wait(ctx); err != nil {
+				return err
+			}
+			var active bool
+			if err = m.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM stock_watches WHERE user_id=$1 AND code=$2 AND version=$3 AND NOT paused)", w.user, w.Code, w.version).Scan(&active); err != nil {
+				return err
+			}
+			if !active {
+				continue
+			}
+		}
+		b, e := m.Source.binding(ctx, w.user)
+		if e != nil || b.Revision != w.Revision {
+			_, err = m.DB.ExecContext(ctx, `UPDATE stock_watches SET paused=true, version=gen_random_uuid(),snapshot=jsonb_set(snapshot,'{issue}',to_jsonb($4::text)) WHERE user_id=$1 AND code=$2 AND version=$3`, w.user, w.Code, w.version, changedFeed)
+			if err != nil {
+				return err
+			}
+			continue
+		}
+		sampleKey := b.Revision + ":" + w.Symbol
+		s := samples[sampleKey]
 		if s == nil {
 			s = &sample{}
-			samples[w.Symbol] = s
+			samples[sampleKey] = s
 		}
 		v := w.Security
 		v.symbol = w.Symbol
@@ -254,7 +305,7 @@ func (m *Monitor) scan(ctx context.Context, now time.Time) error {
 			if err = limiter.Wait(ctx); err != nil {
 				return err
 			}
-			s.q = m.Source.quote(ctx, v)
+			s.q = m.Source.readQuote(ctx, b, v)
 			s.quote = true
 		}
 		if finance && !s.finance {
@@ -264,7 +315,7 @@ func (m *Monitor) scan(ctx context.Context, now time.Time) error {
 			s.f = m.Source.finance(ctx, v)
 			s.finance = true
 		}
-		notify := w.observe(now, quote, finance, s.q, s.f)
+		notify := w.observe(now.Add(time.Since(started)), quote, finance, s.q, s.f)
 		if err = m.persist(ctx, w, notify); err != nil {
 			return err
 		}

@@ -1,0 +1,12 @@
+// Package skillpacks is the composition root for reviewed local adapters.
+// Ordinary Hub products with input fields and prompts require no registration.
+package skillpacks
+
+import (
+	"github.com/RoundpenAI/roundpen/internal/skillruntime"
+	"github.com/RoundpenAI/roundpen/internal/stock"
+)
+
+func Builtins() []skillruntime.Module {
+	return []skillruntime.Module{stock.Module()}
+}

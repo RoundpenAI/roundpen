@@ -11,18 +11,23 @@ type skill struct {
 	Title  string `json:"title"`
 	prompt string
 }
+type inputField struct {
+	Label string `json:"label"`
+	Hint  string `json:"hint,omitempty"`
+}
 type product struct {
-	SKU      string   `json:"sku"`
-	Name     string   `json:"name"`
-	Category string   `json:"category"`
-	Summary  string   `json:"summary"`
-	Amount   int64    `json:"amount"`
-	Retired  bool     `json:"retired,omitempty"`
-	Preview  bool     `json:"preview"`
-	Input    string   `json:"input"`
-	Report   string   `json:"report"`
-	Samples  []sample `json:"samples"`
-	Skills   []skill  `json:"skills"`
+	Fields   []inputField `json:"fields,omitempty"`
+	SKU      string       `json:"sku"`
+	Name     string       `json:"name"`
+	Category string       `json:"category"`
+	Summary  string       `json:"summary"`
+	Amount   int64        `json:"amount"`
+	Retired  bool         `json:"retired,omitempty"`
+	Preview  bool         `json:"preview"`
+	Input    string       `json:"input"`
+	Report   string       `json:"report"`
+	Samples  []sample     `json:"samples"`
+	Skills   []skill      `json:"skills"`
 	trial    string
 }
 

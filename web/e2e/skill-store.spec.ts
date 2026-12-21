@@ -1,6 +1,11 @@
 import { expect, test } from './fixtures'
 import { loginViaApi, skipIfNoLivePassword } from './helpers'
 
+const stockRuntime = {
+  panel:'stock', features:['personal'],
+  credentials:[{id:'tickflow', name:'TickFlow', register:'https://tickflow.org/auth/register?ref=P87YTB7R96',manage:'https://tickflow.org/dashboard/keys/',help:'仅用于查询行情'}],
+}
+
 test('store keeps a sample accessible and switches to the paid skill only after server sync', async ({ page }) => {
   skipIfNoLivePassword()
   await loginViaApi(page)
@@ -41,8 +46,8 @@ test('stock trial isolates search terms, clears old reports and hides stale orde
   skipIfNoLivePassword()
   await loginViaApi(page)
   await page.route('**/v1/me/skill-store', route => route.fulfill({ json: {
-    payments: true, version: 3, stockTrial: true, device: 'test',
-    products: [{ sku: 'stock', name: '股票研究', amount: 4900, skills: [{ title: '周报' }], owned: false }],
+    payments: true, version: 3, device: 'test',
+    products: [{ sku: 'stock', runtime: stockRuntime, name: '股票研究', amount: 4900, skills: [{ title: '周报' }], owned: false }],
   }}))
   await page.route('**/v1/admin/skill-store/stock/status', route => route.fulfill({ json: {
     state: 'pending', number: 'old', amount: 3900, seller: '模拟商户',
@@ -57,6 +62,7 @@ test('stock trial isolates search terms, clears old reports and hides stale orde
       ] },
     } } })
   })
+  await page.route('**/credentials/tickflow', route=>route.fulfill({json:{bound:false}}))
   await page.goto('/store/stock')
   await page.getByLabel('任务资料').fill('私有资料')
   const invite = 'https://tickflow.org/auth/register?ref=P87YTB7R96'
@@ -87,8 +93,8 @@ test('personal watch requires consent, pins a chat and keeps notes local', async
   await loginViaApi(page)
   await page.setViewportSize({ width: 375, height: 840 })
   await page.route('**/v1/me/skill-store', route => route.fulfill({ json: {
-    version: 3, stockTrial: true, stockWatch: true, payments: true,
-    products: [{ sku: 'stock', name: '股票研究', amount: 4900, skills: [{ title: '周报' }], owned: true }],
+    version: 3, payments: true,
+    products: [{ sku: 'stock', runtime: {...stockRuntime,features:['personal','watch']}, name: '股票研究', amount: 4900, skills: [{ title: '周报' }], owned: true }],
   }}))
   let saves = 0
   await page.route('**/v1/me/skill-store/stock/watches', route => {
@@ -110,6 +116,7 @@ test('personal watch requires consent, pins a chat and keeps notes local', async
       ]},
     }}})
   })
+  await page.route('**/credentials/tickflow', route=>route.fulfill({json:{bound:false}}))
   await page.goto('/store/stock')
   await expect(page.getByRole('link', { name: '免费注册 TickFlow' })).toBeVisible()
   await page.getByRole('button',{name:'港股 · 腾讯控股'}).click()
@@ -129,4 +136,52 @@ test('personal watch requires consent, pins a chat and keeps notes local', async
   await expect(page.locator('.watch-item')).toContainText('研究备注')
   expect(saves).toBe(1)
   expect(await page.evaluate(()=>document.querySelector('.skill-store')!.scrollWidth<=document.querySelector('.skill-store')!.clientWidth)).toBeTruthy()
+})
+
+test('trial chat keeps the personal credential outside the message and draft', async ({ page }) => {
+  skipIfNoLivePassword()
+  await loginViaApi(page)
+  await page.route('**/v1/assistants', route => route.fulfill({json:{assistants:[{
+    id:'as-seed', kind:'system', name:'系统助手', status:'active',
+  }]}}))
+  await page.route('**/v1/me/skill-store', route => route.fulfill({json:{
+    version:5, products:[{sku:'stock', name:'股票研究', amount:4900, runtime:stockRuntime, owned:false,
+      skills:[{title:'周报'}], fields:[{label:'研究周期',hint:'例如近一年'}]}],
+  }}))
+  await page.route('**/stock/draft/trial', route => route.fulfill({json:{title:'试做',prompt:'任务\n'}}))
+  const fake = 'synthetic-credential-sample'
+  const leaks:string[] = []
+  page.on('request', req => {
+    if (req.url().includes(fake) || (!req.url().endsWith('/credentials/tickflow') && req.postData()?.includes(fake))) leaks.push(req.method())
+  })
+  let bound = false
+  await page.route('**/credentials/tickflow', route => {
+    const req = route.request()
+    if (req.method() !== 'GET') {
+      expect(req.headers()['x-skill-credential']).toBe('1')
+      bound = req.method() === 'PUT'
+      if (bound) expect(req.postDataJSON()).toEqual({key:fake})
+    }
+    return route.fulfill({json:{bound}})
+  })
+  await page.goto('/store/stock')
+  await page.getByLabel('研究周期').fill('最近三年')
+  await page.getByRole('button',{name:'生成解读草稿'}).click()
+  const composer = page.locator('.run-composer textarea')
+  await expect(composer).toHaveValue(/研究周期：最近三年/)
+  const original = await composer.inputValue()
+  await page.locator('.chat-skill-tools summary').click()
+  await page.getByRole('button',{name:'绑定 API Key'}).click()
+  const input = page.getByLabel('TickFlow API Key')
+  await expect(input).toHaveAttribute('type','password')
+  await input.fill(fake)
+  await input.press('Enter')
+  await expect(page.getByText('已绑定 · 仅本人')).toBeVisible()
+  await expect(input).toHaveCount(0)
+  expect(await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage,document.body.innerText]))).not.toContain(fake)
+  await expect(composer).toHaveValue(original)
+  page.once('dialog', d => d.accept())
+  await page.getByRole('button',{name:'解绑'}).click()
+  await expect(page.getByText('可选 · 未绑定')).toBeVisible()
+  expect(leaks).toEqual([])
 })

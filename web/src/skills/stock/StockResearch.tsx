@@ -1,13 +1,13 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { IconSearch } from '@douyinfe/semi-icons'
-import { api } from '../api/client'
+import { api } from '../../api/client'
 import './stock-research.css'
 import { StockWatches } from './StockWatches'
 
 type Security = { name: string; code: string; market: string }
 type Day = { date: string; close: number; average?: number }
 type Quote = {
-  time: string; price: number; day?: number; currency: string
+  time: string; source?:string; historical?:boolean; price: number; day?: number; currency: string
   ma5?: number; ma20?: number; ma60?: number; rsi?: number; return20?: number
   adjusted: boolean; history?: Day[]
 }
@@ -70,7 +70,7 @@ function snapshot(r: Report) {
   const q = r.quote, f = r.finance
   const lines = [r.name + ' · ' + r.market + ' ' + r.code, '查询时间 ' + r.fetched + '。以下仅为参考数据，可能延迟。']
   if (q) {
-    lines.push('腾讯行情 · 市场当地时间 ' + q.time + '，价格 ' + num(q.price) + ' ' + q.currency + '，较昨收 ' + pct(q.day),
+    lines.push((q.source || '腾讯行情') + (q.historical ? ' · 历史收盘 ' : ' · 市场当地时间 ') + q.time + '，价格 ' + num(q.price) + ' ' + q.currency + '，较昨收 ' + pct(q.day),
       '日线截至 ' + (q.history?.at(-1)?.date ?? '未知') + (q.adjusted ? '（前复权）' : '（原始日线）') + '，可能包含未收盘数据。',
       'MA5 / MA20 / MA60 为 ' + [q.ma5, q.ma20, q.ma60].map(num).join(' / ') + '，RSI14 ' + num(q.rsi) + '，20 日涨跌 ' + pct(q.return20), indicators(q))
   }
@@ -82,13 +82,13 @@ function snapshot(r: Report) {
   return lines.join('\n')
 }
 
-function StockReport({ report, children }: { report: Report; children?: ReactNode }) {
+function StockReport({ report, children, personal }: { report: Report; personal:boolean; children?: ReactNode }) {
   const { quote: q, finance: f, news } = report
   return <div className="stock-results">
     <div className="stock-line"><h2>{report.name}</h2><small>{report.market} · {report.code}</small></div>
     {q ? <>
       <div className="stock-price"><b>{num(q.price)}</b> {q.currency} <span className={position(q.day)}>{pct(q.day)}</span></div>
-      <small>腾讯行情 · {q.time} 当地时间 · 可能延迟</small>
+      <small>{q.source || '腾讯行情'} · {q.time} {q.historical ? '历史收盘' : '当地时间'} · 可能延迟</small>
       {q.history && <Chart days={q.history} />}
       <div className="stock-grid">
         {([['MA5', num(q.ma5)], ['MA20', num(q.ma20)], ['MA60', num(q.ma60)], ['RSI 14', num(q.rsi)], ['20 日涨跌', pct(q.return20)]]).map(([k,v]) =>
@@ -98,6 +98,7 @@ function StockReport({ report, children }: { report: Report; children?: ReactNod
       <small>{q.adjusted ? '前复权' : '原始'}日线，可能含盘中数据。均线按交易日计算，RSI 使用 Wilder 平滑。</small>
     </> : <p>行情暂缺，无法计算趋势指标。</p>}
     {children}
+    {personal && <>
     <div className="stock-line"><h3>最近财报</h3><small>{f && f.period + ' · ' + f.end}</small></div>
     {f ? <>
       <div className="stock-grid">
@@ -112,15 +113,18 @@ function StockReport({ report, children }: { report: Report; children?: ReactNod
     <div className="stock-line"><h3>相关资讯</h3><small>东方财富检索 · 北京时间</small></div>
     {news?.length ? news.map(n => <a className="stock-news" key={n.url} href={n.url} target="_blank" rel="noreferrer">
       {n.title} ↗<small>{n.media}　{n.date}</small></a>) : <p>暂无近 90 日匹配的报道，或资讯源暂不可用。</p>}
+    </>}
     <small>资料仅供个人研究，不构成投资建议。新闻与价格变动不一定有因果关系。</small>
   </div>
 }
 
-export function StockResearch({ onSnapshot, watch, owned }: { watch?: boolean; owned: boolean; onSnapshot: (text: string) => void }) {
+export function StockResearch({ onSnapshot, watch, owned, personal }: { personal:boolean; watch?: boolean; owned: boolean; onSnapshot: (text: string) => void }) {
   const [input, setInput] = useState('')
   const [result, setResult] = useState<Result>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const active = useRef<AbortController | null>(null)
+  useEffect(() => () => active.current?.abort(), [])
   function edit(value: string) {
     setInput(value)
     setResult(undefined)
@@ -131,8 +135,11 @@ export function StockResearch({ onSnapshot, watch, owned }: { watch?: boolean; o
     if (!value.trim() || busy) return
     edit(value)
     setBusy(true)
+    const controller = new AbortController()
+    active.current = controller
     try {
-      const data = await api<Result>('/v1/me/skill-store/stock/research', { method: 'POST', body: JSON.stringify({query:value.trim()}) })
+      const data = await api<Result>('/v1/me/skill-store/stock/research', { method: 'POST', signal:controller.signal, body: JSON.stringify({query:value.trim()}) })
+      if (controller.signal.aborted) return
       setResult(data)
       if (data.report) onSnapshot(snapshot(data.report))
     } catch (e) {
@@ -143,16 +150,16 @@ export function StockResearch({ onSnapshot, watch, owned }: { watch?: boolean; o
   return <div className="stock-research" data-clarity-mask="true">
     <div className="stock-line"><h2>单股研究</h2><small>免费试做 · 不消耗模型额度</small></div>
     <form onSubmit={e => { e.preventDefault(); void search(input) }}>
-      <input aria-label="股票代码或公司简称" placeholder="股票代码或公司简称" maxLength={26} autoComplete="off" value={input} disabled={busy} onChange={e => edit(e.target.value)} />
+      <input aria-label="股票代码或公司简称" placeholder={personal ? "股票代码或公司简称" : "股票代码，如 600519、00700、AAPL"} maxLength={26} autoComplete="off" value={input} disabled={busy} onChange={e => edit(e.target.value)} />
       <button className="rp-primary" disabled={busy || !input.trim()}><IconSearch aria-hidden />{busy ? '分析中' : '分析'}</button>
     </form>
     <div className="stock-examples">{[['A 股 · 贵州茅台','600519'],['港股 · 腾讯控股','00700'],['美股 · 苹果','AAPL']].map(([name,code]) =>
       <button key={code} className="rp-link" disabled={busy} onClick={() => void search(code)}>{name}</button>)}</div>
-    <small>点击分析或示例后，NAS 将向东方财富和腾讯查询该股票。不会发送下方资料。</small>
-    {busy && <p role="status">正在核对股票、行情、财报和资讯…</p>}
+    <small>{personal ? 'NAS 向东方财富查询证券、财报与资讯。行情默认取自腾讯，绑定后使用 TickFlow。' : '请输入股票代码。NAS 直接向 TickFlow 查询，未绑定时仅提供历史日线。'}不会发送任务资料。</small>
+    {busy && <p role="status">{personal ? '正在核对股票、行情、财报和资讯…' : '正在查询行情…'}</p>}
     {error && <p role="alert">{error}</p>}
     {result?.choices && <div><p>请选择要分析的证券</p>{result.choices.map(v =>
       <button key={v.market+v.code} className="rp-link" onClick={() => void search(v.code)}>{v.name} · {v.market} {v.code}</button>)}</div>}
-    {result?.report ? <StockReport report={result.report}>{watches}</StockReport> : watches}
+    {result?.report ? <StockReport report={result.report} personal={personal}>{watches}</StockReport> : watches}
   </div>
 }

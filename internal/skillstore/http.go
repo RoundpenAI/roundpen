@@ -6,43 +6,32 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"os"
 	"strconv"
 
 	"github.com/RoundpenAI/roundpen/internal/api/auth"
 	"github.com/RoundpenAI/roundpen/internal/httpx"
-	"github.com/RoundpenAI/roundpen/internal/imconnect"
 	"github.com/RoundpenAI/roundpen/internal/installid"
-	"github.com/RoundpenAI/roundpen/internal/stock"
-	"github.com/RoundpenAI/roundpen/internal/webpush"
+	"github.com/RoundpenAI/roundpen/internal/skillruntime"
 	"github.com/google/uuid"
 )
 
 type Handler struct {
-	db      *sql.DB
-	gateway *gateway
-	hub     *hub
-	stocks  *stock.Service
-	monitor *stock.Monitor
+	db         *sql.DB
+	gateway    *gateway
+	hub        *hub
+	extensions skillruntime.Registry
 }
 
-func Mount(ctx context.Context, mux *http.ServeMux, db *sql.DB, id *installid.Identity, root string, push *webpush.Service, im *imconnect.Supervisor) {
-	h := &Handler{db: db, gateway: configuredGateway(id), hub: newHub(root)}
-	if os.Getenv("ROUNDPEN_STOCK_TRIAL") == "true" {
-		h.stocks = stock.New()
-		if os.Getenv("ROUNDPEN_STOCK_WATCH_TRIAL") == "true" {
-			h.monitor = &stock.Monitor{DB: db, Source: h.stocks, Push: push, IM: im, Owned: func(ctx context.Context) bool {
-				p := h.products(ctx, false).find("stock")
-				if p == nil || p.Preview || p.Retired && p.Amount == 0 {
-					return false
-				}
-				owned, err := h.owned(ctx, p)
-				return err == nil && owned
-			}}
-			h.monitor.Mount(mux)
-			go h.monitor.Run(ctx)
+func Mount(ctx context.Context, mux *http.ServeMux, id *installid.Identity, root string, services skillruntime.Services, modules ...skillruntime.Module) {
+	h := &Handler{db: services.DB, gateway: configuredGateway(id), hub: newHub(root)}
+	h.extensions = skillruntime.Start(ctx, mux, services, func(ctx context.Context, sku string) bool {
+		p := h.products(ctx, false).find(sku)
+		if p == nil || p.Preview || p.Retired && p.Amount == 0 {
+			return false
 		}
-	}
+		owned, err := h.owned(ctx, p)
+		return err == nil && owned
+	}, modules...)
 	h.mount(mux)
 	if h.gateway != nil {
 		go h.reconcile(ctx)
@@ -50,17 +39,15 @@ func Mount(ctx context.Context, mux *http.ServeMux, db *sql.DB, id *installid.Id
 }
 func (h *Handler) mount(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/me/skill-store", h.list)
-	if h.stocks != nil {
-		mux.Handle("POST /v1/me/skill-store/stock/research", h.stocks)
-	}
 	mux.HandleFunc("POST /v1/me/skill-store/{sku}/draft/{skill}", h.draft)
 	mux.HandleFunc("POST /v1/admin/skill-store/{sku}/{action}", auth.RequireAdmin(h.payment))
 }
 
 type listing struct {
 	product
-	Owned       bool   `json:"owned"`
-	AssistantID string `json:"assistantId,omitempty"`
+	Runtime     *skillruntime.Extension `json:"runtime,omitempty"`
+	Owned       bool                    `json:"owned"`
+	AssistantID string                  `json:"assistantId,omitempty"`
 }
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
@@ -101,10 +88,9 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		if p.Retired && (!owned || p.Amount == 0) {
 			continue
 		}
-		item := listing{*p, owned, installed[p.SKU]}
-		if p.SKU == "stock" && h.stocks == nil {
-			item.Summary = "整理公告、财报和行情资料，核对经营变化与原文出处。"
-			item.Input = "请粘贴公告原文、财报或行情资料。本机未开启在线行情查询。"
+		item := listing{product: *p, Owned: owned, AssistantID: installed[p.SKU]}
+		if ext, ok := h.extensions[p.SKU]; ok {
+			item.Runtime = &ext
 		}
 		items = append(items, item)
 	}
@@ -112,7 +98,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	if h.gateway != nil {
 		label = h.gateway.identity.PublicKeyHex()[:8]
 	}
-	httpx.WriteJSON(w, 200, map[string]any{"products": items, "version": c.version, "stockTrial": h.stocks != nil, "stockWatch": h.monitor != nil, "payments": h.gateway != nil && (h.hub == nil || c.version > 0), "device": label})
+	httpx.WriteJSON(w, 200, map[string]any{"products": items, "version": c.version, "payments": h.gateway != nil && (h.hub == nil || c.version > 0), "device": label})
 }
 
 func (h *Handler) draft(w http.ResponseWriter, r *http.Request) {

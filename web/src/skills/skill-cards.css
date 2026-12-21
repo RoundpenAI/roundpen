@@ -1,0 +1,17 @@
+.skill-credential, .skill-fields { margin:12px 0 16px; padding:14px 16px; border-radius:12px; background:var(--inset); font-size:14px; overflow-wrap:anywhere; }
+.skill-actions { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; }
+.skill-actions .rp-link,.skill-credential a { font-size:13px; color:var(--accent); }
+.skill-credential small,.skill-fields small,.chat-skill-tools small { display:block; font-size:12px; color:var(--muted); line-height:1.65; }
+.skill-credential [role=alert] { color:var(--bad); }
+.skill-credential form { margin-top:10px; }
+.skill-credential input,.skill-fields input { background:var(--panel); color:var(--ink); border:1px solid var(--outline); border-radius:8px; min-width:0; padding:10px; font-size:16px; box-sizing:border-box; }
+.skill-credential input { flex:1 1 170px; }
+.skill-fields label,.skill-fields input { display:block; margin-top:8px; width:100%; }
+.chat-skill-tools { padding:10px 12px; margin:0 0 16px; background:var(--panel); border:1px solid var(--line); border-radius:12px; color:var(--ink); }
+.chat-skill-tools > summary { cursor:pointer; font-size:14px; color:var(--accent); font-weight:600; }
+.chat-skill-tools h2 { font-size:17px; margin:0; }
+.chat-skill-tools p { line-height:1.6; font-size:13px; }
+.pack-mark:is([data-sku=stock],[data-sku=insurance]) { color: var(--ok); background: color-mix(in srgb, currentColor 11%,var(--panel)); }
+.pack-mark:is([data-sku=bid],[data-sku=office]) { color: var(--semi-color-primary); background: var(--semi-color-primary-light-default); }
+.pack-mark:is([data-sku=sales],[data-sku=video]) { color: var(--semi-color-tertiary); background: var(--inset); }
+.run-dock:has(.chat-skill-tools[open]) { max-height:72%; }

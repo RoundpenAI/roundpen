@@ -34,3 +34,4 @@ body[theme-mode=dark] .stock-research { --stock-blue:#7cbbff; }
   .stock-examples button { font-size:12px; padding-inline:6px; }
   .stock-grid { grid-template-columns:repeat(auto-fit,minmax(90px,1fr)); }
 }
+.chat-skill-tools .stock-research { margin-top:12px; container-type:inline-size; }

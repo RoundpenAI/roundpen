@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api } from '../api/client'
+import { api } from '../../api/client'
 import type { Report } from './StockResearch'
 import './stock-watches.css'
 
@@ -88,7 +88,7 @@ function Editor({ report, existing, push, owned, busy, change, destinations }: {
       <small>绑定飞书或微信等渠道并与助手对话后，可在这里选择接收会话。</small>)}
     {owned && push && <label><input type="checkbox" checked={rule.push} onChange={e => {set({ ...rule, push:e.target.checked });setConsent(false)}} />同时发送浏览器通知</label>}
     {owned && !push && <small>提醒保存在「我的关注」。在设置中订阅浏览器推送后可选外部通知。</small>}
-    <small>仅供个人试验。开启后 NAS 按市场当地时段约每 5 分钟查腾讯行情，勾选新财报则在收盘后查东方财富。同一条件每天最多提醒一次。无需模型额度。</small>
+    <small>仅供个人试验。开启后 NAS 按市场当地时段约每 5 分钟查{q.source ?? '腾讯'}行情，勾选新财报则在收盘后查东方财富。同一条件每天最多提醒一次。无需模型额度。</small>
     {owned && <label className="watch-consent"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/>我同意按上述设置查询并通知。已知行情、财报及提醒可能延迟、遗漏或出错，仅用于研究，不构成投资建议。</label>}
     {owned ? <button className="rp-primary" disabled={invalid || busy || !consent || missing} onClick={() => void change('save',report.code,{...rule,push:push && rule.push})}>
       {existing ? '更新并启用提醒' : '确认开启跟踪'}</button> :

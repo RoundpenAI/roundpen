@@ -7,21 +7,12 @@ import { useAuth } from '../auth'
 import { CustomizeAssistantLink } from '../components/AssistantActions'
 import { useAssistantLayout } from '../components/AssistantLayout'
 import { useRunDrafts } from '../lib/runDrafts'
-import { StockResearch } from './StockResearch'
+import { SkillCards } from '../skills/SkillCards'
+import { iconFor, panelFor } from '../skills/registry'
 import './skill-store.css'
 
-const art: Record<string, string> = {
-  stock: 'M4 4v24h24 M8 22l6-8 5 4 9-12 M21 6h7v7',
-  bid: 'M20 3H6v26h20V9l-6-6v7h6 M11 15h10 M11 21l3 3 6-6',
-  event: 'M4 7h24v21H4z M4 13h24 M10 4v6 M22 4v6 M11 20l4 4 7-7',
-  video: 'M3 7h19v18H3z M22 14l7-5v14l-7-5 M10 12l6 4-6 4z',
-  office: 'M4 5h24v22H4z M4 12h24 M4 19h24 M13 12v15',
-  insurance: 'M16 3l11 4v8q0 9-11 14Q5 24 5 15V7z M11 15l4 4 6-7',
-  sales: 'M5 27v-3q0-6 8-6t8 6v3 M13 14a5 5 0 1 0 0-10 5 5 0 1 0 0 10 M22 6q7 4 0 8 M24 18q5 1 5 8',
-}
-
 function Mark({ sku }: { sku: string }) {
-  return <span className="pack-mark" data-sku={sku}><svg viewBox="0 0 32 32" width="28" height="28" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" aria-hidden><path d={art[sku]} /></svg></span>
+  return <span className="pack-mark" data-sku={sku}><svg viewBox="0 0 32 32" width="28" height="28" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" aria-hidden><path d={iconFor(sku)} /></svg></span>
 }
 
 function price(p: Pack) {
@@ -140,7 +131,8 @@ function Details({ pack, store, reload }: { pack: Pack; store: Store; reload: ()
   const drafts = useRunDrafts()
   const [selection, select] = useState('')
   const selected = Math.max(0, pack.skills?.findIndex(s => s.title === selection) ?? 0)
-  const research = pack.sku === 'stock' && store.stockTrial
+  const extension = panelFor(pack)
+  const feature = extension?.feature(pack.runtime?.features ?? [])
   const [snapshot, setSnapshot] = useState('')
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
@@ -159,7 +151,7 @@ function Details({ pack, store, reload }: { pack: Pack; store: Store; reload: ()
       const session = await agents.createSession({ title: data.title, assistantId })
       if (!alive.current) return
       drafts.save(session.id, data.prompt + [snapshot, input.trim()].filter(Boolean).join('\n\n'))
-      navigate('/a/' + assistantId + '/s/' + session.id)
+      navigate('/a/' + assistantId + '/s/' + session.id, { state: { skillPack:pack.sku } })
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally { setBusy(false) }
@@ -167,28 +159,20 @@ function Details({ pack, store, reload }: { pack: Pack; store: Store; reload: ()
   return <>
     <Link className="rp-link" to="/store"><IconArrowLeft />专业技能商店</Link>
     <div className="pack-title"><Mark sku={pack.sku} /><div><h1>{pack.name}</h1><p>{pack.summary}</p></div></div>
-    {pack.sku === 'stock' && <div className="pack-invite">
-      <div>
-        <b>TickFlow 行情服务</b>
-        <small>通过邀请链接注册后，可在 TickFlow 官网免费申请 API Key。当前试做无需注册。</small>
-      </div>
-      <a className="rp-link" href="https://tickflow.org/auth/register?ref=P87YTB7R96"
-        target="_blank" rel="noopener noreferrer sponsored">免费注册 TickFlow <span aria-hidden>↗</span></a>
-    </div>}
     <div className={pack.owned ? "pack-detail available" : "pack-detail"}>
       <section>
-        {research ? <StockResearch onSnapshot={setSnapshot} watch={store.stockWatch} owned={pack.owned} /> : <div className="pack-paper">
+        <SkillCards pack={pack} onSnapshot={setSnapshot} fallback={!extension && <div className="pack-paper">
           <div className="pack-row"><h2>{pack.report}</h2><small>虚构样例</small></div>
-          {pack.samples.map(s => <div key={s.title} className="pack-row"><div><b>{s.title}</b><p>{s.detail}</p></div><span className="pack-kind">{s.label}</span></div>)}
-        </div>}
-        <h2>{pack.owned ? '准备任务' : research ? '让助手继续解读' : '免费试做'}</h2>
-        {snapshot && <small>当前研究结果会一并带入草稿，发送前可以编辑。</small>}
+          {pack.samples?.map(s => <div key={s.title} className="pack-row"><div><b>{s.title}</b><p>{s.detail}</p></div><span className="pack-kind">{s.label}</span></div>)}
+        </div>} />
+        <h2>{pack.owned ? '准备任务' : extension ? '让助手继续解读' : '免费试做'}</h2>
+        {snapshot && <small>当前填写的内容和结果会一并带入草稿，发送前可以编辑。</small>}
         <p>{pack.input}</p>
-        <textarea data-clarity-mask="true" aria-label="任务资料" maxLength={12000} rows={research ? 3 : 6} value={input} onChange={e => setInput(e.target.value)} placeholder="粘贴文字资料，也可稍后在新会话补充" />
+        <textarea data-clarity-mask="true" aria-label="任务资料" maxLength={12000} rows={extension ? 3 : 6} value={input} onChange={e => setInput(e.target.value)} placeholder="粘贴文字资料，也可稍后在新会话补充" />
         <small>只生成草稿。点击「开始 Run」后才会将资料发给当前模型服务并消耗额度。</small>
         {error && <p role="alert">{error}</p>}
         <div className="pack-buttons">
-          <button className="rp-primary" disabled={busy} onClick={() => void start()}>{busy ? '准备中…' : pack.owned ? '使用「' + pack.skills?.[selected].title + '」' : snapshot ? '生成解读草稿' : '在系统助手试做'}</button>
+          <button className="rp-primary" disabled={busy} onClick={() => void start()}>{busy ? '准备中…' : pack.owned ? '使用「' + pack.skills?.[selected].title + '」' : snapshot ? (extension ? '生成解读草稿' : '生成任务草稿') : '在系统助手试做'}</button>
           {pack.owned && pack.assistantId && <Link className="rp-link" to={'/a/' + pack.assistantId + '/chat'}>打开已有会话</Link>}
         </div>
       </section>
@@ -197,9 +181,9 @@ function Details({ pack, store, reload }: { pack: Pack; store: Store; reload: ()
         {pack.skills?.map((s, i) => pack.owned ?
           <button key={s.title} className="rp-link" aria-pressed={selected === i} onClick={() => select(s.title)}><IconTickCircle aria-hidden />{s.title}</button> :
           <div className="pack-feature" key={s.title}><IconTickCircle aria-hidden />{s.title}</div>)}
-        {research && store.stockWatch && <div className="pack-feature"><IconTickCircle aria-hidden />本机试验 · 到价、日涨跌、均线、财报与收盘复盘</div>}
+        {feature && <div className="pack-feature"><IconTickCircle aria-hidden />{feature}</div>}
         {pack.owned && <p>首次使用会添加到你的助手。仅共享使用权，账号之间不共享任务资料。</p>}
-        {pack.sku === 'stock' && <p className="stock-notice"><b>研究用途与风险提示</b><br />仅供资料整理与研究，不提供买卖建议或收益承诺。数据和分析可能延迟、缺失或有误，请独立核实。购买不含行情授权。本机试验功能可能中断，提醒不能保证送达。</p>}
+        {extension?.notice && <p className="skill-notice"><b>研究用途与风险提示</b><br />{extension.notice}</p>}
         {pack.preview ? <p>开发中，标价为预计买断价。目前可试做单次任务。</p> :
           !!pack.amount && (!store.payments ? <p>预计买断价，暂未开放收款。可先用系统助手试做。</p> :
             admin ? <Purchase pack={pack} store={store} reload={reload} /> :

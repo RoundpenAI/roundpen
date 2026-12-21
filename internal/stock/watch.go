@@ -31,7 +31,8 @@ func (r Rules) valid() bool {
 
 type Config struct {
 	Security
-	Symbol string `json:"symbol"`
+	Symbol   string `json:"symbol"`
+	Revision string `json:"revision,omitempty"`
 	Rules
 }
 type Notice struct {
@@ -199,7 +200,11 @@ func (w *Watch) observe(now time.Time, wantQuote, wantFinance bool, q *Quote, f 
 				add("daily", msg)
 			}
 			if len(events) > start {
-				info := fmt.Sprintf("腾讯行情 %s，当地时间，%g %s", q.Time, q.Price, q.Currency)
+				source := q.Source
+				if source == "" {
+					source = "腾讯行情"
+				}
+				info := fmt.Sprintf("%s %s，当地时间，%g %s", source, q.Time, q.Price, q.Currency)
 				if q.Day != nil {
 					info += fmt.Sprintf("（%+.2f%%）", *q.Day)
 				}

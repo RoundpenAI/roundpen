@@ -1,6 +1,9 @@
 import { api } from './client'
 
+export type Credential = { id:string; name:string; register?:string; manage?:string; help:string }
 export type Pack = {
+  runtime?: { panel?: string; features?: string[]; credentials?: Credential[] }
+  fields?: { label:string; hint?:string }[]
   sku: string
   name: string
   category: string
@@ -15,7 +18,7 @@ export type Pack = {
   skills: { title: string }[] | null
 }
 
-export type Store = { version?: number; stockTrial?: boolean; stockWatch?: boolean; products: Pack[]; payments: boolean; device: string }
+export type Store = { version?: number; products: Pack[]; payments: boolean; device: string }
 export type Order = {
   number: string
   amount: number

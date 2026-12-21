@@ -13,6 +13,7 @@ import { approvalLabels, collectRuns, runPrompt, type Run } from '../lib/runs'
 import { useRunSession } from '../lib/useRunSession'
 import { wsStatusLabel } from '../lib/sessionWsUi'
 
+const ChatSkillCards = lazy(() => import('../skills/SkillCards').then(m => ({ default:m.ChatSkillCards })))
 const RunDetail = lazy(() => import('../components/RunDetail').then(m => ({ default: m.RunDetail })))
 
 export function ChatSessionPage() {
@@ -25,6 +26,7 @@ function Session({ id }: { id: string }) {
   const { assistants, refreshPending, refreshProjects } = useAssistantLayout()
   const t = useT()
   const location = useLocation()
+  const [trialPack] = useState(() => (location.state as { skillPack?: string } | null)?.skillPack)
   const [params, setParams] = useSearchParams()
   const drafts = useRunDrafts()
   const [draft, setDraft] = useState(() => drafts.get(id))
@@ -153,6 +155,10 @@ function Session({ id }: { id: string }) {
     live.submit(runPrompt(run.request), { repository: run.request.repository, retryOf: run.request.runId, executor })
     setParams({ run: String((current?.number ?? 0) + 1) })
   }
+  const pack = assistant?.skillPack || trialPack
+  const tools = pack && !project && (
+    <Suspense fallback={null}><ChatSkillCards key={pack} sku={pack} fill={fill} /></Suspense>
+  )
   const composer = (
     <RunComposer project={project} assistantId={assistant?.id} sessionId={id} draft={draft} change={setDraft} submit={submit} repository={repository} setRepository={setRepository}
       services={session?.openCodeServices}
@@ -222,6 +228,7 @@ function Session({ id }: { id: string }) {
           )}
           <div ref={scroller} className="run-scroll chat-pane-scroll">
             <div className={run ? 'run-width run-detail' : 'run-width'}>
+              {!run && tools}
               {selected && !run && (lookup && archived?.id !== record ? <Spin /> :
                 <p role="alert" className="run-warning">{t('run.missing')}</p>)}
               {run ? (
@@ -260,7 +267,7 @@ function Session({ id }: { id: string }) {
             </section>
           ) : run && (
             <div className="run-dock">
-              <div className="run-width">{composer}</div>
+              <div className="run-width">{tools}{composer}</div>
             </div>
           )}
         </div>

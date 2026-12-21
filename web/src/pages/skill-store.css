@@ -23,9 +23,6 @@
 .pack-card { color: inherit; padding: 20px; text-decoration: none; display: flex; flex-direction: column; }
 .pack-card:hover, .pack-card:focus-visible { border-color: var(--accent); }
 .pack-mark { background: var(--accent-bg); color: var(--accent); width: 48px; height: 48px; border-radius: 12px; display: grid; place-items: center; flex: none; }
-.pack-mark:is([data-sku=stock],[data-sku=insurance]) { color: var(--ok); background: color-mix(in srgb, currentColor 11%,var(--panel)); }
-.pack-mark:is([data-sku=bid],[data-sku=office]) { color: var(--semi-color-primary); background: var(--semi-color-primary-light-default); }
-.pack-mark:is([data-sku=sales],[data-sku=video]) { color: var(--semi-color-tertiary); background: var(--inset); }
 .pack-kind { color: var(--muted); font-size: 12px; border-radius: 5px; padding: 3px 7px; background: var(--inset); white-space: nowrap; }
 .pack-card h2 { margin-top: 17px; }
 .pack-card p { flex: 1; padding-bottom: 21px; }
@@ -34,10 +31,6 @@
 .skill-store strong { font-size: 17px; font-variant-numeric: tabular-nums; }
 .skill-store .pack-note { margin-top: 24px; font-size: 13px; }
 .pack-title { gap: 16px; margin: 28px 0; }
-.pack-invite { display:flex; align-items:center; flex-wrap:wrap; gap:10px 18px; margin-bottom:20px; padding:14px 18px; border-radius:12px; background:var(--inset); font-size:14px; }
-.pack-invite > div { flex:1 1 340px; }
-.pack-invite small { margin-top:4px; line-height:1.6; }
-.pack-invite a { color:var(--accent); background:var(--panel); }
 .pack-detail { display: grid; grid-template-columns: minmax(0,1.6fr) minmax(300px,1fr); align-items: start; gap: 24px; }
 .pack-panel { padding: 20px; }
 .pack-feature { color: var(--body); padding: 8px 0; }

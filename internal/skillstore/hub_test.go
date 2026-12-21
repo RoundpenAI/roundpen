@@ -100,3 +100,18 @@ func TestLiveHub(t *testing.T) {
 		t.Fatal("new device must be denied delivery", err)
 	}
 }
+
+func TestHubFormCannotRegisterRuntime(t *testing.T) {
+	base := strings.Replace(fixture, `"sku":"event"`, `"sku":"event","runtime":{"panel":"stock","credentials":[{"register":"https://example.invalid"}]},"fields":[{"label":"场地","hint":"填写城市"}]`, 1)
+	c, err := parseCatalog([]byte(base))
+	if err != nil || len(c.find("event").Fields) != 1 || c.find("event").Fields[0].Label != "场地" {
+		t.Fatal("missing form", err)
+	}
+	data, _ := json.Marshal(c.items)
+	if strings.Contains(string(data), "runtime") || strings.Contains(string(data), "example.invalid") {
+		t.Fatal("untrusted panel")
+	}
+	if _, err = parseCatalog([]byte(strings.Replace(base, "场地", " ", 1))); err == nil {
+		t.Fatal("empty field")
+	}
+}

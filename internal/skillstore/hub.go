@@ -64,6 +64,14 @@ func parseCatalog(raw []byte) (collection, error) {
 		if !validSKU.MatchString(p.SKU) || c.find(p.SKU) != nil || p.Amount < 0 || p.Name == "" || len(p.Samples) == 0 || (!p.Preview && len(w.Skills) == 0) {
 			return collection{}, bad
 		}
+		if len(p.Fields) > 8 {
+			return collection{}, bad
+		}
+		for _, f := range p.Fields {
+			if strings.TrimSpace(f.Label) == "" || len(f.Label) > 96 || len(f.Hint) > 300 {
+				return collection{}, bad
+			}
+		}
 		p.trial = w.Trial
 		for _, s := range w.Skills {
 			if s.Title == "" || (!p.Retired && !p.Preview && p.Amount == 0 && s.Prompt == "") || (p.Amount > 0 && s.Prompt != "") {
