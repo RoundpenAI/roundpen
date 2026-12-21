@@ -34,7 +34,10 @@ test('new accounts can create an assistant instead of waiting indefinitely', asy
   await loginViaApi(page)
   await page.route('**/v1/assistants', r => r.fulfill({ json: { assistants: [] } }))
   await page.goto('/a')
-  await page.getByRole('link', { name: '新建助手' }).click()
+  await expect(page.getByRole('link', { name: '手动定制' })).toHaveAttribute('href', '/a/new')
+  await page.getByRole('link', { name: '添加助手' }).click()
+  await expect(page).toHaveURL(/\/store$/)
+  await page.getByRole('link', { name: '手动定制' }).click()
   await expect(page.getByLabel('名称')).toBeVisible()
 })
 

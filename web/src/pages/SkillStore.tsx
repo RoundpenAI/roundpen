@@ -4,6 +4,7 @@ import { IconArrowLeft, IconChevronRight, IconSearch, IconTickCircle } from '@do
 import { agents } from '../api'
 import { skillStore, type Pack, type Store, type Order } from '../api/skillStore'
 import { useAuth } from '../auth'
+import { CustomizeAssistantLink } from '../components/AssistantActions'
 import { useAssistantLayout } from '../components/AssistantLayout'
 import { useRunDrafts } from '../lib/runDrafts'
 import './skill-store.css'
@@ -27,19 +28,34 @@ function price(p: Pack) {
   return p.owned ? '本机已购' : '¥' + p.amount / 100
 }
 
-function Catalogue({ store }: { store: Store }) {
+function Catalogue({ store }: { store?: Store }) {
   const [category, setCategory] = useState('全部')
   const [query, setQuery] = useState('')
+  const header = (
+    <header className="pack-heading">
+      <div>
+        <div className="pack-heading-title">
+          <h1>专业技能商店</h1>
+          <CustomizeAssistantLink />
+        </div>
+        <p>首次使用技能时会自动添加助手。买断后本机所有账号均可使用。</p>
+      </div>
+      {store && (
+        <label className="pack-search">
+          <IconSearch />
+          <input type="search" aria-label="搜索技能" placeholder="搜索技能或任务" value={query} onChange={e => setQuery(e.target.value)} />
+        </label>
+      )}
+    </header>
+  )
+  if (!store) return header
   const filters = ['全部', ...new Set(store.products.map(p => p.category)), '本机可用']
   const items = store.products.filter(p =>
     (category === '全部' || (category === '本机可用' ? p.owned : category === p.category)) &&
     [p.name, p.summary, p.report, ...(p.skills ?? []).map(s => s.title)].join(' ').toLowerCase().includes(query.trim().toLowerCase()),
   )
   return <>
-    <header className="pack-heading"><div><h1>专业技能商店</h1>
-      <p>先看成果样例，再用自己的资料试做。买断后本机所有账号均可使用。</p></div>
-      <label className="pack-search"><IconSearch /><input type="search" aria-label="搜索技能" placeholder="搜索技能或任务" value={query} onChange={e => setQuery(e.target.value)} /></label>
-    </header>
+    {header}
     <div className="pack-filters">{filters.map(f => <button className="rp-link" key={f} aria-pressed={category === f} onClick={() => setCategory(f)}>{f}</button>)}</div>
     <div className="pack-grid">
       {items.map(p => <Link key={p.sku} to={'/store/' + p.sku} className="pack-card">
@@ -195,8 +211,9 @@ export default function SkillStore() {
   const pack = store?.products.find(p => p.sku === sku)
   return <main className="skill-store"><div className="pack-width">
     {error && <p role="alert">{error} <button className="rp-link" onClick={reload}>重试</button></p>}
-    {!store ? !error && '加载专业包…' : !sku ? <Catalogue store={store} /> :
-      pack ? <Details key={sku} pack={pack} store={store} reload={reload} /> :
-      <Link to="/store" className="rp-link">未找到此商品，返回专业技能商店</Link>}
+    {!sku && <Catalogue store={store} />}
+    {!store && !error && <p>加载专业包…</p>}
+    {sku && store && (pack ? <Details key={sku} pack={pack} store={store} reload={reload} /> :
+      <Link to="/store" className="rp-link">未找到此商品，返回专业技能商店</Link>)}
   </div></main>
 }

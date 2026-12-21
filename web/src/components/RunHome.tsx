@@ -3,13 +3,14 @@ import { Link, useLocation } from 'react-router-dom'
 import {
   IconAlertCircle, IconArrowUp, IconBranch, IconCheckList,
   IconChevronDown, IconChevronRight, IconClock, IconCode, IconFolder, IconHistory, IconPlay,
-  IconPlus, IconSearch, IconShieldStroked, IconStop, IconTerminal, IconTickCircle,
+  IconSearch, IconShieldStroked, IconStop, IconTerminal, IconTickCircle,
 } from '@douyinfe/semi-icons'
 import { agents, assistantsApi, type OpenCodeService } from '../api'
 import { systemOpenCode } from '../lib/openCode'
 import { OpenCodePanel } from './OpenCodePanel'
 import { RunRepoPicker } from './RunRepoPicker'
 import { useT } from '../i18n'
+import { AssistantActions } from './AssistantActions'
 import { publicAsset } from '../lib/publicAsset'
 import { runPrompt, type Run, type RunState } from '../lib/runs'
 
@@ -33,7 +34,7 @@ export function RunWelcome({ error, retry }: { error: string | null; retry: () =
       <div className="run-width">
         <RunIntro welcome />
         {error ? <div role="alert">{error} <button className="rp-link" onClick={retry}>{t('run.retry')}</button></div>
-          : <Link className="rp-primary" to="/a/new"><IconPlus />{t('nav.createAgent')}</Link>}
+          : <AssistantActions />}
       </div>
     </div>
   )

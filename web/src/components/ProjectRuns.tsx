@@ -4,6 +4,7 @@ import { IconChevronRight, IconFolder, IconPlay, IconRefresh } from '@douyinfe/s
 import { Toast } from '@douyinfe/semi-ui-19'
 import { projects, runsApi, type Project, type StoredRun } from '../api'
 import { useT } from '../i18n'
+import { AssistantActions } from './AssistantActions'
 import { pickHomeAssistant } from '../lib/assistants'
 import { useAssistantLayout } from './AssistantLayout'
 import { useUiPreference } from './SemiAppProvider'
@@ -325,9 +326,7 @@ export function ProjectRuns({ project: p, onChange }: Props) {
                 {t(latest ? 'projects.continueRun' : 'run.create')}
               </button>
             ) : (
-              <Link className="rp-primary" to="/a/new">
-                {t('nav.createAgent')}
-              </Link>
+              <AssistantActions />
             )}
           </div>
         )}

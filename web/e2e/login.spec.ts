@@ -19,5 +19,5 @@ test('successful login reaches assistants', async ({ page }) => {
   await page.goto('/login')
   await page.getByLabel('密码', { exact: true }).fill(ADMIN.password)
   await page.getByRole('button', { name: '登录', exact: true }).click()
-  await expect(page.getByText('新建助手').first()).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByText('添加助手').first()).toBeVisible({ timeout: 30_000 })
 })

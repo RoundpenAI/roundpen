@@ -10,6 +10,7 @@
 .pack-heading, .pack-title, .pack-row, .pack-filters, .pack-buttons, .pack-offer, .pack-search,
 .pack-feature, .pack-qr { display: flex; align-items: center; gap: 10px; }
 .pack-heading, .pack-row { justify-content: space-between; }
+.pack-heading-title { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; }
 .pack-filters, .pack-buttons, .pack-heading { flex-wrap: wrap; }
 .pack-search, .skill-store textarea { border: 1px solid var(--outline); color: var(--ink); background: var(--panel); border-radius: 9px; padding: 10px 12px; }
 .pack-search:focus-within, .skill-store textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -57,6 +58,8 @@
   .pack-title { margin: 16px 0; }
   .pack-search { width: 100%; }
   .pack-heading { gap: 16px; }
+  .pack-heading-title { justify-content: space-between; gap: 8px; }
+  .pack-heading-title h1 { font-size: 22px; }
   .pack-filters { margin: 14px 0; gap: 2px; }
   .pack-filters .rp-link { padding: 7px 10px; }
   .skill-store textarea, .pack-search input { font-size: 16px; }

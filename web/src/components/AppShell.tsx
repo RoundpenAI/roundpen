@@ -7,6 +7,7 @@ import {
   IconCartStroked,
   IconChevronRight,
   IconComment,
+  IconEdit,
   IconExit,
   IconFolder,
   IconHistory,
@@ -197,15 +198,25 @@ export function AppShell() {
             </button>
           )}
         </div>
-        <button
-          className="rp-nav-item rp-new-agent"
-          onClick={() => go('/a/new')}
-          title={t('nav.createAgent')}
-          aria-label={t('nav.createAgent')}
-        >
-          <IconPlus />
-          {!compact && t('nav.createAgent')}
-        </button>
+        <div className="rp-agent-actions">
+          <button
+            className="rp-nav-item"
+            onClick={() => go('/store')}
+            title={t('nav.store')}
+            aria-label={t('nav.createAgent')}
+          >
+            <IconPlus aria-hidden />
+            {!compact && t('nav.createAgent')}
+          </button>
+          <button
+            className="rp-nav-item"
+            onClick={() => go('/a/new')}
+            title={t('nav.customizeAgent')}
+            aria-label={t('nav.customizeAgent')}
+          >
+            {compact ? <IconEdit aria-hidden /> : t('nav.customizeAgent')}
+          </button>
+        </div>
       </div>
       <div className="rp-nav-group rp-settings">
         {menus
