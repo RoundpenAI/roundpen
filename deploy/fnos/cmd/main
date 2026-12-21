@@ -66,7 +66,9 @@ do_start() {
     export ROUNDPEN_PG0_BIN="${BIN_DIR}/pg0"
     export ROUNDPEN_ENSURE_PG0_ENV_FILE="${ENVFILE}"
     export ROUNDPEN_DATA_ROOT="${TRIM_PKGVAR}/data"
-    export ROUNDPEN_HTTP_ADDR=":${PORT}"
+    # Bind loopback + private LAN / Docker-bridge addresses only.
+    # Public IPv4 and public IPv6 stay closed.
+    export ROUNDPEN_HTTP_ADDR="local:${PORT}"
     export ROUNDPEN_BACKEND="${ROUNDPEN_BACKEND:-docker}"
     export ROUNDPEN_BOOTSTRAP_ADMIN="${ROUNDPEN_BOOTSTRAP_ADMIN:-true}"
     # Never default a published admin password. Empty → roundpend generates

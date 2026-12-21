@@ -11,7 +11,7 @@
 
 桌面入口走飞牛统一网关（SSO）：飞牛用户映射为 `fnos-<uid>`，飞牛管理员映射为 Roundpen 管理员；应用内不提供「修改密码」（跟飞牛账号走）。
 
-控制台直连（`:9527` / API）账号为 **admin**；首次启动（或从旧版固定密码升级）会生成随机密码，只写入 `var/data/bootstrap-admin-credentials.txt`（0600），不会出现在应用商店说明或登录页。桌面入口仍用飞牛账号 SSO。若把 9527 暴露到公网，请自行改密并用防火墙限制来源。
+控制台直连（`:9527` / API）账号为 **admin**；首次启动（或从旧版固定密码升级）会生成随机密码，只写入 `var/data/bootstrap-admin-credentials.txt`（0600），不会出现在应用商店说明或登录页。桌面入口仍用飞牛账号 SSO。飞牛包默认只在本机回环和局域网地址上监听 9527，不监听公网 IPv4 / 公网 IPv6。局域网直连仍可用 `http://NAS局域网地址:9527`。
 
 ### 模型
 
@@ -82,7 +82,7 @@ PLATFORM=arm make fpk
 
 ### 打包注意
 
-- 统一网关：`app/ui/config` 的 `gatewayPrefix: "/app/roundpen"` + `gatewaySocket: "app.sock"`；`manifest.service_port`（默认 9527）留给直连端口，网关项里的 `protocol`/`port` 会被忽略。
+- 统一网关：`app/ui/config` 的 `gatewayPrefix: "/app/roundpen"` + `gatewaySocket: "app.sock"`；`manifest.os_min_version=1.1.3100`（统一网关最低系统版本）；`manifest.service_port`（默认 9527）留给本机/局域网直连，网关项里的 `protocol`/`port` 会被忽略。
+- 直连端口：`ROUNDPEN_HTTP_ADDR=local:9527`，只绑定回环、RFC1918 局域网和 Docker 网桥地址。
 - 通配预览域：设 `ROUNDPEN_PREVIEW_DOMAIN`（如 `rp.mk`），反代保留 Host、带 `X-Forwarded-Proto`，网段写进 `ROUNDPEN_TRUSTED_PROXIES`。
 - 图标：改 `web/public/favicon.svg` 后跑 `node deploy/fnos/scripts/gen-icons.mjs`。
-- `os_min_version`：真机验证后再写进 `manifest`。

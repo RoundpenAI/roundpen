@@ -41,8 +41,8 @@ func EnvCatalog(cfg *Config) []EnvVar {
 		},
 		{
 			Name: "ROUNDPEN_HTTP_ADDR", Group: "core", Default: ":9527",
-			Hint:   "Listen address for the control plane HTTP API.",
-			HintZh: "控制面 HTTP 监听地址。",
+			Hint:   "Listen address for the control plane HTTP API. Use local:<port> to bind loopback and private LAN addresses only.",
+			HintZh: "控制面 HTTP 监听地址。local:<port> 只绑定本机回环和局域网地址。",
 			value:  func(c *Config) string { return c.HTTPAddr },
 		},
 		{

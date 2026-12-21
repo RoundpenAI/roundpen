@@ -14,7 +14,7 @@ Roundpen 是运行在 NAS 或自有服务器上的 AI 工作台。你可以在�
 
 从[发行页](https://github.com/RoundpenAI/roundpen/releases)下载适合设备的 `fnos-x86.fpk` 或 `fnos-arm.fpk`，在应用中心手动安装 **AI助手 · 盯盘与办公**。从飞牛桌面打开即可使用当前账号，飞牛管理员可以管理全局服务。代码执行和托管浏览器需要 Docker，首次拉取镜像可能需要几分钟。
 
-通过 `http://NAS地址:9527` 直连时，使用独立的 `admin` 账号。首次生成的密码保存在应用数据目录 `var/data/bootstrap-admin-credentials.txt`。详见[飞牛部署与升级](deploy/fnos/README.md)。
+通过 `http://NAS局域网地址:9527` 直连时，使用独立的 `admin` 账号。飞牛包默认不在公网地址上监听 9527。首次生成的密码保存在应用数据目录 `var/data/bootstrap-admin-credentials.txt`。详见[飞牛部署与升级](deploy/fnos/README.md)。
 
 ### Docker Compose
 

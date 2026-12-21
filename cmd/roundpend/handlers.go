@@ -299,7 +299,7 @@ func publicBaseURL(cfg *config.Config) string {
 		publicURL = cfg.PreviewPublicURL
 	}
 	if publicURL == "" {
-		// HTTPAddr is a listen address (":19001" or "0.0.0.0:19001"), not a URL.
+		// HTTPAddr is a listen address (":19001", "0.0.0.0:19001" or "local:9527"), not a URL.
 		// Concatenating it onto http://127.0.0.1 produced http://127.0.0.10.0.0.0:19001.
 		publicURL = sysagent.LoopbackBase(cfg.HTTPAddr)
 	}
