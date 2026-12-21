@@ -1,3 +1,4 @@
+import { skillMetrics } from '../../api/skillStore'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../../api/client'
 import type { PanelProps } from '../registry'
@@ -81,6 +82,7 @@ function Tracker({ pack, onSnapshot }: PanelProps) {
     setFeed(undefined)
     try {
       setFeed(await api<Feed>(base + '/sources'))
+      if (pack.analytics) skillMetrics.event({ sku, kind: 'tool' })
     } catch (e) {
       setError(e instanceof Error ? e.message : '无法获取来源')
     } finally {
@@ -121,6 +123,7 @@ function Tracker({ pack, onSnapshot }: PanelProps) {
       return
     }
     const rows = analyze(sku, value)
+    if (pack.analytics && rows.length) skillMetrics.event({ sku, kind: 'tool' })
     setResults(rows)
     setLocalError(rows.length ? '' : '未识别出可核对的条目，请参照样例检查格式。')
   }

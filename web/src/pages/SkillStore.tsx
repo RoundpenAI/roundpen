@@ -2,13 +2,14 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { IconArrowLeft, IconChevronRight, IconSearch, IconTickCircle } from '@douyinfe/semi-icons'
 import { agents } from '../api'
-import { skillStore, type Pack, type Store, type Order } from '../api/skillStore'
+import { skillStore, skillMetrics, type Pack, type Store, type Order } from '../api/skillStore'
 import { useAuth } from '../auth'
 import { CustomizeAssistantLink } from '../components/AssistantActions'
 import { useAssistantLayout } from '../components/AssistantLayout'
 import { useRunDrafts } from '../lib/runDrafts'
 import { SkillCards } from '../skills/SkillCards'
 import { iconFor, panelFor } from '../skills/registry'
+import { SkillPrivacy, useSkillViews } from '../skills/metrics'
 import './skill-store.css'
 
 function Mark({ sku }: { sku: string }) {
@@ -21,6 +22,7 @@ function price(p: Pack) {
 }
 
 function Catalogue({ store }: { store?: Store }) {
+  const views = useSkillViews(store)
   const [category, setCategory] = useState('全部')
   const [query, setQuery] = useState('')
   const header = (
@@ -49,8 +51,8 @@ function Catalogue({ store }: { store?: Store }) {
   return <>
     {header}
     <div className="pack-filters">{filters.map(f => <button className="rp-link" key={f} aria-pressed={category === f} onClick={() => setCategory(f)}>{f}</button>)}</div>
-    <div className="pack-grid">
-      {items.map(p => <Link key={p.sku} to={'/store/' + p.sku} className="pack-card">
+    <div className="pack-grid" ref={views.container}>
+      {items.map(p => <Link key={p.sku} data-metric-sku={p.sku} onClick={() => views.click(p.sku)} to={'/store/' + p.sku} className="pack-card">
         <div className="pack-row"><Mark sku={p.sku} /><span className="pack-kind">{p.assistantId && p.owned ? '已添加' : p.preview ? '预览' : p.category}</span></div>
         <h2>{p.name}</h2><p>{p.summary}</p>
         <div className="pack-offer"><strong>{price(p)}</strong>
@@ -130,6 +132,7 @@ function Details({ pack, store, reload }: { pack: Pack; store: Store; reload: ()
   const { assistants, refresh } = useAssistantLayout()
   const drafts = useRunDrafts()
   const [selection, select] = useState('')
+  const views = useSkillViews(store)
   const selected = Math.max(0, pack.skills?.findIndex(s => s.title === selection) ?? 0)
   const extension = panelFor(pack)
   const feature = extension?.feature(pack.runtime?.features ?? [], pack.sku)
@@ -140,6 +143,7 @@ function Details({ pack, store, reload }: { pack: Pack; store: Store; reload: ()
   const alive = useRef(true)
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
   async function start() {
+    if (pack.owned && !selection) views.click(pack.sku, selected)
     setBusy(true)
     setError('')
     try {
@@ -150,6 +154,9 @@ function Details({ pack, store, reload }: { pack: Pack; store: Store; reload: ()
       if (!alive.current) return
       const session = await agents.createSession({ title: data.title, assistantId })
       if (!alive.current) return
+      if (data.ticket && data.template) skillMetrics.event({
+        kind: 'attach', sku: pack.sku, session: session.id, template: data.template, ticket: data.ticket,
+      })
       drafts.save(session.id, data.prompt + [snapshot, input.trim()].filter(Boolean).join('\n\n'))
       navigate('/a/' + assistantId + '/s/' + session.id, { state: { skillPack:pack.sku } })
     } catch (e) {
@@ -159,7 +166,7 @@ function Details({ pack, store, reload }: { pack: Pack; store: Store; reload: ()
   return <>
     <Link className="rp-link" to="/store"><IconArrowLeft />专业技能商店</Link>
     <div className="pack-title"><Mark sku={pack.sku} /><div><h1>{pack.name}</h1><p>{pack.summary}</p></div></div>
-    <div className={pack.owned ? "pack-detail available" : "pack-detail"}>
+    <div ref={views.container} className={pack.owned ? "pack-detail available" : "pack-detail"}>
       <section>
         <SkillCards pack={pack} onSnapshot={setSnapshot} fallback={!extension && <div className="pack-paper">
           <div className="pack-row"><h2>{pack.report}</h2><small>虚构样例</small></div>
@@ -179,7 +186,7 @@ function Details({ pack, store, reload }: { pack: Pack; store: Store; reload: ()
       <aside className="pack-panel">
         <div className="pack-row"><h2>{pack.preview ? '专业包预览' : pack.owned ? '选择技能' : '专业包包含'}</h2><strong>{price(pack)}</strong></div>
         {pack.skills?.map((s, i) => pack.owned ?
-          <button key={s.title} className="rp-link" aria-pressed={selected === i} onClick={() => select(s.title)}><IconTickCircle aria-hidden />{s.title}</button> :
+          <button key={s.title} data-metric-sku={pack.sku} data-metric-index={i} className="rp-link" aria-pressed={selected === i} onClick={() => { views.click(pack.sku, i); select(s.title) }}><IconTickCircle aria-hidden />{s.title}</button> :
           <div className="pack-feature" key={s.title}><IconTickCircle aria-hidden />{s.title}</div>)}
         {feature && <div className="pack-feature"><IconTickCircle aria-hidden />{feature}</div>}
         {pack.owned && <p>首次使用会添加到你的助手。仅共享使用权，账号之间不共享任务资料。</p>}
@@ -216,5 +223,6 @@ export default function SkillStore() {
     {!store && !error && <p>加载专业包…</p>}
     {sku && store && (pack ? <Details key={sku} pack={pack} store={store} reload={reload} /> :
       <Link to="/store" className="rp-link">未找到此商品，返回专业技能商店</Link>)}
+    {store && <SkillPrivacy store={store} reload={reload} />}
   </div></main>
 }

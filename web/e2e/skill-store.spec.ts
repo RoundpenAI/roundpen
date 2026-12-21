@@ -185,3 +185,36 @@ test('trial chat keeps the personal credential outside the message and draft', a
   await expect(page.getByText('可选 · 未绑定')).toBeVisible()
   expect(leaks).toEqual([])
 })
+
+test('store records visible cards once and only explicit template actions', async ({ page }) => {
+  skipIfNoLivePassword()
+  await loginViaApi(page)
+  let enabled = true
+  const events: unknown[] = []
+  await page.route('**/v1/me/skill-store', route => route.fulfill({ json: {
+    analyticsAvailable: true, analytics: enabled, version: 9, payments: false,
+    products: [{ sku: 'event', name: '活动', category: '测试', amount: 0, owned: true,
+      skills: [{ title: '方案' }, { title: '评审' }] }],
+  } }))
+  await page.route('**/v1/me/skill-metrics', route => {
+    const e = route.request().postDataJSON()
+    if ('enabled' in e) enabled = e.enabled
+    else events.push(e)
+    return route.fulfill({ status: 204 })
+  })
+  await page.goto('/store')
+  await expect.poll(() => events).toEqual([{ kind: 'view', sku: 'event', version: 9 }])
+  await page.getByLabel('搜索技能').fill('活动')
+  await page.getByRole('link', { name: /活动/ }).click()
+  await page.getByLabel('任务资料').fill('private-text')
+  await page.getByRole('button', { name: '评审', exact: true }).click()
+  await expect.poll(() => events.length).toBe(5)
+  expect(events).toContainEqual({ kind: 'click', sku: 'event', version: 9, index: 1 })
+  expect(JSON.stringify(events)).not.toContain('private-text')
+  await page.getByLabel('参与技能使用统计').click()
+  await expect(page.getByLabel('参与技能使用统计')).not.toBeChecked()
+  await page.getByRole('button', { name: '方案', exact: true }).click()
+  await page.goto('/store')
+  await expect(page.getByLabel('参与技能使用统计')).not.toBeChecked()
+  expect(events).toHaveLength(5)
+})

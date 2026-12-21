@@ -1,3 +1,4 @@
+import { skillMetrics } from '../../api/skillStore'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { IconSearch } from '@douyinfe/semi-icons'
 import { api } from '../../api/client'
@@ -118,7 +119,7 @@ function StockReport({ report, children, personal }: { report: Report; personal:
   </div>
 }
 
-export function StockResearch({ onSnapshot, watch, owned, personal }: { personal:boolean; watch?: boolean; owned: boolean; onSnapshot: (text: string) => void }) {
+export function StockResearch({ onSnapshot, watch, owned, personal, analytics }: { analytics?:boolean; personal:boolean; watch?: boolean; owned: boolean; onSnapshot: (text: string) => void }) {
   const [input, setInput] = useState('')
   const [result, setResult] = useState<Result>()
   const [error, setError] = useState('')
@@ -141,7 +142,10 @@ export function StockResearch({ onSnapshot, watch, owned, personal }: { personal
       const data = await api<Result>('/v1/me/skill-store/stock/research', { method: 'POST', signal:controller.signal, body: JSON.stringify({query:value.trim()}) })
       if (controller.signal.aborted) return
       setResult(data)
-      if (data.report) onSnapshot(snapshot(data.report))
+      if (data.report) {
+        if (analytics) skillMetrics.event({ kind: 'tool', sku: 'stock' })
+        onSnapshot(snapshot(data.report))
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : '查询失败，请稍后重试')
     } finally { setBusy(false) }
