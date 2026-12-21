@@ -25,7 +25,7 @@ Once the service starts, open [http://127.0.0.1:9527](http://127.0.0.1:9527). Si
 
 ### fnOS
 
-Download the `fnos-x86.fpk` or `fnos-arm.fpk` package for your device from [Releases](https://github.com/RoundpenAI/roundpen/releases). Install **AI助手** through the fnOS App Center and open it from the desktop to use your current fnOS account. fnOS administrators can manage shared services. Code execution and the managed browser require Docker. The first image downloads may take a few minutes.
+Download the `fnos-x86.fpk` or `fnos-arm.fpk` package for your device from [Releases](https://github.com/RoundpenAI/roundpen/releases). Install **AI助手 · 盯盘与办公** through the fnOS App Center and open it from the desktop to use your current fnOS account. fnOS administrators can manage shared services. Code execution and the managed browser require Docker. The first image downloads may take a few minutes.
 
 Direct access on port `9527` uses a separate `admin` account. The generated initial password is in `var/data/bootstrap-admin-credentials.txt` under the app data directory. See the [fnOS installation guide](deploy/fnos/README.md).
 
