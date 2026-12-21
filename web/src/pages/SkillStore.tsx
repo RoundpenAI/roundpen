@@ -7,6 +7,7 @@ import { useAuth } from '../auth'
 import { CustomizeAssistantLink } from '../components/AssistantActions'
 import { useAssistantLayout } from '../components/AssistantLayout'
 import { useRunDrafts } from '../lib/runDrafts'
+import { StockResearch } from './StockResearch'
 import './skill-store.css'
 
 const art: Record<string, string> = {
@@ -72,7 +73,7 @@ function Catalogue({ store }: { store?: Store }) {
   </>
 }
 
-function Purchase({ pack, device, reload }: { pack: Pack; device: string; reload: () => void }) {
+function Purchase({ pack, store, reload }: { pack: Pack; store: Store; reload: () => void }) {
   const [order, setOrder] = useState<Order>()
   const [qr, setQR] = useState<{ code: string; url: string }>()
   const [busy, setBusy] = useState(false)
@@ -84,7 +85,7 @@ function Purchase({ pack, device, reload }: { pack: Pack; device: string; reload
     lock.current = true
     setBusy(true)
     try {
-      const data = await skillStore.order(pack.sku, action)
+      const data = await skillStore.order(pack.sku, action, pack.amount, store.version)
       setOrder(data)
       setNow(Date.now())
       setError('')
@@ -95,8 +96,9 @@ function Purchase({ pack, device, reload }: { pack: Pack; device: string; reload
       lock.current = false
       setBusy(false)
     }
-  }, [pack.sku, reload])
-  const code = order?.codeUrl
+  }, [pack.sku, pack.amount, store.version, reload])
+  const changed = order?.state === 'pending' && order.amount !== pack.amount
+  const code = changed ? undefined : order?.codeUrl
   useEffect(() => {
     if (!code) return
     let active = true
@@ -114,16 +116,17 @@ function Purchase({ pack, device, reload }: { pack: Pack; device: string; reload
   const mobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)
   const pending = order?.state === 'pending'
   return <div className="pack-checkout" data-clarity-mask="true">
-    <small>本机 {device} · 单个专业包一次买断 · 不含模型额度</small>
+    <small>本机 {store.device} · 单个专业包一次买断 · 不含模型额度</small>
     {order?.number && <small>订单 {order.number} · ¥{order.amount / 100} · {order.seller}</small>}
-    {pending && !code && !error && <p>尚未取得二维码，请重新获取原订单。</p>}
+    {changed && <p role="status">原订单金额与现价不同，请等待原订单关闭后再购买。</p>}
+    {pending && !changed && !code && !error && <p>尚未取得二维码，请重新获取原订单。</p>}
     {pending && (remaining <= 0 ? <p>二维码已过期，正在核对订单。</p> : !mobile && qr && code === qr.code && !error ?
       <div className="pack-qr"><img width="196" height="196" src={qr.url} alt="微信支付二维码" /><div>请用微信扫一扫<br />剩余 {remaining} 秒</div></div> : null)}
     {order && !pending && <p role="status">{{ paid: '已支付，本机已解锁', none: '未找到本机订单', closed: '原订单已关闭', refunded: '订单已退款', pending: '' }[order.state]}</p>}
     {error && <p role="alert">{error}</p>}
     {mobile && !pack.owned && <p>请在电脑上登录本机商店，使用微信扫码支付。</p>}
     <div className="pack-buttons">
-      {!mobile && !pack.owned && (!pending || !code) && !error && order?.state !== 'paid' && <button disabled={busy} className="rp-primary" onClick={() => void query('checkout')}>微信支付 {price(pack)}</button>}
+      {!mobile && !pack.owned && (!pending || !code) && !changed && !error && order?.state !== 'paid' && <button disabled={busy} className="rp-primary" onClick={() => void query('checkout')}>微信支付 {price(pack)}</button>}
       <button className="rp-link" disabled={busy} onClick={() => void query('status')}>{pending || error ? '查询支付结果' : '查询订单与恢复购买'}</button>
     </div>
   </div>
@@ -135,7 +138,10 @@ function Details({ pack, store, reload }: { pack: Pack; store: Store; reload: ()
   const navigate = useNavigate()
   const { assistants, refresh } = useAssistantLayout()
   const drafts = useRunDrafts()
-  const [selected, select] = useState(0)
+  const [selection, select] = useState('')
+  const selected = Math.max(0, pack.skills?.findIndex(s => s.title === selection) ?? 0)
+  const research = pack.sku === 'stock' && store.stockTrial
+  const [snapshot, setSnapshot] = useState('')
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -145,14 +151,14 @@ function Details({ pack, store, reload }: { pack: Pack; store: Store; reload: ()
     setBusy(true)
     setError('')
     try {
-      const data = await skillStore.draft(pack.sku, pack.owned ? selected : 'trial')
+      const data = await skillStore.draft(pack.sku, pack.owned ? selected : 'trial', store.version)
       const assistantId = data.assistantId || assistants.find(a => a.kind === 'system')?.id
       if (!assistantId) throw new Error('系统助手尚未就绪，请稍后重试')
       if (data.assistantId) { await refresh(); reload() }
       if (!alive.current) return
       const session = await agents.createSession({ title: data.title, assistantId })
       if (!alive.current) return
-      drafts.save(session.id, data.prompt + input.trim())
+      drafts.save(session.id, data.prompt + [snapshot, input.trim()].filter(Boolean).join('\n\n'))
       navigate('/a/' + assistantId + '/s/' + session.id)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -163,29 +169,30 @@ function Details({ pack, store, reload }: { pack: Pack; store: Store; reload: ()
     <div className="pack-title"><Mark sku={pack.sku} /><div><h1>{pack.name}</h1><p>{pack.summary}</p></div></div>
     <div className={pack.owned ? "pack-detail available" : "pack-detail"}>
       <section>
-        <div className="pack-paper">
+        {research ? <StockResearch onSnapshot={setSnapshot} /> : <div className="pack-paper">
           <div className="pack-row"><h2>{pack.report}</h2><small>虚构样例</small></div>
           {pack.samples.map(s => <div key={s.title} className="pack-row"><div><b>{s.title}</b><p>{s.detail}</p></div><span className="pack-kind">{s.label}</span></div>)}
-        </div>
-        <h2>{pack.owned ? '准备任务' : '免费试做'}</h2>
+        </div>}
+        <h2>{pack.owned ? '准备任务' : research ? '让助手继续解读' : '免费试做'}</h2>
+        {snapshot && <small>当前研究结果会一并带入草稿，发送前可以编辑。</small>}
         <p>{pack.input}</p>
-        <textarea data-clarity-mask="true" aria-label="任务资料" maxLength={12000} rows={6} value={input} onChange={e => setInput(e.target.value)} placeholder="粘贴文字资料，也可稍后在新会话补充" />
+        <textarea data-clarity-mask="true" aria-label="任务资料" maxLength={12000} rows={research ? 3 : 6} value={input} onChange={e => setInput(e.target.value)} placeholder="粘贴文字资料，也可稍后在新会话补充" />
         <small>只生成草稿。点击「开始 Run」后才会将资料发给当前模型服务并消耗额度。</small>
         {error && <p role="alert">{error}</p>}
         <div className="pack-buttons">
-          <button className="rp-primary" disabled={busy} onClick={() => void start()}>{busy ? '准备中…' : pack.owned ? '使用「' + pack.skills?.[selected].title + '」' : '在系统助手试做'}</button>
+          <button className="rp-primary" disabled={busy} onClick={() => void start()}>{busy ? '准备中…' : pack.owned ? '使用「' + pack.skills?.[selected].title + '」' : snapshot ? '生成解读草稿' : '在系统助手试做'}</button>
           {pack.owned && pack.assistantId && <Link className="rp-link" to={'/a/' + pack.assistantId + '/chat'}>打开已有会话</Link>}
         </div>
       </section>
       <aside className="pack-panel">
         <div className="pack-row"><h2>{pack.preview ? '专业包预览' : pack.owned ? '选择技能' : '专业包包含'}</h2><strong>{price(pack)}</strong></div>
         {pack.skills?.map((s, i) => pack.owned ?
-          <button key={s.title} className="rp-link" aria-pressed={selected === i} onClick={() => select(i)}><IconTickCircle aria-hidden />{s.title}</button> :
+          <button key={s.title} className="rp-link" aria-pressed={selected === i} onClick={() => select(s.title)}><IconTickCircle aria-hidden />{s.title}</button> :
           <div className="pack-feature" key={s.title}><IconTickCircle aria-hidden />{s.title}</div>)}
         {pack.owned && <p>首次使用会添加到你的助手。仅共享使用权，账号之间不共享任务资料。</p>}
         {pack.preview ? <p>开发中，标价为预计买断价。目前可试做单次任务。</p> :
           !!pack.amount && (!store.payments ? <p>预计买断价，暂未开放收款。可先用系统助手试做。</p> :
-            admin ? <Purchase pack={pack} device={store.device} reload={reload} /> :
+            admin ? <Purchase pack={pack} store={store} reload={reload} /> :
               !pack.owned && <p>请管理员在本机商店开通。一次购买，全机账号共享，不含模型额度。</p>)}
       </aside>
     </div>

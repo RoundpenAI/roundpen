@@ -23,4 +23,4 @@ service_port          = 9527
 checkport             = true
 ctl_stop              = true
 disable_authorization_path = false
-changelog             = 2.6.10 点击「添加助手」默认打开专业技能商店。旁边新增「手动定制」，可直接设置助手的名称、身份和能力。
+changelog             = 2.6.11 专业技能商店支持在线更新商品、价格和技能。开启股票研究试做后可查询 A 股、港股和美股，查看走势、财报和相关资讯。

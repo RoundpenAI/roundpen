@@ -17,6 +17,7 @@ type product struct {
 	Category string   `json:"category"`
 	Summary  string   `json:"summary"`
 	Amount   int64    `json:"amount"`
+	Retired  bool     `json:"retired,omitempty"`
 	Preview  bool     `json:"preview"`
 	Input    string   `json:"input"`
 	Report   string   `json:"report"`
@@ -27,11 +28,11 @@ type product struct {
 
 var catalog = []product{
 	{SKU: "stock", Name: "股票研究", Category: "金融", Amount: 4900,
-		Summary: "比较两期公告，整理自选公司的变化和原文出处。",
-		Input:   "请粘贴公司名、报告期和公告原文，保留页码。仅做资料整理，不提供实时行情或买卖建议。",
+		Summary: "输入股票代码或公司名，查看三地市场的行情、财务、资讯与技术指标。",
+		Input:   "可补充关注的问题或公告原文。数据可能延迟，仅供研究，不提供买卖建议。",
 		Report:  "海禾科技 · 公告变化周报",
 		Samples: []sample{{"新增在建项目", "本期第 16 页新增西区厂房，上期第 14 页未列示。", "新增"}, {"研发费用口径", "本期第 21 页调整统计范围，暂不计算同比。", "待核对"}, {"供应商明细", "两期均未披露名单，无法判断是否变化。", "缺资料"}},
-		trial:   "请对我提供的一家公司的两段公告做一次对比，列出关键变化、两处原文和无法判断的内容，不推测股价，不给交易建议。",
+		trial:   "做一份单只股票的研究简报。先核对市场、币种、报价时间及报告期，区分盘中和收盘。分别解释经营趋势、价格相对均线和 RSI 的位置、相关资讯与待核实事项。比较利润与营收增速，列出两条可能推翻现有判断的证据，逐项标明日期和来源。资讯不等于已证实的因果；缺少数据时留空。如果只提供两份公告，就只对比两期公告。不要预测价格，不给投资建议。",
 		Skills: []skill{
 			{"两期公告对比", "逐项对齐公司、期间、单位和会计口径。用表格列出项目、前值、后值、变化、两处引文及页码。口径改变或基数为零时不计算增幅。把新增、修订和无法比较的项分开。"},
 			{"自选股周报", "按公司、公告日期、标题、版本合并重复公告，修订稿标记所替代版本。按公司列出本周新增事实、量化变化、待复核事项、原文出处和数据截止时间。没有覆盖的公司标记资料不足。"},
@@ -72,11 +73,4 @@ var catalog = []product{
 		trial:   "根据脱敏洽谈笔记列出客户编号、需求、已承诺事项、下一步和截止日期，生成跟进草稿，不要发送。"},
 }
 
-func find(sku string) *product {
-	for i := range catalog {
-		if catalog[i].SKU == sku {
-			return &catalog[i]
-		}
-	}
-	return nil
-}
+func find(sku string) *product { return (collection{items: catalog}).find(sku) }

@@ -6,7 +6,7 @@ test('store keeps a sample accessible and switches to the paid skill only after 
   await loginViaApi(page)
   let paid = false
   await page.route('**/v1/me/skill-store', route => route.fulfill({ json: {
-    payments: true, device: '12345678',
+    payments: true, version: 12, device: '12345678',
     products: [{
       sku: 'bid', name: '投标自查', category: '办公', summary: '逐项核对', amount: 9900, owned: paid,
       input: '提供材料', report: '对照表', samples: [{ title: '响应时间', detail: '测试条款', label: '缺件' }],
@@ -15,6 +15,7 @@ test('store keeps a sample accessible and switches to the paid skill only after 
   }}))
   await page.route('**/v1/admin/skill-store/bid/*', route => {
     paid = route.request().url().endsWith('/status')
+    if (!paid) expect(route.request().postDataJSON()).toEqual({ amount: 9900, version: 12 })
     return route.fulfill({ json: {
       state: paid ? 'paid' : 'pending', number: 'test-order', amount: 9900, seller: '模拟商户',
       expires: Math.floor(Date.now() / 1000) + 600, codeUrl: paid ? undefined : 'weixin://test-only',
@@ -33,4 +34,40 @@ test('store keeps a sample accessible and switches to the paid skill only after 
   await expect(page.getByLabel('任务资料')).toHaveValue('测试材料')
   await expect(page.getByAltText('微信支付二维码')).toHaveCount(0)
   await expect(page.getByRole('button', { name: '使用「响应逐项核对」' })).toBeEnabled()
+})
+
+test('stock trial isolates search terms, clears old reports and hides stale order QR', async ({ page }) => {
+  skipIfNoLivePassword()
+  await loginViaApi(page)
+  await page.route('**/v1/me/skill-store', route => route.fulfill({ json: {
+    payments: true, version: 3, stockTrial: true, device: 'test',
+    products: [{ sku: 'stock', name: '股票研究', amount: 4900, skills: [{ title: '周报' }], owned: false }],
+  }}))
+  await page.route('**/v1/admin/skill-store/stock/status', route => route.fulfill({ json: {
+    state: 'pending', number: 'old', amount: 3900, seller: '模拟商户',
+    expires: Math.floor(Date.now() / 1000) + 600, codeUrl: 'weixin://test-only',
+  }}))
+  await page.route('**/v1/me/skill-store/stock/research', route => {
+    expect(route.request().postDataJSON()).toEqual({ query: 'AAPL' })
+    return route.fulfill({ json: { report: {
+      name: '苹果', code: 'AAPL', market: 'NASDAQ', fetched: '2026-10-12',
+      quote: { price: 12, currency: 'USD', time: '2026-10-12', rsi: 72, history: [
+        { date: '10-09', close: 11, average: 10 }, { date: '10-12', close: 12, average: 11 },
+      ] },
+    } } })
+  })
+  await page.goto('/store/stock')
+  await page.getByLabel('任务资料').fill('私有资料')
+  await page.getByRole('button', { name: '美股 · 苹果' }).click()
+  await expect(page.locator('.stock-chart svg')).toBeVisible()
+  await expect(page.getByText(/RSI 处于较高区间/)).toBeVisible()
+  await expect(page.getByText(/财务数据暂缺/)).toBeVisible()
+  await expect(page.getByRole('button', { name: '生成解读草稿' })).toBeVisible()
+  await page.getByLabel('股票代码或公司简称').fill('00700')
+  await expect(page.locator('.stock-chart')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '生成解读草稿' })).toHaveCount(0)
+  await page.getByRole('button', { name: '查询订单与恢复购买' }).click()
+  await expect(page.getByText(/原订单金额与现价不同/)).toBeVisible()
+  await expect(page.getByAltText('微信支付二维码')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /微信支付/ })).toHaveCount(0)
 })
