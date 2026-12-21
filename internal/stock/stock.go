@@ -1,5 +1,5 @@
 // Package stock builds a user-initiated single-company snapshot on the NAS.
-// No background scans or portfolio uploads.
+// Background checks require a separate opt-in and a personal rule.
 package stock
 
 import (
@@ -70,7 +70,8 @@ func normalize(q string) string {
 
 func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if auth.GetUser(r.Context()) == nil {
+	u := auth.GetUser(r.Context())
+	if u == nil {
 		httpx.WriteErr(w, 401, "unauthorized")
 		return
 	}
@@ -80,8 +81,9 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := normalize(req.Query)
+	cacheKey := u.Username + "\x00" + q
 	s.mu.Lock()
-	cached := s.cached[q]
+	cached := s.cached[cacheKey]
 	s.mu.Unlock()
 	if cached != nil && time.Since(cached.Fetched) < time.Minute {
 		httpx.WriteJSON(w, 200, result{Report: cached})
@@ -107,7 +109,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if len(s.cached) >= 64 {
 			clear(s.cached)
 		}
-		s.cached[q] = out.Report
+		s.cached[cacheKey] = out.Report
 		s.mu.Unlock()
 	}
 	httpx.WriteJSON(w, 200, out)
@@ -118,7 +120,7 @@ func (s *Service) get(ctx context.Context, endpoint string, params url.Values) (
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "Roundpen/2.6 (user-initiated stock research)")
+	req.Header.Set("User-Agent", "Roundpen/2.6 (personal stock research)")
 	resp, err := s.client.Do(req)
 	if err != nil {
 		return nil, err

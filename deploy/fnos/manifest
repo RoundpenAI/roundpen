@@ -23,4 +23,4 @@ service_port          = 9527
 checkport             = true
 ctl_stop              = true
 disable_authorization_path = false
-changelog             = 2.6.11 专业技能商店支持在线更新商品、价格和技能。开启股票研究试做后可查询 A 股、港股和美股，查看走势、财报和相关资讯。
+changelog             = 2.6.12 股票研究新增条件回放。启用本机试验后，已购用户可设置到价、涨跌幅、均线和财报提醒，接收收盘复盘，并选择已绑定的会话通知。

@@ -169,7 +169,7 @@ function Details({ pack, store, reload }: { pack: Pack; store: Store; reload: ()
     <div className="pack-title"><Mark sku={pack.sku} /><div><h1>{pack.name}</h1><p>{pack.summary}</p></div></div>
     <div className={pack.owned ? "pack-detail available" : "pack-detail"}>
       <section>
-        {research ? <StockResearch onSnapshot={setSnapshot} /> : <div className="pack-paper">
+        {research ? <StockResearch onSnapshot={setSnapshot} watch={store.stockWatch} owned={pack.owned} /> : <div className="pack-paper">
           <div className="pack-row"><h2>{pack.report}</h2><small>虚构样例</small></div>
           {pack.samples.map(s => <div key={s.title} className="pack-row"><div><b>{s.title}</b><p>{s.detail}</p></div><span className="pack-kind">{s.label}</span></div>)}
         </div>}
@@ -189,7 +189,9 @@ function Details({ pack, store, reload }: { pack: Pack; store: Store; reload: ()
         {pack.skills?.map((s, i) => pack.owned ?
           <button key={s.title} className="rp-link" aria-pressed={selected === i} onClick={() => select(s.title)}><IconTickCircle aria-hidden />{s.title}</button> :
           <div className="pack-feature" key={s.title}><IconTickCircle aria-hidden />{s.title}</div>)}
+        {research && store.stockWatch && <div className="pack-feature"><IconTickCircle aria-hidden />本机试验 · 到价、日涨跌、均线、财报与收盘复盘</div>}
         {pack.owned && <p>首次使用会添加到你的助手。仅共享使用权，账号之间不共享任务资料。</p>}
+        {pack.sku === 'stock' && <p className="stock-notice"><b>研究用途与风险提示</b><br />仅供资料整理与研究，不提供买卖建议或收益承诺。数据和分析可能延迟、缺失或有误，请独立核实。购买不含行情授权。本机试验功能可能中断，提醒不能保证送达。</p>}
         {pack.preview ? <p>开发中，标价为预计买断价。目前可试做单次任务。</p> :
           !!pack.amount && (!store.payments ? <p>预计买断价，暂未开放收款。可先用系统助手试做。</p> :
             admin ? <Purchase pack={pack} store={store} reload={reload} /> :

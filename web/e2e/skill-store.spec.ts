@@ -71,3 +71,51 @@ test('stock trial isolates search terms, clears old reports and hides stale orde
   await expect(page.getByAltText('微信支付二维码')).toHaveCount(0)
   await expect(page.getByRole('button', { name: /微信支付/ })).toHaveCount(0)
 })
+
+test('personal watch requires consent, pins a chat and keeps notes local', async ({ page }) => {
+  skipIfNoLivePassword()
+  await loginViaApi(page)
+  await page.setViewportSize({ width: 375, height: 840 })
+  await page.route('**/v1/me/skill-store', route => route.fulfill({ json: {
+    version: 3, stockTrial: true, stockWatch: true, payments: true,
+    products: [{ sku: 'stock', name: '股票研究', amount: 4900, skills: [{ title: '周报' }], owned: true }],
+  }}))
+  let saves = 0
+  await page.route('**/v1/me/skill-store/stock/watches', route => {
+    if (route.request().method() === 'GET') {
+      return route.fulfill({ json: {
+        items: saves ? [{ code: '00700', name:'腾讯控股', checked: '2026-10-09T08:00:00Z', above:105, reason:'研究备注' }] : [],
+        destinations:[{id:'chat1',label:'飞书 · 测试助手'}], push:false,
+      } })
+    }
+    expect(route.request().postDataJSON()).toMatchObject({ action:'save', consent:true, destination:'chat1', above:105, reason:'研究备注', push:false })
+    saves++
+    return route.fulfill({ json:{ok:true} })
+  })
+  await page.route('**/v1/me/skill-store/stock/research', route => {
+    expect(route.request().postDataJSON()).toEqual({query:'00700'})
+    return route.fulfill({json:{report:{
+      code:'00700', market:'港股', name:'腾讯控股', quote:{time:'2026-10-12',price:110,currency:'HKD',ma20:101,history:[
+        { date:'10-09', close:99, average:100 }, { date:'10-12',close:110,average:101 },
+      ]},
+    }}})
+  })
+  await page.goto('/store/stock')
+  await page.getByRole('button',{name:'港股 · 腾讯控股'}).click()
+  await page.getByLabel('涨至').fill('105')
+  await page.getByLabel('关注原因').fill('研究备注')
+  await expect(page.getByText(/有 1 天符合条件/)).toBeVisible()
+  const start = page.getByRole('button',{name:'确认开启跟踪'})
+  await expect(start).toBeDisabled()
+  await page.getByLabel('我同意按上述设置').check()
+  await page.getByLabel('会话通知').selectOption('chat1')
+  await expect(start).toBeDisabled()
+  await expect(page.getByText(/群成员都能看到/)).toBeVisible()
+  expect(saves).toBe(0)
+  await page.getByLabel('我同意按上述设置').check()
+  await start.click()
+  await expect(page.getByText('00700 已开启跟踪')).toBeVisible()
+  await expect(page.locator('.watch-item')).toContainText('研究备注')
+  expect(saves).toBe(1)
+  expect(await page.evaluate(()=>document.querySelector('.skill-store')!.scrollWidth<=document.querySelector('.skill-store')!.clientWidth)).toBeTruthy()
+})

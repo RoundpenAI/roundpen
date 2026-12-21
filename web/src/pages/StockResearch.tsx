@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { IconSearch } from '@douyinfe/semi-icons'
 import { api } from '../api/client'
 import './stock-research.css'
+import { StockWatches } from './StockWatches'
 
 type Security = { name: string; code: string; market: string }
 type Day = { date: string; close: number; average?: number }
@@ -15,7 +16,7 @@ type Finance = {
   revenue?: number; profit?: number; revenueYOY?: number; profitYOY?: number; margin?: number
 }
 type News = { title: string; date: string; media: string; url: string }
-type Report = Security & { fetched: string; quote?: Quote; finance?: Finance; news?: News[] }
+export type Report = Security & { fetched: string; quote?: Quote; finance?: Finance; news?: News[] }
 type Result = { choices?: Security[]; report?: Report }
 
 const num = (n?: number) => n == null ? '—' : n.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 4 })
@@ -81,7 +82,7 @@ function snapshot(r: Report) {
   return lines.join('\n')
 }
 
-function StockReport({ report }: { report: Report }) {
+function StockReport({ report, children }: { report: Report; children?: ReactNode }) {
   const { quote: q, finance: f, news } = report
   return <div className="stock-results">
     <div className="stock-line"><h2>{report.name}</h2><small>{report.market} · {report.code}</small></div>
@@ -96,6 +97,7 @@ function StockReport({ report }: { report: Report }) {
       <p>{indicators(q)}</p>
       <small>{q.adjusted ? '前复权' : '原始'}日线，可能含盘中数据。均线按交易日计算，RSI 使用 Wilder 平滑。</small>
     </> : <p>行情暂缺，无法计算趋势指标。</p>}
+    {children}
     <div className="stock-line"><h3>最近财报</h3><small>{f && f.period + ' · ' + f.end}</small></div>
     {f ? <>
       <div className="stock-grid">
@@ -114,7 +116,7 @@ function StockReport({ report }: { report: Report }) {
   </div>
 }
 
-export function StockResearch({ onSnapshot }: { onSnapshot: (text: string) => void }) {
+export function StockResearch({ onSnapshot, watch, owned }: { watch?: boolean; owned: boolean; onSnapshot: (text: string) => void }) {
   const [input, setInput] = useState('')
   const [result, setResult] = useState<Result>()
   const [error, setError] = useState('')
@@ -137,6 +139,7 @@ export function StockResearch({ onSnapshot }: { onSnapshot: (text: string) => vo
       setError(e instanceof Error ? e.message : '查询失败，请稍后重试')
     } finally { setBusy(false) }
   }
+  const watches = watch && <StockWatches report={result?.report} owned={owned} select={code => void search(code)} />
   return <div className="stock-research" data-clarity-mask="true">
     <div className="stock-line"><h2>单股研究</h2><small>免费试做 · 不消耗模型额度</small></div>
     <form onSubmit={e => { e.preventDefault(); void search(input) }}>
@@ -150,6 +153,6 @@ export function StockResearch({ onSnapshot }: { onSnapshot: (text: string) => vo
     {error && <p role="alert">{error}</p>}
     {result?.choices && <div><p>请选择要分析的证券</p>{result.choices.map(v =>
       <button key={v.market+v.code} className="rp-link" onClick={() => void search(v.code)}>{v.name} · {v.market} {v.code}</button>)}</div>}
-    {result?.report && <StockReport report={result.report} />}
+    {result?.report ? <StockReport report={result.report}>{watches}</StockReport> : watches}
   </div>
 }

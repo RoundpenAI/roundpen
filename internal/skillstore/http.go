@@ -11,8 +11,10 @@ import (
 
 	"github.com/RoundpenAI/roundpen/internal/api/auth"
 	"github.com/RoundpenAI/roundpen/internal/httpx"
+	"github.com/RoundpenAI/roundpen/internal/imconnect"
 	"github.com/RoundpenAI/roundpen/internal/installid"
 	"github.com/RoundpenAI/roundpen/internal/stock"
+	"github.com/RoundpenAI/roundpen/internal/webpush"
 	"github.com/google/uuid"
 )
 
@@ -21,12 +23,25 @@ type Handler struct {
 	gateway *gateway
 	hub     *hub
 	stocks  *stock.Service
+	monitor *stock.Monitor
 }
 
-func Mount(ctx context.Context, mux *http.ServeMux, db *sql.DB, id *installid.Identity, root string) {
+func Mount(ctx context.Context, mux *http.ServeMux, db *sql.DB, id *installid.Identity, root string, push *webpush.Service, im *imconnect.Supervisor) {
 	h := &Handler{db: db, gateway: configuredGateway(id), hub: newHub(root)}
 	if os.Getenv("ROUNDPEN_STOCK_TRIAL") == "true" {
 		h.stocks = stock.New()
+		if os.Getenv("ROUNDPEN_STOCK_WATCH_TRIAL") == "true" {
+			h.monitor = &stock.Monitor{DB: db, Source: h.stocks, Push: push, IM: im, Owned: func(ctx context.Context) bool {
+				p := h.products(ctx, false).find("stock")
+				if p == nil || p.Preview || p.Retired && p.Amount == 0 {
+					return false
+				}
+				owned, err := h.owned(ctx, p)
+				return err == nil && owned
+			}}
+			h.monitor.Mount(mux)
+			go h.monitor.Run(ctx)
+		}
 	}
 	h.mount(mux)
 	if h.gateway != nil {
@@ -97,7 +112,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	if h.gateway != nil {
 		label = h.gateway.identity.PublicKeyHex()[:8]
 	}
-	httpx.WriteJSON(w, 200, map[string]any{"products": items, "version": c.version, "stockTrial": h.stocks != nil, "payments": h.gateway != nil && (h.hub == nil || c.version > 0), "device": label})
+	httpx.WriteJSON(w, 200, map[string]any{"products": items, "version": c.version, "stockTrial": h.stocks != nil, "stockWatch": h.monitor != nil, "payments": h.gateway != nil && (h.hub == nil || c.version > 0), "device": label})
 }
 
 func (h *Handler) draft(w http.ResponseWriter, r *http.Request) {

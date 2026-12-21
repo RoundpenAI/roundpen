@@ -53,7 +53,7 @@ async function handlePush(event) {
     icon: scopeUrl('icon-192.png'),
     badge: scopeUrl('icon-192.png'),
     data: { url: data.url || 'a', type: data.type || '' },
-    tag: data.type === 'permission' ? 'rp-permission' : 'rp-turn-done',
+    tag: data.type === 'stock' ? 'rp-stock' : data.type === 'permission' ? 'rp-permission' : 'rp-turn-done',
     renotify: true,
   }
   await self.registration.showNotification(title, opts)

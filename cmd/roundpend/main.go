@@ -462,7 +462,7 @@ func main() {
 	}
 	asstHandler.Mount(mux)
 	(&nasscene.Handler{Store: nasSceneStore}).Mount(mux)
-	skillstore.Mount(ctx, mux, db.SQL, installIdentity, cfg.DataRoot)
+	skillstore.Mount(ctx, mux, db.SQL, installIdentity, cfg.DataRoot, pushSvc, imSup)
 	(&download.Handler{Store: downloadStore}).Mount(mux)
 	if imSup != nil {
 		routineRunner.Notify = imSup.Notify

@@ -15,7 +15,7 @@ export type Pack = {
   skills: { title: string }[] | null
 }
 
-export type Store = { version?: number; stockTrial?: boolean; products: Pack[]; payments: boolean; device: string }
+export type Store = { version?: number; stockTrial?: boolean; stockWatch?: boolean; products: Pack[]; payments: boolean; device: string }
 export type Order = {
   number: string
   amount: number
