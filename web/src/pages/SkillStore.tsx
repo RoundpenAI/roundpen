@@ -167,6 +167,14 @@ function Details({ pack, store, reload }: { pack: Pack; store: Store; reload: ()
   return <>
     <Link className="rp-link" to="/store"><IconArrowLeft />专业技能商店</Link>
     <div className="pack-title"><Mark sku={pack.sku} /><div><h1>{pack.name}</h1><p>{pack.summary}</p></div></div>
+    {pack.sku === 'stock' && <div className="pack-invite">
+      <div>
+        <b>TickFlow 行情服务</b>
+        <small>通过邀请链接注册后，可在 TickFlow 官网免费申请 API Key。当前试做无需注册。</small>
+      </div>
+      <a className="rp-link" href="https://tickflow.org/auth/register?ref=P87YTB7R96"
+        target="_blank" rel="noopener noreferrer sponsored">免费注册 TickFlow <span aria-hidden>↗</span></a>
+    </div>}
     <div className={pack.owned ? "pack-detail available" : "pack-detail"}>
       <section>
         {research ? <StockResearch onSnapshot={setSnapshot} watch={store.stockWatch} owned={pack.owned} /> : <div className="pack-paper">

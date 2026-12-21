@@ -23,4 +23,4 @@ service_port          = 9527
 checkport             = true
 ctl_stop              = true
 disable_authorization_path = false
-changelog             = 2.6.12 股票研究新增条件回放。启用本机试验后，已购用户可设置到价、涨跌幅、均线和财报提醒，接收收盘复盘，并选择已绑定的会话通知。
+changelog             = 2.6.13 股票研究页新增 TickFlow 免费邀请注册入口，可在新标签页打开官网，保留当前研究内容。

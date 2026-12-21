@@ -34,6 +34,10 @@
 .skill-store strong { font-size: 17px; font-variant-numeric: tabular-nums; }
 .skill-store .pack-note { margin-top: 24px; font-size: 13px; }
 .pack-title { gap: 16px; margin: 28px 0; }
+.pack-invite { display:flex; align-items:center; flex-wrap:wrap; gap:10px 18px; margin-bottom:20px; padding:14px 18px; border-radius:12px; background:var(--inset); font-size:14px; }
+.pack-invite > div { flex:1 1 340px; }
+.pack-invite small { margin-top:4px; line-height:1.6; }
+.pack-invite a { color:var(--accent); background:var(--panel); }
 .pack-detail { display: grid; grid-template-columns: minmax(0,1.6fr) minmax(300px,1fr); align-items: start; gap: 24px; }
 .pack-panel { padding: 20px; }
 .pack-feature { color: var(--body); padding: 8px 0; }
