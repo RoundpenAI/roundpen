@@ -69,7 +69,7 @@ func (g *gateway) verify(data []byte, p *product, nonce string) (receipt, error)
 	}
 	switch o.State {
 	case "pending":
-		if o.Amount != p.Amount || o.CodeURL != "" && !strings.HasPrefix(o.CodeURL, "weixin://") {
+		if o.CodeURL != "" && !strings.HasPrefix(o.CodeURL, "weixin://") {
 			return receipt{}, errReceipt
 		}
 	case "paid", "refunded", "closed", "none":
@@ -107,28 +107,18 @@ func (h *Handler) sync(ctx context.Context, p *product, action string) (receipt,
 	g := h.gateway
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return receipt{}, err
-	}
-	n := hex.EncodeToString(b[:])
-	ts := strconv.FormatInt(time.Now().Unix(), 10)
-	amount := strconv.FormatInt(p.Amount, 10)
-	sku := "roundpen/" + p.SKU
-	req, err := http.NewRequestWithContext(ctx, "POST", g.base+"/v1/orders/"+sku+"/"+action, nil)
+	req, n, err := g.signedRequest(ctx, p, action, g.base+"/v1/orders/roundpen/"+p.SKU+"/"+action)
 	if err != nil {
 		return receipt{}, err
 	}
-	req.Header.Set("X-Device", g.identity.PublicKeyHex())
-	req.Header.Set("X-Time", ts)
-	req.Header.Set("X-Amount", amount)
-	req.Header.Set("X-Nonce", n)
-	req.Header.Set("X-Signature", g.identity.SignPurchase(action, sku, amount, ts, n))
 	resp, err := g.client.Do(req)
 	if err != nil {
 		return receipt{}, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == 409 || resp.StatusCode == 404 {
+		return receipt{}, errChanged
+	}
 	if resp.StatusCode != 200 {
 		return receipt{}, errReceipt
 	}
@@ -139,6 +129,9 @@ func (h *Handler) sync(ctx context.Context, p *product, action string) (receipt,
 	o, err := g.verify(data, p, n)
 	if err != nil {
 		return receipt{}, err
+	}
+	if action == "checkout" && o.State == "pending" && o.Amount != p.Amount {
+		return receipt{}, errChanged
 	}
 	if o.State == "paid" || o.State == "refunded" || o.State == "pending" || o.State == "closed" {
 		_, err = h.db.ExecContext(ctx, `INSERT INTO skill_pack_receipts(device,sku,receipt) VALUES ($1,$2,$3)
@@ -152,8 +145,9 @@ func (h *Handler) reconcile(ctx context.Context) {
 	ticker := time.NewTicker(5 * time.Minute)
 	defer ticker.Stop()
 	for {
-		for i := range catalog {
-			p := &catalog[i]
+		items := h.products(ctx, false).items
+		for i := range items {
+			p := &items[i]
 			if p.Preview || p.Amount == 0 {
 				continue
 			}
@@ -173,4 +167,25 @@ func (h *Handler) reconcile(ctx context.Context) {
 		case <-ticker.C:
 		}
 	}
+}
+
+func (g *gateway) signedRequest(ctx context.Context, p *product, action, endpoint string) (*http.Request, string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return nil, "", err
+	}
+	n := hex.EncodeToString(b[:])
+	ts := strconv.FormatInt(time.Now().Unix(), 10)
+	amount := strconv.FormatInt(p.Amount, 10)
+	sku := "roundpen/" + p.SKU
+	req, err := http.NewRequestWithContext(ctx, "POST", endpoint, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	req.Header.Set("X-Device", g.identity.PublicKeyHex())
+	req.Header.Set("X-Time", ts)
+	req.Header.Set("X-Amount", amount)
+	req.Header.Set("X-Nonce", n)
+	req.Header.Set("X-Signature", g.identity.SignPurchase(action, sku, amount, ts, n))
+	return req, n, nil
 }

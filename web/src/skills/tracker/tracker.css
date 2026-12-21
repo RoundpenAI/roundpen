@@ -1,0 +1,27 @@
+.tracker { font-size:14px; color:var(--ink); line-height:1.6; overflow-wrap:anywhere; container-type:inline-size; }
+.tracker > section, .tracker > details { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:16px; margin-bottom:16px; min-width:0; }
+.tracker .tr-line { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin:8px 0; }
+.tracker .tr-line > :first-child { margin-right:auto; }
+.tracker .tr-line > span { background:var(--inset); color:var(--body); border-radius:6px; padding:2px 8px; font-size:12px; }
+.tracker .tr-line > strong { font-size:14px; }
+.tracker label, .tracker summary { display:block; margin:8px 0; }
+.tracker summary { display:list-item; cursor:pointer; font-weight:600; }
+.tracker > details > summary { font-size:16px; }
+.tracker a, .tracker .tr-file { color:var(--accent); text-decoration:none; cursor:pointer; }
+.tracker a:hover, .tracker .tr-file:hover { text-decoration:underline; }
+.tracker .tr-file { position:relative; padding:4px; margin:0; }
+.tracker .tr-file input { position:absolute; inset:0; width:100%; opacity:0; cursor:pointer; }
+.tracker .tr-file:focus-within { outline:2px solid var(--accent); }
+.tracker input:not([type=checkbox],[type=file]), .tracker select, .tracker textarea { display:block; color:inherit; background:var(--canvas); min-width:0; width:100%; box-sizing:border-box; border:1px solid var(--outline); border-radius:8px; padding:9px; font:inherit; font-size:16px; }
+.tracker input[type=search] { flex:1 1 190px; }
+.tracker .tr-edit { padding:12px; border-radius:10px; background:var(--inset); }
+.tracker article { padding:10px 0; border-top:1px solid var(--line); }
+.tracker article p { margin:0; }
+.tracker .tr-scroll { max-height:420px; overflow:auto; }
+.tracker [aria-pressed=true] { color:var(--ok); }
+.tracker [role=alert] { color:var(--bad); }
+@container (max-width:380px) {
+ .tracker > section, .tracker > details { padding:12px; }
+ .tracker form.tr-line button { width:100%; }
+ .tracker .tr-line { gap:5px; }
+}

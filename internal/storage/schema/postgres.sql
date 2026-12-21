@@ -1273,3 +1273,42 @@ CREATE TABLE IF NOT EXISTS skill_pack_receipts (
   updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (device,sku)
 );
+
+-- A device can share its license, never its users' watchlists or alert history.
+CREATE TABLE IF NOT EXISTS stock_watches (
+    user_id text NOT NULL REFERENCES users(username) ON DELETE CASCADE,
+    code text NOT NULL,
+    version uuid NOT NULL DEFAULT gen_random_uuid(),
+    paused boolean NOT NULL DEFAULT false,
+    config jsonb NOT NULL,
+    snapshot jsonb NOT NULL,
+    PRIMARY KEY (user_id, code)
+);
+
+-- Only NAS-side adapters may decrypt personal credentials.
+CREATE TABLE IF NOT EXISTS skill_credentials (
+    user_id text NOT NULL REFERENCES users(username) ON DELETE CASCADE,
+    sku text NOT NULL,
+    provider text NOT NULL,
+    sealed text NOT NULL CHECK (sealed LIKE 'enc:v1:%'),
+    revision uuid NOT NULL DEFAULT gen_random_uuid(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY(user_id,sku,provider)
+);
+
+-- Each row belongs to one NAS member and one registered skill.
+CREATE TABLE IF NOT EXISTS skill_tracking (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    sku text NOT NULL,
+    user_id text NOT NULL REFERENCES users(username) ON DELETE CASCADE,
+    version uuid NOT NULL DEFAULT gen_random_uuid(),
+    active boolean NOT NULL DEFAULT true,
+    next_check timestamptz NOT NULL,
+    sealed text NOT NULL CHECK (sealed LIKE 'enc:v1:%')
+);
+CREATE INDEX IF NOT EXISTS skill_tracking_due ON skill_tracking(sku,next_check) WHERE active;
+CREATE INDEX IF NOT EXISTS skill_tracking_owner ON skill_tracking(user_id,sku);
+
+-- One daily digest per member, independent of their other tracking rules.
+CREATE UNIQUE INDEX IF NOT EXISTS skill_tracking_yats_member
+    ON skill_tracking(user_id) WHERE sku='yatslist';

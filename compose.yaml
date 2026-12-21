@@ -50,6 +50,9 @@ services:
       ROUNDPEN_BROWSER_IMAGE: "${ROUNDPEN_BROWSER_IMAGE:-ghcr.io/browserless/chrome:v2.56.7}"
       # Optional: comma templates for ghcr pull fallbacks; "none" disables built-ins.
       ROUNDPEN_IMAGE_MIRRORS: "${ROUNDPEN_IMAGE_MIRRORS:-}"
+      ROUNDPEN_SKILL_HUB_URL: "${ROUNDPEN_SKILL_HUB_URL:-}"
+      ROUNDPEN_STOCK_WATCH_TRIAL: "${ROUNDPEN_STOCK_WATCH_TRIAL:-false}"
+      ROUNDPEN_STOCK_TRIAL: "${ROUNDPEN_STOCK_TRIAL:-false}"
       ROUNDPEN_PAY_GATEWAY_URL: "${ROUNDPEN_PAY_GATEWAY_URL:-}"
       ROUNDPEN_PAY_PUBLIC_KEY: "${ROUNDPEN_PAY_PUBLIC_KEY:-}"
       ROUNDPEN_DATA_ROOT: /data

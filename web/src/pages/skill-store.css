@@ -10,6 +10,7 @@
 .pack-heading, .pack-title, .pack-row, .pack-filters, .pack-buttons, .pack-offer, .pack-search,
 .pack-feature, .pack-qr { display: flex; align-items: center; gap: 10px; }
 .pack-heading, .pack-row { justify-content: space-between; }
+.pack-heading-title { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; }
 .pack-filters, .pack-buttons, .pack-heading { flex-wrap: wrap; }
 .pack-search, .skill-store textarea { border: 1px solid var(--outline); color: var(--ink); background: var(--panel); border-radius: 9px; padding: 10px 12px; }
 .pack-search:focus-within, .skill-store textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -22,9 +23,6 @@
 .pack-card { color: inherit; padding: 20px; text-decoration: none; display: flex; flex-direction: column; }
 .pack-card:hover, .pack-card:focus-visible { border-color: var(--accent); }
 .pack-mark { background: var(--accent-bg); color: var(--accent); width: 48px; height: 48px; border-radius: 12px; display: grid; place-items: center; flex: none; }
-.pack-mark:is([data-sku=stock],[data-sku=insurance]) { color: var(--ok); background: color-mix(in srgb, currentColor 11%,var(--panel)); }
-.pack-mark:is([data-sku=bid],[data-sku=office]) { color: var(--semi-color-primary); background: var(--semi-color-primary-light-default); }
-.pack-mark:is([data-sku=sales],[data-sku=video]) { color: var(--semi-color-tertiary); background: var(--inset); }
 .pack-kind { color: var(--muted); font-size: 12px; border-radius: 5px; padding: 3px 7px; background: var(--inset); white-space: nowrap; }
 .pack-card h2 { margin-top: 17px; }
 .pack-card p { flex: 1; padding-bottom: 21px; }
@@ -57,6 +55,8 @@
   .pack-title { margin: 16px 0; }
   .pack-search { width: 100%; }
   .pack-heading { gap: 16px; }
+  .pack-heading-title { justify-content: space-between; gap: 8px; }
+  .pack-heading-title h1 { font-size: 22px; }
   .pack-filters { margin: 14px 0; gap: 2px; }
   .pack-filters .rp-link { padding: 7px 10px; }
   .skill-store textarea, .pack-search input { font-size: 16px; }
