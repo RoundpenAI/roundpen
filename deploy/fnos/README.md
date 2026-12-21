@@ -1,6 +1,6 @@
 # Roundpen on 飞牛 fnOS
 
-应用中心展示名是 **AI助手**（`display_name`）；包名 / 数据目录仍是 `roundpen`，升级路径不变。
+应用中心展示名是 **AI助手 · 盯盘与办公**（`display_name`）；包名 / 数据目录仍是 `roundpen`，升级路径不变。
 
 把 Roundpen 打成 fnOS 应用（`.fpk`）：宿主机跑 `roundpend`，包里带 [pg0](https://github.com/vectorize-io/pg0) 起本地 Postgres（含 pgvector）。Agent / Browser 用宿主 Docker（挂 `/var/run/docker.sock`）。安装与启动时会在后台预拉 `ROUNDPEN_BROWSER_IMAGE` / `ROUNDPEN_AGENT_IMAGE`（默认 browserless/chrome 与 code-agent），避免装完立刻 `browser_navigate` 时才开始下多 GB 镜像；进度见 `var/warm-images.log`。
 
