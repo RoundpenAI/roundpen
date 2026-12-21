@@ -1308,3 +1308,7 @@ CREATE TABLE IF NOT EXISTS skill_tracking (
 );
 CREATE INDEX IF NOT EXISTS skill_tracking_due ON skill_tracking(sku,next_check) WHERE active;
 CREATE INDEX IF NOT EXISTS skill_tracking_owner ON skill_tracking(user_id,sku);
+
+-- One daily digest per member, independent of their other tracking rules.
+CREATE UNIQUE INDEX IF NOT EXISTS skill_tracking_yats_member
+    ON skill_tracking(user_id) WHERE sku='yatslist';

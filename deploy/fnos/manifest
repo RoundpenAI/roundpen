@@ -23,4 +23,4 @@ service_port          = 9527
 checkport             = true
 ctl_stop              = true
 disable_authorization_path = false
-changelog             = 2.6.15 投标、自媒体、企业办公、保险和展会销售新增公开信息查询与本地资料核对。解锁后可跟踪关键词和关键日期，选用已绑定会话或浏览器接收提醒。
+changelog             = 2.6.16 新增 Yat’s List 活动雷达。免费查深港活动与全球黑客松，9.9 元整机买断后可按账号开启每日 09:00 提醒，优先查看临近截止的报名。

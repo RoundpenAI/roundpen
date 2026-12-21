@@ -2,13 +2,14 @@ import type { ComponentType } from 'react'
 import type { Pack } from '../api/skillStore'
 import { tracker } from './tracker'
 import { stock } from './stock'
+import { yatslist } from './yatslist'
 
 export type PanelProps = { pack: Pack; onSnapshot: (text:string)=>void }
 type Extension = {
   icon?:string; notice:string; feature:(features:string[],sku:string)=>string
   Panel: ComponentType<PanelProps>
 }
-const panels = new Map<string,Extension>([['stock',stock],['tracker',tracker]])
+const panels = new Map<string,Extension>([['stock',stock],['tracker',tracker],['yatslist',yatslist]])
 export const panelFor = (pack:Pack) => panels.get(pack.runtime?.panel ?? '')
 const art: Record<string, string> = {
   bid: 'M20 3H6v26h20V9l-6-6v7h6 M11 15h10 M11 21l3 3 6-6',

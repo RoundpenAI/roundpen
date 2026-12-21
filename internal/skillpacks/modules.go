@@ -4,10 +4,11 @@ package skillpacks
 
 import (
 	"github.com/RoundpenAI/roundpen/internal/skillpacks/tracker"
+	"github.com/RoundpenAI/roundpen/internal/skillpacks/yatslist"
 	"github.com/RoundpenAI/roundpen/internal/skillruntime"
 	"github.com/RoundpenAI/roundpen/internal/stock"
 )
 
 func Builtins() []skillruntime.Module {
-	return append(tracker.Modules(), stock.Module())
+	return append(tracker.Modules(), stock.Module(), yatslist.Module())
 }

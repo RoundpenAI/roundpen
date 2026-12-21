@@ -1,0 +1,21 @@
+.yat { box-sizing:border-box; overflow-wrap:anywhere; font-size:14px; line-height:1.6; background:var(--panel); padding:16px; border:1px solid var(--line); border-radius:14px; margin:0 0 18px; }
+.yat-flex { display:flex; align-items:center; gap:4px 10px; flex-wrap:wrap; margin:6px 0; }
+.yat-flex > :first-child { margin-right:auto; }
+.yat h3 { font-size:16px; margin:6px 0; }
+.yat article { border-top:1px solid var(--line); padding:12px 0; }
+.yat article span,.yat-sub span { padding:2px 8px; background:var(--inset); font-size:12px; border-radius:6px; }
+.yat a { color:var(--accent); text-decoration:none; }
+.yat h3 a { color:var(--ink); }
+.yat a:hover { text-decoration:underline; }
+.yat p { margin:4px 0 8px; }
+.yat .yat-soon { color:var(--accent); font-weight:600; }
+.yat input[type=search],.yat select { background:var(--canvas); border:1px solid var(--outline); border-radius:8px; color:inherit; font-size:16px; width:100%; box-sizing:border-box; min-width:0; padding:9px; }
+.yat [aria-pressed=true],.yat-prefs { color:var(--accent); background:var(--inset); }
+.yat-prefs { padding:10px 14px; border-radius:9px; margin:14px 0; }
+.yat-prefs summary { font-weight:600; cursor:pointer; }
+.yat-sub { color:var(--body); }
+.yat fieldset { border:0; padding:0; margin:10px 0; min-width:0; }
+.yat label { display:block; margin:7px 0; }
+.yat input[type=checkbox] { margin-right:6px; }
+.yat-lines summary { cursor:pointer; color:var(--accent); margin-top:8px; }
+.yat-lines textarea { width:100%; font:inherit; background:var(--canvas); color:var(--ink); border:1px solid var(--outline); border-radius:8px; }
