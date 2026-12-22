@@ -23,6 +23,8 @@ type GitResult struct {
 }
 
 type Run struct {
+	ReviewOf        string `json:"reviewOf,omitempty"`
+	UseRules        bool   `json:"useRules,omitempty"`
 	ProjectKey      string `json:"projectKey,omitempty"`
 	ProjectName     string `json:"projectName,omitempty"`
 	ProjectDetached bool   `json:"projectDetached,omitempty"`
@@ -67,7 +69,8 @@ func lockWorkspace(ctx context.Context, tx *sql.Tx, sess *Session, repo string) 
 	var busy bool
 	if err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT FROM agent_runs r JOIN agent_sessions s ON s.id=r.session_id
  WHERE s.user_id=$1 AND r.status IN ('running','approval')
- AND (r.session_id=$2 OR r.repository<>'' OR $3<>''))`, owner, sess.ID, repo).Scan(&busy); err != nil {
+ AND (r.session_id=$2 OR ((r.repository<>'' OR $3<>'') AND NOT (
+   r.repository<>$3 AND r.repository ~ '^worktrees/rp-[a-f0-9]{32}$' AND $3 ~ '^worktrees/rp-[a-f0-9]{32}$'))))`, owner, sess.ID, repo).Scan(&busy); err != nil {
 		return err
 	}
 	if busy {
@@ -170,8 +173,8 @@ func (s *Store) BeginRun(ctx context.Context, sess *Session, prompt, repo, retry
 	// Publish the display text atomically with the expanded prompt. A session
 	// reloading during startup must never briefly show the skill instructions.
 	if err = tx.QueryRowContext(ctx, `INSERT INTO agent_messages (id,session_id,role,content,meta,created_at,run_id)
- VALUES ($1,$2,'user',$3,$4,$5,$1) RETURNING COALESCE(meta->>'display',''),COALESCE(meta->>'executor','')`,
-		run.ID, sess.ID, prompt, raw, run.StartedAt).Scan(&run.Display, &run.Executor); err != nil {
+ VALUES ($1,$2,'user',$3,$4,$5,$1) RETURNING COALESCE(meta->>'display',''),COALESCE(meta->>'executor',''),coalesce(meta->>'reviewOf',''),coalesce(meta->>'useRules','')='true'`,
+		run.ID, sess.ID, prompt, raw, run.StartedAt).Scan(&run.Display, &run.Executor, &run.ReviewOf, &run.UseRules); err != nil {
 		return nil, err
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE agent_sessions SET updated_at=$2 WHERE id=$1`, sess.ID, run.StartedAt); err != nil {
@@ -189,6 +192,18 @@ func (s *Store) Approval(ctx context.Context, id string, waiting bool) error {
 	return err
 }
 
+// Supersede only a nonzero exit followed by the same successful invocation.
+// Keep denied, interrupted and ambiguous results visible.
+const unresolvedStep = ` (t.meta->>'status' IN ('failed','error','pending','in_progress','running')
+ OR (split_part(t.meta->>'title',' · ',1)='Bash' AND t.meta->'output'->>'exitCode'<>'0'))
+ AND NOT (coalesce(split_part(t.meta->>'title',' · ',1)='Bash'
+ AND t.meta->'output'->>'exitCode' ~ '^[1-9][0-9]*$'
+ AND length(t.meta->'input'->>'command')>0,false)
+ AND EXISTS (SELECT FROM agent_messages ok WHERE ok.run_id=t.run_id AND ok.role='tool'
+ AND ok.created_at>t.created_at AND split_part(ok.meta->>'title',' · ',1)='Bash'
+ AND ok.meta->>'status'='completed' AND ok.meta->'output'->>'exitCode'='0'
+ AND ok.meta->'input'=t.meta->'input')) `
+
 func (s *Store) FinishRun(ctx context.Context, id, status string, git GitResult, patch []byte) (string, error) {
 	raw, err := json.Marshal(git)
 	if err != nil {
@@ -197,10 +212,9 @@ func (s *Store) FinishRun(ctx context.Context, id, status string, git GitResult,
 	var actual string
 	err = s.DB.QueryRowContext(ctx, `UPDATE agent_runs SET
  status=CASE WHEN $2='finished' AND EXISTS (
-   SELECT FROM agent_messages WHERE run_id=$1 AND role='tool'
-   AND created_at >= (SELECT max(created_at) FROM agent_messages WHERE run_id=$1 AND role='user' AND (id=$1 OR meta->>'type'='follow_up'))
-   AND (meta->>'status' IN ('failed','error','pending','in_progress')
-     OR (meta->>'title'='Bash' AND meta->'output'->>'exitCode'<>'0'))
+   SELECT FROM agent_messages t WHERE t.run_id=$1 AND t.role='tool'
+   AND t.created_at >= (SELECT max(created_at) FROM agent_messages WHERE run_id=$1 AND role='user' AND (id=$1 OR meta->>'type'='follow_up'))
+   AND `+unresolvedStep+`
  ) THEN 'review' ELSE $2 END,git=$3,patch=$4,finished_at=now()
  WHERE id=$1 AND status IN ('running','approval') RETURNING status`, id, status, raw, patch).Scan(&actual)
 	return actual, err
@@ -254,8 +268,7 @@ const reviewReasonSQL = `CASE WHEN r.status='review' THEN coalesce((
  ), step AS (
    SELECT t.meta FROM agent_messages t,turn
    WHERE t.run_id=r.id AND t.role='tool' AND t.created_at>=turn.start_at
-     AND (t.meta->>'status' IN ('failed','error','pending','in_progress','running')
-       OR (t.meta->>'title'='Bash' AND t.meta->'output'->>'exitCode'<>'0'))
+     AND ` + unresolvedStep + `
    ORDER BY t.created_at DESC,t.id DESC LIMIT 1
  )
  SELECT CASE
@@ -275,7 +288,7 @@ const reviewReasonSQL = `CASE WHEN r.status='review' THEN coalesce((
  ) d ON true
 ), 'answerIncomplete') ELSE '' END`
 
-const runQuery = `SELECT r.id,r.session_id,COALESCE(s.assistant_id,''),COALESCE(a.name,''),r.ordinal,m.content,COALESCE(m.meta->>'display',''),COALESCE(m.meta->>'executor',''),
+const runQuery = `SELECT r.id,r.session_id,COALESCE(s.assistant_id,''),COALESCE(a.name,''),r.ordinal,m.content,COALESCE(m.meta->>'display',''),COALESCE(m.meta->>'executor',''),coalesce(m.meta->>'reviewOf',''),coalesce(m.meta->>'useRules','')='true',
  r.status,COALESCE(r.retry_of,''),r.repository,r.git,COALESCE(octet_length(r.patch),0),r.started_at,r.finished_at,
  coalesce(parent.key,p.key,''),coalesce(parent.name,p.name,''),r.project_detached, ` + reviewReasonSQL + `
  FROM agent_runs r JOIN agent_sessions s ON s.id=r.session_id
@@ -287,7 +300,7 @@ const runQuery = `SELECT r.id,r.session_id,COALESCE(s.assistant_id,''),COALESCE(
 func scanRun(row interface{ Scan(...any) error }) (*Run, error) {
 	var r Run
 	var raw []byte
-	if err := row.Scan(&r.ID, &r.SessionID, &r.AssistantID, &r.AssistantName, &r.Number, &r.Prompt, &r.Display, &r.Executor, &r.Status, &r.RetryOf, &r.Repository, &raw, &r.PatchBytes, &r.StartedAt, &r.FinishedAt, &r.ProjectKey, &r.ProjectName, &r.ProjectDetached, &r.ReviewReason); err != nil {
+	if err := row.Scan(&r.ID, &r.SessionID, &r.AssistantID, &r.AssistantName, &r.Number, &r.Prompt, &r.Display, &r.Executor, &r.ReviewOf, &r.UseRules, &r.Status, &r.RetryOf, &r.Repository, &raw, &r.PatchBytes, &r.StartedAt, &r.FinishedAt, &r.ProjectKey, &r.ProjectName, &r.ProjectDetached, &r.ReviewReason); err != nil {
 		return nil, err
 	}
 	return &r, json.Unmarshal(raw, &r.Git)

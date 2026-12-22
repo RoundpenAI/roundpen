@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	acp "github.com/coder/acp-go-sdk"
+	"github.com/google/uuid"
 
 	"github.com/RoundpenAI/roundpen/internal/acp/manager"
 	"github.com/RoundpenAI/roundpen/internal/acp/opencode"
@@ -30,11 +31,15 @@ func (r *runner) setActiveRun(run *agentsession.Run) {
 		r.openCodeCtx, r.openCodeCancel = nil, nil
 	}
 	if run == nil {
+		r.reviewOf = ""
+		r.useRules = false
 		r.runID = ""
 		r.runRepo = ""
 		r.runExecutor = ""
 		return
 	}
+	r.reviewOf = run.ReviewOf
+	r.useRules = run.UseRules
 	r.runExecutor = run.Executor
 	if run.Executor != "" && !opencode.IsSystem(run.Executor) {
 		r.openCodeCtx, r.openCodeCancel = context.WithTimeout(r.ctx, turnTimeout)
@@ -99,7 +104,7 @@ func (r *runner) beginTrackedRun(ctx context.Context, text, repo, retryOf string
 		}
 		text, repo = prev.Prompt, prev.Repository
 		// The persisted Run controls retry routing, including requests from older clients.
-		retryMeta := map[string]string{"type": "user"}
+		retryMeta := map[string]any{"type": "user", "reviewOf": prev.ReviewOf}
 		if prev.Display != "" {
 			retryMeta["display"] = prev.Display
 		}
@@ -128,6 +133,8 @@ func (r *runner) beginTrackedRun(ctx context.Context, text, repo, retryOf string
 			"number":     run.Number,
 			"text":       visible,
 			"repository": run.Repository,
+			"reviewOf":   run.ReviewOf,
+			"useRules":   run.UseRules,
 			"executor":   run.Executor,
 			"startedAt":  run.StartedAt,
 			"retryOf":    run.RetryOf,
@@ -147,7 +154,7 @@ func (r *runner) markRunApproval(waiting bool) {
 func (r *runner) finishTrackedRun(ctx context.Context, status, stopReason string) {
 	r.mu.Lock()
 	runID := r.runID
-	repo := r.runRepo
+	repo, review := r.runRepo, r.reviewOf != ""
 	r.mu.Unlock()
 	if runID == "" || r.handler == nil || r.handler.Store == nil {
 		if stopReason != "" {
@@ -157,7 +164,7 @@ func (r *runner) finishTrackedRun(ctx context.Context, status, stopReason string
 	}
 	var git agentsession.GitResult
 	var patch []byte
-	if repo != "" && r.handler.RunGit != nil {
+	if !review && repo != "" && r.handler.RunGit != nil {
 		run := &agentsession.Run{ID: runID, SessionID: r.session.ID, Repository: repo}
 		// Reload git snapshot fields from DB when present.
 		if stored, err := r.handler.Store.GetRun(ctx, r.session.UserID, runID); err == nil && stored != nil {
@@ -254,4 +261,54 @@ func (r *runner) promptOpenCode(ctx context.Context, runID, repo, text, executor
 		}
 	}
 	return r.acp.PromptOpenCode(ctx, r.rt, manager.OpenCodeTurn{Owner: owner, ID: runID, Cwd: cwd, Text: text, Executor: executor, Accounts: r.handler.OpenCode, Event: r.onEvent, Ask: ask, Job: job})
+}
+
+// direct never reinterprets a late steer as a new prompt. Only the explicitly
+// queued path creates another Run, inheriting the selected checkout and model.
+func (r *runner) direct(expected, text string, queue bool) bool {
+	text = strings.TrimSpace(text)
+	if expected == "" || text == "" || len(text) > 32768 {
+		return false
+	}
+	r.mu.Lock()
+	if !r.busy || r.runID != expected || r.clearPending || r.reviewOf != "" || r.openCodeCtx != nil || len(r.perms) > 0 {
+		r.mu.Unlock()
+		return false
+	}
+	if queue {
+		if len(r.pending) >= 8 {
+			r.mu.Unlock()
+			return false
+		}
+		r.pending = append(r.pending, pendingItem{ID: "q-" + uuid.NewString(), Repository: r.runRepo, Text: text, Meta: map[string]any{"type": "user", "executor": r.runExecutor}})
+		snap := r.queueFrameLocked()
+		r.mu.Unlock()
+		r.broadcast(snap)
+		return true
+	}
+	if r.rt.Steer(text) != nil {
+		r.mu.Unlock()
+		return false
+	}
+	msg, err := r.handler.Store.AddRunMessage(r.ctx, r.session.ID, expected, agentsession.RoleUser, text, map[string]string{"type": "steer", "executor": r.runExecutor})
+	r.answerStart = r.reply.Len()
+	r.mu.Unlock()
+	if err != nil {
+		r.broadcast(streamOut{Type: "error", Message: "补充已送达，未能保存到历史记录", RunID: expected})
+		return true
+	}
+	r.broadcast(streamOut{Type: "event", RunID: expected, Event: map[string]any{"type": "steer", "id": msg.ID, "text": text}})
+	return true
+}
+
+func (r *runner) reviewPrompt(ctx context.Context, id, repo, request string) (string, error) {
+	source, err := r.handler.Store.GetRun(ctx, r.session.UserID, id)
+	if err != nil || source == nil || source.SessionID != r.session.ID || source.Repository != repo || repo == "" || source.Git.Issue != "" || source.PatchBytes == 0 || source.PatchBytes > 96<<10 || source.Status != "finished" && source.Status != "review" {
+		return "", errors.New("需要同一会话内已完成的 Git Run，差异上限为 96 KiB")
+	}
+	patch, err := r.handler.Store.Patch(ctx, r.session.UserID, id)
+	if err != nil || len(patch) != source.PatchBytes {
+		return "", errors.New("无法读取已保存的 Git 差异")
+	}
+	return request + "\nBase: " + source.Git.Base + "\nSaved patch:\n" + string(patch), nil
 }

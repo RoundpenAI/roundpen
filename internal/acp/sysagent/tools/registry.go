@@ -32,7 +32,10 @@ type Tool struct {
 	Description string
 	Parameters  map[string]any // JSON Schema object
 	Mutating    bool
-	Call        func(ctx context.Context, actor Actor, args json.RawMessage) (string, error)
+	// ApprovalGuard captures the target versions before asking the user,
+	// returning a check to run immediately before an approved call.
+	ApprovalGuard func(context.Context, Actor, json.RawMessage) (func(context.Context) error, error)
+	Call          func(ctx context.Context, actor Actor, args json.RawMessage) (string, error)
 }
 
 // Registry holds tools by name.

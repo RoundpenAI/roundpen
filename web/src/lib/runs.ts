@@ -3,6 +3,7 @@ import type { useT } from '../i18n'
 import { classifyTool, toolExitCode, toolFailed, type ToolBucket } from './toolStats.ts'
 
 export const approvalLabels = {
+  allow_run_command: 'coding.allowRun',
   allow: 'run.allow', allow_once: 'run.allow', allow_tool: 'run.allow_tool', allow_all: 'run.allow_all',
   reject: 'run.reject', reject_tool: 'run.reject_tool',
 } as const
@@ -13,7 +14,7 @@ export function runSessionUrl(run: StoredRun) {
   return `/a/${run.assistantId}/s/${run.sessionId}?run=${run.number}&record=${run.id}`
 }
 
-type FileOperation = {
+export type FileOperation = {
   id: string
   before?: string
   after?: string
@@ -22,6 +23,10 @@ type FileOperation = {
 }
 
 export type RunCommand = {
+  started: string
+  job?: string
+  stale?: boolean
+  recovered?: boolean
   id: string
   command: string
   workdir?: string
@@ -32,6 +37,9 @@ export type RunCommand = {
 }
 
 export type Run = {
+  plan: { content: string; status: string }[]
+  steers: string[]
+  rules?: string
   number: number
   request: AgentMessage
   followUps: { request: AgentMessage; priorReply?: string; priorError?: string }[]
@@ -93,7 +101,40 @@ function reviewIssue(step: AgentMessage | undefined, decisions: AgentMessage[]):
   return { reason, target: (useDecision && decision?.id) || step.id, step: step.id }
 }
 
-function addTool(run: Run, message: AgentMessage) {
+// Match FinishRun's exact-input recovery rule, including cwd and flags.
+function recoveredSteps(messages: AgentMessage[]) {
+  const ok = new Set<string>()
+  const recovered = new Set<AgentMessage>()
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]
+    if (m.role === 'user' && m.meta?.type !== 'steer') ok.clear()
+    if (m.role !== 'tool' || m.meta?.title?.split(' · ')[0] !== 'Bash') continue
+    const input = record(m.meta.input)
+    if (!text(input.command)) continue
+    const key = JSON.stringify(Object.entries(input).sort(([a], [b]) => a.localeCompare(b)))
+    const exit = toolExitCode(m.meta.output)
+    if (exit === 0 && m.meta.status === 'completed') ok.add(key)
+    if (exit != null && exit > 0 && ok.has(key)) recovered.add(m)
+  }
+  return recovered
+}
+
+export function editSnippets(raw: unknown) {
+  const input = record(raw)
+  return (Array.isArray(input.edits) ? input.edits : [input]).flatMap(value => {
+    const entry = record(value)
+    const path = text(entry.file_path ?? entry.path ?? entry.filePath ?? entry.file)?.replace(/^(?:\/workspace\/|\.\/)+/, '')
+    if (!path) return []
+    return [{
+      path, before: text(entry.old_string ?? entry.oldString ?? entry.old_str ?? entry.oldText),
+      after: text(entry.new_string ?? entry.newString ?? entry.new_str ?? entry.newText),
+      content: text(entry.content ?? entry.contents ?? entry.patch ?? entry.diff ?? entry.unified_diff),
+      replaceAll: entry.replace_all === true,
+    }]
+  })
+}
+
+function addTool(run: Run, message: AgentMessage, recovered: boolean) {
   const { id, meta } = message
   const call = {
     ...meta, title: meta?.title ?? '', status: meta?.status ?? '',
@@ -103,36 +144,49 @@ function addTool(run: Run, message: AgentMessage) {
   const failed = toolFailed(call)
   const pending = ['pending', 'in_progress', 'running'].includes(call.status)
   if (pending) run.pending = kind
-  if (failed) run.failures++
+  if (failed && !recovered) run.failures++
   const input = record(call.input)
+  const out = record(call.output)
+  if (call.title === 'UpdatePlan' && call.status === 'completed' && Array.isArray(input.steps)) {
+    run.plan = input.steps.map(record).map(s => ({content: text(s.content) ?? '', status: text(s.status) ?? ''}))
+    return false
+  }
+  if (call.title === 'BashOutput' && text(input.bash_id)) {
+    const start = run.commands.findLast(c => c.job === input.bash_id)
+    if (start) {
+      start.output = (start.output + (text(out.output) ?? '')).slice(-32768)
+      start.exitCode = toolExitCode(out)
+      start.pending = out.status === 'running'
+      start.failed = failed || Boolean(start.exitCode)
+    }
+  }
   if (kind === 'command') {
-    const out = record(call.output)
     run.commands.push({
-      id,
+      id, started: message.createdAt, recovered,
+      job: input.run_in_background ? text(out.id) : undefined,
       command: text(input.command) ?? text(input.cmd) ?? call.title,
       workdir: text(input.workdir),
       exitCode: toolExitCode(call.output),
-      pending,
+      pending: pending || out.status === 'running',
       failed,
       output: [text(out.stdout), text(out.stderr)].filter(Boolean).join('\n') || text(call.output) || '',
     })
-    return failed || pending
+    return (failed && !recovered) || pending
   }
-  // Record a tool once. Only confirmed edits with a path count as file writes.
-  const path = text(input.file_path ?? input.path ?? input.filePath ?? input.file)?.replace(/^(?:\/workspace\/|\.\/)+/, '')
-  if (kind !== 'edit' || call.status !== 'completed' || failed || !path) {
+  const changes = meta?.changes?.filter(c => c.after != null).map(c => ({
+    path: c.path.replace(/^\/workspace\//, ''), before: c.before, after: c.after, replaceAll: false,
+  }))
+  const edits = changes?.length ? changes : editSnippets(input)
+  if ((kind !== 'edit' && !changes?.length) || call.status !== 'completed' || failed || !edits.length) {
     run.otherTools.push({ message, kind, failed })
     return failed || pending
   }
-  const changes = run.files.get(path) ?? []
-  changes.push({
-    id,
-    before: text(input.old_string ?? input.oldString ?? input.old_str ?? input.oldText),
-    after: text(input.new_string ?? input.newString ?? input.new_str ?? input.newText),
-    content: text(input.content ?? input.contents ?? input.patch ?? input.diff ?? input.unified_diff),
-    replaceAll: input.replace_all === true,
+  for (const cmd of run.commands) cmd.stale = true
+  edits.forEach(({ path, ...change }, i) => {
+    const rows = run.files.get(path) ?? []
+    rows.push({ id: id + '-' + i, ...change })
+    run.files.set(path, rows)
   })
-  run.files.set(path, changes)
 }
 
 function moveReplyToUpdates(run: Run) {
@@ -144,6 +198,7 @@ function moveReplyToUpdates(run: Run) {
  * arbitrary event content, even if an adapter labels it as an assistant row. */
 export function collectRuns(messages: AgentMessage[], live?: 'queued' | 'running' | 'approval'): Run[] {
   const runs: Run[] = []
+  const recovered = recoveredSteps(messages)
   let run: Run | undefined
   let highest = 0
   let step: AgentMessage | undefined
@@ -158,6 +213,13 @@ export function collectRuns(messages: AgentMessage[], live?: 'queued' | 'running
   }
   for (const message of messages) {
     const { role, meta, content } = message
+    if (role === 'user' && meta?.type === 'steer') {
+      if (run && run.request.runId === message.runId) {
+        moveReplyToUpdates(run)
+        run.steers.push(content)
+      }
+      continue
+    }
     if (role === 'user') {
       finish()
       // A reply can revisit an earlier Run. Keep the original prompt and
@@ -181,19 +243,21 @@ export function collectRuns(messages: AgentMessage[], live?: 'queued' | 'running
       highest = Math.max(highest, number)
       run = {
         number, request: message, state: 'unknown', followUps: [], priorFailures: 0,
-        files: new Map(), commands: [], otherTools: [], decisions: [], updates: [], failures: 0,
+        plan: [], steers: [], files: new Map(), commands: [], otherTools: [], decisions: [], updates: [], failures: 0,
       }
       runs.push(run)
       continue
     }
     if (!run) continue
+    if (meta?.type === 'plan' && meta.steps) { run.plan = meta.steps; continue }
+    if (meta?.type === 'repo_rules') { run.rules = content; continue }
     if (meta?.type === 'executor_model' && run.request.meta?.executor) {
       run.model = content
       continue
     }
     if (role === 'tool' || meta?.type === 'tool_call') {
       moveReplyToUpdates(run)
-      if (addTool(run, message)) step = message
+      if (addTool(run, message, recovered.has(message))) step = message
       continue
     }
     if (meta?.type === 'error') {

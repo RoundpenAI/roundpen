@@ -75,6 +75,11 @@ const developmentUrl = (session: string) =>
   '/v1/agent-sessions/' + encodeURIComponent(session) + '/development'
 
 export const runsApi = {
+  checkout: (session: string, repository: string) => api<{ path: string }>(
+    '/v1/agent-sessions/' + encodeURIComponent(session) + '/worktrees',
+    { method: 'POST', body: JSON.stringify({ repository }) }),
+  files: (session: string, repository: string, q: string, signal: AbortSignal) => api<{files: string[]}>(
+    '/v1/agent-sessions/' + encodeURIComponent(session) + '/repository-files?' + new URLSearchParams({ repository, q }), { signal }),
   inspect: (session: string, repository: string, template: string, signal: AbortSignal) =>
     api<DevReport>(developmentUrl(session) + '?' + new URLSearchParams({ repository, template }), { signal }),
   prepare: (session: string, body: {

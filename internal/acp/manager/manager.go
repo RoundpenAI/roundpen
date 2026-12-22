@@ -674,6 +674,21 @@ func (m *Manager) PromptInRepository(ctx context.Context, sessionID, text, repo 
 
 // PromptRun keeps the model choice and checkout scoped to one turn.
 func (m *Manager) PromptRun(ctx context.Context, sessionID, text, repo, executor string) (acp.StopReason, error) {
+	return m.prompt(ctx, sessionID, text, repo, executor, false)
+}
+
+type repositoryRulesKey struct{}
+
+// WithRepositoryRules scopes trusted project conventions to the next ACP prompt.
+func WithRepositoryRules(ctx context.Context, rules string) context.Context {
+	return context.WithValue(ctx, repositoryRulesKey{}, rules)
+}
+
+func (m *Manager) PromptReview(ctx context.Context, sid, text, executor string) (acp.StopReason, error) {
+	return m.prompt(ctx, sid, text, "", executor, true)
+}
+
+func (m *Manager) prompt(ctx context.Context, sessionID, text, repo, executor string, review bool) (acp.StopReason, error) {
 	rt, ok := m.Get(sessionID)
 	if !ok {
 		return "", fmt.Errorf("runtime not found")
@@ -684,15 +699,17 @@ func (m *Manager) PromptRun(ctx context.Context, sessionID, text, repo, executor
 	case <-ctx.Done():
 		return "", ctx.Err()
 	}
-	if executor != "" && rt.Provider.Mode != "sysadmin" {
+	if (executor != "" || review) && rt.Provider.Mode != "sysadmin" {
 		return "", errors.New("system service requires the system assistant")
 	}
 	blocks := []acp.ContentBlock{acp.TextBlock(text)}
 	rt.mu.Lock()
 	seed := rt.seedHistory
-	rt.seedHistory = false
+	if !review {
+		rt.seedHistory = false
+	}
 	rt.mu.Unlock()
-	if seed && executor == "" {
+	if seed && executor == "" && !review {
 		if pre := m.restorePreamble(ctx, sessionID, text); pre != "" {
 			blocks = []acp.ContentBlock{acp.TextBlock(pre), acp.TextBlock(text)}
 		}
@@ -702,7 +719,10 @@ func (m *Manager) PromptRun(ctx context.Context, sessionID, text, repo, executor
 		Prompt:    blocks,
 	}
 	if rt.Provider.Mode != "stdio" {
-		req.Meta = map[string]any{sysagent.PromptMetaRepositoryKey: repo, sysagent.PromptMetaExecutorKey: executor}
+		req.Meta = map[string]any{sysagent.PromptMetaRepositoryKey: repo, sysagent.PromptMetaExecutorKey: executor, sysagent.PromptMetaReviewKey: review}
+		if rules, _ := ctx.Value(repositoryRulesKey{}).(string); rules != "" && !review && repo != "" && rt.Provider.Mode == "sysadmin" {
+			req.Meta[sysagent.PromptMetaRulesKey] = rules
+		}
 	}
 	resp, err := rt.conn.Prompt(ctx, req)
 	if err != nil {

@@ -6,7 +6,7 @@ import { api, environments, runsApi, type StoredRun } from '../api'
 import { useT } from '../i18n'
 import { compareLink, patchPreview, pushCommand, type Forge } from '../lib/runPatch'
 
-function Patch({ text }: { text: string }) {
+export function Patch({ text }: { text: string }) {
   const t = useT()
   const { files, clipped } = useMemo(() => patchPreview(text), [text])
   return <div className="git-diff">

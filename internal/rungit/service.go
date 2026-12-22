@@ -78,15 +78,30 @@ const setup = `
 root=$(pwd -P)
 cd "./$1"
 case "$(pwd -P)/" in "$root/"*) ;; *) exit 1;; esac
-test -d .git && test ! -L .git || exit 1
+# Only managed, detached checkouts may use a gitfile. Validate both
+# pointers and the physical common directory before running Git.
+dir=$(pwd -P)
+gitdir="$dir/.git"
+case "$1" in
+ worktrees/rp-*)
+  test "$dir" = "$root/$1" && test -f .git && test ! -L .git || exit 1
+  name="${dir##*/}"
+  gitdir=$(sed -n '1s/^gitdir: //p' .git)
+  case "$gitdir" in "$root/"*/.git/worktrees/"$name") ;; *) exit 1;; esac
+  test "$(cd "$gitdir" && pwd -P)" = "$gitdir" || exit 1
+  test ! -L "$gitdir/gitdir" && test "$(cat "$gitdir/gitdir")" = "$dir/.git" || exit 1
+  test ! -L "$gitdir/commondir" && test "$(cat "$gitdir/commondir")" = "../.." || exit 1
+  ;;
+ *) test -d .git && test ! -L .git || exit 1;;
+esac
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-export GIT_DIR="$PWD/.git" GIT_WORK_TREE="$PWD" GIT_INDEX_FILE="$tmp/index"
+export GIT_DIR="$gitdir" GIT_WORK_TREE="$dir" GIT_INDEX_FILE="$tmp/index"
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 GIT_NO_REPLACE_OBJECTS=1
 g() {
  git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c gc.auto=0 -c core.splitIndex=false -c submodule.recurse=false -c core.sparseCheckout=false "$@"
 }
-if g config --get-regexp '^filter\..*\.(clean|process)$' >/dev/null; then exit 1; fi
+if g config --get-regexp '^filter\..*\.(clean|smudge|process)$' >/dev/null; then exit 1; fi
 digest() {
  if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi
 }
@@ -104,6 +119,19 @@ func (s *Service) execute(ctx context.Context, owner string, r *agentsession.Run
 	return s.workspace(ctx, owner, r.SessionID, r.Repository, "", setup+script, args...)
 }
 
+// CheckAccess also gates saved-patch reviews, which need no running checkout.
+func (s *Service) CheckAccess(ctx context.Context, owner, session, repo string) (*policy.Profile, error) {
+	if s == nil || !ValidRepository(repo) {
+		return nil, ErrInvalid
+	}
+	ctx = authz.WithActor(ctx, authz.Actor{Username: owner})
+	p, err := s.Policy(ctx, owner, session)
+	if err != nil || p == nil || !p.Capabilities.Shell || !policy.CheckDirectory(p, path.Join("/workspace", repo), "readwrite").Allowed {
+		return nil, ErrAccess
+	}
+	return p, nil
+}
+
 // Local discovery, snapshots and commits run offline. For an explicit HTTPS
 // clone, the owner's exact Git connection (including port) counts as a dev
 // site for this operation only. Never extend the assistant's general allowlist.
@@ -118,9 +146,9 @@ func (s *Service) workspace(ctx context.Context, owner, session, repo, remoteHos
 	ctx, cancel := context.WithTimeout(ctx, timeout+15*time.Second)
 	defer cancel()
 	ctx = authz.WithActor(ctx, authz.Actor{Username: owner})
-	p, err := s.Policy(ctx, owner, session)
-	if err != nil || p == nil || !p.Capabilities.Shell || !policy.CheckDirectory(p, path.Join("/workspace", repo), "readwrite").Allowed {
-		return nil, ErrAccess
+	p, err := s.CheckAccess(ctx, owner, session, repo)
+	if err != nil {
+		return nil, err
 	}
 	profile := *p
 	if remoteHost == "" {

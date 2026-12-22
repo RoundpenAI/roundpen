@@ -159,3 +159,35 @@ test('only the latest turn determines the reason, even when it repeats a tool id
   assert.equal(collectRuns([...previous, { ...next, runStatus: 'finished' }, row('assistant')])[0].issue, undefined)
   assert.equal(collectRuns([...previous, next, row('tool', { status: 'pending' })])[0].issue?.reason, 'toolIncomplete')
 })
+
+test('steering, plan events and patch results stay inside one Run', () => {
+  const runs = collectRuns([
+    { ...row('user'), runId: 'a' },
+    row('event', { type: 'plan', steps: [{ content: 'scan', status: 'completed' }] }),
+    { ...row('user', { type: 'steer' }, 'skip docs'), runId: 'a' },
+    row('tool', { title: 'ApplyPatch', status: 'completed', input: { edits: [
+      { file_path: '/workspace/demo/a', old_string: 'before', new_string: 'after' },
+      { file_path: '/workspace/demo/b', new_string: 'created', create: true },
+    ] } }),
+    row('tool', { title: 'external', status: 'completed', changes: [{ path: '/workspace/demo/c', after: 'c' }] }),
+    row('assistant'),
+  ])
+  assert.equal(runs.length, 1)
+  assert.deepEqual(runs[0].steers, ['skip docs'])
+  assert.equal(runs[0].plan[0].content, 'scan')
+  assert.deepEqual([...runs[0].files.keys()], ['demo/a', 'demo/b', 'demo/c'])
+})
+
+test('only identical reruns recover failed commands, edits mark earlier checks stale', () => {
+  const cmd = (workdir: string, exitCode: number) => row('tool', {
+    title: 'Bash', status: 'completed', input: { workdir, command: 'go test ./...' }, output: { exitCode },
+  })
+  const start = [row('user'), cmd('a', 1)]
+  assert.equal(collectRuns([...start, cmd('b', 0), row('assistant')])[0].state, 'review')
+  const [run] = collectRuns([...start, cmd('a', 0), row('tool', {
+    title: 'Edit', status: 'completed', input: { file_path: 'a/x' },
+  }), row('assistant')])
+  assert.equal(run.commands[0].recovered, true)
+  assert.equal(run.commands[1].stale, true)
+  assert.equal(run.failures, 0)
+})

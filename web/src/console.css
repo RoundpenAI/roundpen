@@ -807,3 +807,21 @@ body[theme-mode=dark] {
   .project-runs select, .project-runs input, .run-project-link select { font-size: 16px; }
   .project-runs .run-row { padding-block: 11px; }
 }
+
+/* Code runs share the transcript's width and disclosure controls. */
+.coding-log, .coding-review { display: grid; gap: 8px; min-width: 0; font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+.coding-log { border-left: 2px solid var(--line); padding: 2px 0 2px 14px; margin: 12px 0; color: var(--muted); }
+.coding-log ol { list-style: none; padding: 0; margin: 0; }
+.coding-log strong, .coding-log .in_progress { color: var(--ink); }
+.coding-log .completed, .coding-log .added { color: var(--semi-color-success); }
+.coding-log .removed { color: var(--semi-color-danger); }
+.coding-log summary { cursor: pointer; }
+.coding-log summary:hover { color: var(--ink); }
+.coding-log pre, .coding-review pre { white-space: pre-wrap; background: var(--inset); max-height: 220px; overflow: auto; padding: 10px; border-radius: 6px; font: 12px/1.6 var(--mono); }
+.coding-log code, .coding-review code { white-space: pre-wrap; font: 12px/1.55 var(--mono); }
+.coding-log button, .coding-review button { justify-self: start; }
+.coding-actions, .coding-review label { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; padding-block: 4px; font-size: 13px; }
+.coding-review label { flex-wrap: nowrap; align-items: baseline; }
+.coding-actions label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+.coding-actions .rp-link, .coding-actions span { min-width: 0; max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
+.run-followups { flex-wrap: wrap; }

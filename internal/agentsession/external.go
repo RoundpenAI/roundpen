@@ -40,6 +40,12 @@ func conversationHistory(rows []*Message, current, executor, repo string, sameRu
 				continue
 			}
 			if sameRun {
+				if metaTypeOf(m.Meta) == "steer" {
+					if active == m.RunID {
+						question += "\n" + m.Content
+					}
+					continue
+				}
 				active, question = m.RunID, m.Content
 				continue
 			}

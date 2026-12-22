@@ -10,6 +10,7 @@ import { useT } from '../i18n'
 import { configuredModel, openCodeLabel } from '../lib/openCode'
 import { publicAsset } from '../lib/publicAsset'
 import { activityCounts, runPrompt, runSessionUrl, type Run } from '../lib/runs'
+import { CodingProgress, PatchReview } from './RunCoding'
 import { RunProject } from './ProjectRuns'
 import { RunActivity } from './RunActivity'
 import { RunStatus, RunTime } from './RunHome'
@@ -28,6 +29,7 @@ function Request({ text }: { text: string }) {
 }
 
 type DetailProps = {
+  launch?: (text: string, reviewOf?: string) => void
   run: Run
   latest: boolean
   assistantName?: string
@@ -73,7 +75,7 @@ function MoreActions({ run, fill, retry, active }: Pick<DetailProps, 'run' | 'fi
   </div>
 }
 
-export function RunDetail({ run, latest, assistantName, fill, shell, retry, stored, back, reviewApproval }: DetailProps) {
+export function RunDetail({ run, latest, assistantName, fill, shell, retry, stored, back, reviewApproval, launch }: DetailProps) {
   const t = useT()
   const active = ['queued', 'running', 'approval'].includes(run.state)
   const id = run.request.runId
@@ -113,7 +115,7 @@ export function RunDetail({ run, latest, assistantName, fill, shell, retry, stor
     })
     return () => controller.abort()
   }, [id, active, stored, version])
-  const canCheck = fill && latest && shell !== false && Boolean(run.files.size || run.commands.length || run.request.repository)
+  const canCheck = !run.request.meta?.reviewOf && fill && latest && shell !== false && Boolean(run.files.size || run.commands.length || run.request.repository)
     && (run.state === 'finished' || run.state === 'review')
   const copyReply = async () => {
     if (!run.reply) return
@@ -148,6 +150,7 @@ export function RunDetail({ run, latest, assistantName, fill, shell, retry, stor
           </div>
         </Fragment>
       ))}
+      <CodingProgress run={run} active={active} stored={record} fill={launch ? fill : undefined} />
       <section className="run-answer">
         <div className="run-byline">
           <img src={publicAsset('favicon.svg')} width="20" height="20" alt="" />
@@ -162,7 +165,9 @@ export function RunDetail({ run, latest, assistantName, fill, shell, retry, stor
           <RunTime iso={stored?.startedAt || run.request.createdAt} />
           <MoreActions run={run} fill={fill} retry={retry} active={active} />
         </div>
-        {run.reply && <MarkdownRender className="run-markdown" raw={run.reply} format="md" />}
+        {run.reply && (run.request.meta?.reviewOf
+          ? active ? <pre>{run.reply}</pre> : <PatchReview run={run} fix={run.state === 'finished' ? launch : undefined} />
+          : <MarkdownRender className="run-markdown" raw={run.reply} format="md" />)}
         {run.error && <details className="run-error">
           <summary>{t('run.errorDetail')}</summary>
           <pre>{run.error}</pre>
@@ -173,10 +178,13 @@ export function RunDetail({ run, latest, assistantName, fill, shell, retry, stor
         {!active && (run.reply || canCheck) && <div className="run-followups">
           {run.reply && <button className="rp-icon" title={t('run.copyReply')} aria-label={t('run.copyReply')}
             onClick={copyReply}><IconCopy /></button>}
+          {launch && id && record?.patchBytes && !record.git.issue && ['finished','review'].includes(record.status)
+            ? record.patchBytes > 96 * 1024 ? <small>{t('coding.reviewLimit')}</small>
+            : <button className="rp-link" onClick={() => launch(t('coding.reviewPrompt'), id)}>{t('coding.review')}</button> : null}
           {canCheck && <button className="rp-link" onClick={() => fill(t('run.checkTask'))}><IconCheckList />{t('run.check')}</button>}
         </div>}
       </section>
-      {run.request.repository && id && !active && (
+      {run.request.repository && !run.request.meta?.reviewOf && id && !active && (
         record ? <RunDelivery key={record.id} run={record} />
           : failedID === id ? <button className="rp-link" onClick={() => { setFailedID(''); refresh(v => v + 1) }}>
             {t('run.retry')} · Git Diff

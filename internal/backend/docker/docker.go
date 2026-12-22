@@ -641,7 +641,12 @@ func (b *Backend) Exec(ctx context.Context, sandboxID string, opts backend.ExecO
 	defer stopOnCancel()
 
 	var stdout, stderr strings.Builder
-	_, err = stdcopy.StdCopy(&stdout, &stderr, attach.Reader)
+	var outWriter, errWriter io.Writer = &stdout, &stderr
+	if opts.Preview != nil {
+		outWriter = io.MultiWriter(&stdout, opts.Preview)
+		errWriter = io.MultiWriter(&stderr, opts.Preview)
+	}
+	_, err = stdcopy.StdCopy(outWriter, errWriter, attach.Reader)
 	if err != nil {
 		if execCtx.Err() != nil {
 			return nil, fmt.Errorf("exec canceled: %w", execCtx.Err())

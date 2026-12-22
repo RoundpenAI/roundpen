@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 )
 
@@ -26,6 +27,7 @@ type AskQuestion struct {
 // onto the tool-call context; tools without one report "interactive session
 // not available" instead of failing silently.
 type Interactor struct {
+	Preview io.Writer
 	// AskUser presents one multiple-choice question and returns the label the
 	// user chose. An "Other" free-text option is provided automatically.
 	AskUser func(ctx context.Context, q AskQuestion) (string, error)
@@ -67,6 +69,36 @@ func RegisterInteractive(r *Registry) {
 	if r == nil {
 		return
 	}
+	r.Register(Tool{
+		Name:        "UpdatePlan",
+		Description: "Publish or replace a short execution checklist for complex work. Use pending, in_progress or completed. Does not grant permission.",
+		Parameters:  objectSchema(map[string]any{"steps": map[string]any{"type": "array", "items": objectSchema(map[string]any{"content": map[string]any{"type": "string"}, "status": map[string]any{"type": "string", "enum": []string{"pending", "in_progress", "completed"}}}, "content", "status")}}, "steps"),
+		Call: func(ctx context.Context, actor Actor, args json.RawMessage) (string, error) {
+			var in struct {
+				Steps []struct{ Content, Status string }
+			}
+			if json.Unmarshal(args, &in) != nil || len(in.Steps) < 1 || len(in.Steps) > 12 {
+				return "", fmt.Errorf("provide 1-12 plan steps")
+			}
+			active := 0
+			for _, step := range in.Steps {
+				if strings.TrimSpace(step.Content) == "" || len(step.Content) > 512 {
+					return "", fmt.Errorf("provide short non-empty steps")
+				}
+				switch step.Status {
+				case "in_progress":
+					active++
+				case "pending", "completed":
+				default:
+					return "", fmt.Errorf("invalid plan status")
+				}
+			}
+			if active > 1 {
+				return "", fmt.Errorf("only one step may be in progress")
+			}
+			return "Plan updated", nil
+		},
+	})
 	r.Register(Tool{
 		Name: "AskUserQuestion",
 		Description: "Ask the user a multiple choice question to gather information, " +

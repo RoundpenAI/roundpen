@@ -128,6 +128,8 @@ type runner struct {
 
 	// Active Run for the in-flight turn (empty when none / steer-only).
 	runID          string
+	reviewOf       string
+	useRules       bool
 	runRepo        string
 	runExecutor    string
 	openCodeCtx    context.Context
@@ -211,7 +213,7 @@ func (r *runner) snapshot() statusSnapshot {
 		Reply:    r.reply.String(),
 		Thought:  r.thought.String(),
 		Pending:  items,
-		Steer:    r.rt.SteerCapable(),
+		Steer:    r.rt.SteerCapable() && r.openCodeCtx == nil && r.reviewOf == "",
 		QueueVer: r.queueVer,
 	}
 	for reqID, pw := range r.perms {
@@ -244,7 +246,7 @@ func (r *runner) queueFrameLocked() queueSnapshot {
 	copy(items, r.pending)
 	return queueSnapshot{
 		Type:    "queue",
-		Steer:   r.rt.SteerCapable(),
+		Steer:   r.rt.SteerCapable() && r.openCodeCtx == nil && r.reviewOf == "",
 		Version: r.queueVer,
 		Items:   items,
 	}
@@ -323,23 +325,28 @@ func (r *runner) onEvent(ev acpclient.Event) {
 			r.answerStart = r.reply.Len()
 			r.mu.Unlock()
 		}
+		var changes any
+		if ev.Changes != nil {
+			changes = ev.Changes
+		}
 		_, _ = r.handler.Store.UpsertRunTool(r.ctx, r.session.ID, r.activeRunID(), agentsession.ToolMeta{
-			Type:   "tool_call",
-			ToolID: ev.ToolID,
-			Title:  ev.Title,
-			Status: ev.Status,
-			Kind:   ev.Kind,
-			Input:  ev.Input,
-			Output: ev.Output,
+			Changes: changes,
+			Type:    "tool_call",
+			ToolID:  ev.ToolID,
+			Title:   ev.Title,
+			Status:  ev.Status,
+			Kind:    ev.Kind,
+			Input:   ev.Input,
+			Output:  ev.Output,
 		})
-	case "executor_model":
+	case "repo_rules", "executor_model":
 		r.persist(agentsession.RoleEvent, ev.Text, map[string]string{"type": ev.Type})
 	case "plan":
 		text := strings.TrimSpace(ev.Text)
 		if text == "" {
 			text = "plan"
 		}
-		r.persist(agentsession.RoleEvent, text, map[string]string{"type": "plan"})
+		r.persist(agentsession.RoleEvent, text, map[string]any{"type": "plan", "steps": ev.Steps})
 	case "permission":
 		title := strings.TrimSpace(ev.Title)
 		if title == "" {
@@ -547,12 +554,30 @@ func (r *runner) executeTurn(ctx context.Context, text string, job *manager.Open
 	r.mu.Lock()
 	runID := r.runID
 	repo := r.runRepo
+	reviewOf, useRules := r.reviewOf, r.useRules
+	var reviewText string
 	openCodeCtx, executor := r.openCodeCtx, r.runExecutor
 	r.mu.Unlock()
 	if runID != "" && repo != "" && r.handler.RunGit != nil {
 		run := &agentsession.Run{ID: runID, SessionID: r.session.ID, Repository: repo}
-		err := r.handler.RunGit.Before(ctx, r.session.UserID, run)
-		if err == nil {
+		var err error
+		if reviewOf != "" {
+			if _, err = r.handler.RunGit.CheckAccess(ctx, r.session.UserID, r.session.ID, repo); err == nil {
+				reviewText, err = r.reviewPrompt(ctx, reviewOf, repo, text)
+			}
+		} else {
+			err = r.handler.RunGit.Before(ctx, r.session.UserID, run)
+		}
+		if err == nil && useRules && reviewOf == "" {
+			var rules string
+			rules, err = r.handler.RunGit.Instructions(ctx, r.session.UserID, run)
+			if err == nil && rules != "" {
+				source, _, _ := strings.Cut(rules, "\n")
+				r.onEvent(acpclient.Event{Type: "repo_rules", Text: source})
+				ctx = manager.WithRepositoryRules(ctx, rules)
+			}
+		}
+		if err == nil && reviewOf == "" {
 			// Only start work if the snapshot can be reloaded at delivery.
 			if saveErr := r.handler.Store.SaveRunGit(ctx, runID, run.Git); saveErr != nil {
 				err = errors.New("could not save the Git baseline")
@@ -570,7 +595,9 @@ func (r *runner) executeTurn(ctx context.Context, text string, job *manager.Open
 
 	var stop acp.StopReason
 	var err error
-	if openCodeCtx != nil {
+	if reviewOf != "" {
+		stop, err = r.acp.PromptReview(ctx, r.session.ID, reviewText, executor)
+	} else if openCodeCtx != nil {
 		turnCtx, cancel := context.WithCancel(openCodeCtx)
 		defer cancel()
 		stopCancel := context.AfterFunc(ctx, cancel)
@@ -656,6 +683,7 @@ func (r *runner) finishTurn() {
 	if haveNext {
 		next = r.pending[0]
 		r.pending = r.pending[1:]
+		r.queueVer++
 	}
 	r.mu.Unlock()
 	if haveNext {

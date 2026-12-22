@@ -7,7 +7,7 @@ import {
 } from '@douyinfe/semi-icons'
 import { Button, Modal } from '@douyinfe/semi-ui-19'
 import { useAuth } from '../auth'
-import { agents, assistantsApi, type OpenCodeService, type ReviewReason } from '../api'
+import { agents, assistantsApi, runsApi, type OpenCodeService, type ReviewReason } from '../api'
 import { configuredModel, openCodeLabel, serviceName, serviceOption, systemService } from '../lib/openCode'
 import { OpenCodePanel } from './OpenCodePanel'
 import { RunRepoPicker } from './RunRepoPicker'
@@ -138,6 +138,11 @@ const starters = [
 ] as const
 
 type ComposerProps = {
+  useRules?: boolean
+  onTrust?: (enabled: boolean) => void
+  direct?: (kind: 'steer' | 'enqueue' | 'unqueue', text: string) => Promise<boolean>
+  pendingRuns?: {id: string; text: string}[]
+  directing?: boolean
   project?: import('../api').Project
   assistantId?: string
   sessionId: string
@@ -226,6 +231,36 @@ export function RunComposer(props: ComposerProps) {
     : t(runs ? 'run.start' : props.startsNewRun ? 'run.create' : 'run.send')
   const ready = (!props.followUpNumber || connected) && !preparing && valid && !!draft.trim() && props.openCode !== 'opencode-go/'
     && (!system || !!selected)
+  const [repoError, setRepoError] = useState('')
+  const [suggestions, suggest] = useState<{ repository: string; query: string; files: string[]; error?: string }>()
+  const mention = !locked && repository && valid ? draft.match(/(?:^|\s)@([^\s@]{0,128})$/)?.[1] : undefined
+  const matches = suggestions && suggestions.repository === repository && suggestions.query === mention ? suggestions : undefined
+  const files = matches?.files ?? []
+  useEffect(() => {
+    if (mention == null || !repository) return
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => {
+      runsApi.files(props.sessionId, repository, mention, controller.signal).then(data => {
+        if (!controller.signal.aborted) {
+          suggest({ repository, query: mention, files: data.files, error: data.files.length ? undefined : t('coding.noFiles') })
+        }
+      }).catch(() => { if (!controller.signal.aborted) suggest({ repository, query: mention, files: [], error: t('coding.filesError') }) })
+    }, 180)
+    return () => {clearTimeout(timer); controller.abort()}
+  }, [mention, repository, props.sessionId, t])
+  const checkout = async () => {
+    if (!repository || !window.confirm(t('coding.treeHint'))) return
+    setRepoError('')
+    setPreparing(true)
+    try { setRepository((await runsApi.checkout(props.sessionId, repository)).path) }
+    catch { setRepoError(t('coding.treeError')) }
+    finally { setPreparing(false) }
+  }
+  const sendDuringRun = async (kind: 'steer' | 'enqueue') => {
+    if (await props.direct?.(kind, draft)) {
+      if (input.current?.value === draft) change('')
+    }
+  }
   const send = () => { if (!locked && ready) submit(draft.trim()) }
   const hint = t(auto ? 'run.autoHint' : 'run.manualHint')
   return (
@@ -245,6 +280,19 @@ export function RunComposer(props: ComposerProps) {
               send()
             }
           }} />
+        {mention != null && files.length > 0 && <div className="coding-actions">
+          {files.map(file => <button type="button" className="rp-link" key={file} onClick={() => {
+            change(draft.slice(0, draft.lastIndexOf('@')) + '@' + JSON.stringify(file) + ' ')
+            input.current?.focus()
+          }}>{file}</button>)}
+        </div>}
+        {(matches?.error || repoError) && <small role="status">{matches?.error || repoError}</small>}
+        {props.direct && <div className="coding-actions">
+          <button className="rp-primary" disabled={!draft.trim() || !connected || props.directing} onClick={() => sendDuringRun('steer')}>{t('coding.steer')}</button>
+          <button className="rp-link" disabled={!draft.trim() || !connected || props.directing} onClick={() => sendDuringRun('enqueue')}>{t('coding.enqueue')}</button>
+          {props.pendingRuns?.map(item => <span key={item.id}>{t('coding.queued')} · {item.text.slice(0,80)}
+            <button className="rp-link" onClick={() => props.direct?.('unqueue', item.id)}>{t('coding.unqueue')}</button></span>)}
+        </div>}
         {props.project && <div className="project-context">
           <Link to={'/projects/' + props.project.key}><IconFolder /> {props.project.name}</Link>
           <span>{props.project.repoPath} · {t('projects.contextHint')}</span>
@@ -253,6 +301,13 @@ export function RunComposer(props: ComposerProps) {
           <RunRepoPicker sessionId={props.sessionId} value={repository} onChange={setRepository}
             valid={valid} locked={locked || preparing} onPreparing={setPreparing} />
         )}
+        {!locked && valid && repository && <div className="coding-actions">
+          {ownChat && (!props.openCode || direct) && <label>
+            <input type="checkbox" checked={props.useRules} onChange={e => props.onTrust?.(e.target.checked)} />{t('coding.rules')}
+          </label>}
+          {!props.project && repository !== '.' && !repository.startsWith('worktrees/') &&
+            <button className="rp-link" disabled={preparing} type="button" onClick={checkout}>{t('coding.tree')}</button>}
+        </div>}
         {direct && !locked && <div className="run-external-note">
           {selected ? t('run.modelHint') : <span role="alert">{t('run.ocUnavailable')}</span>}
         </div>}

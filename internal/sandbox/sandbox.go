@@ -92,6 +92,8 @@ type ListFilter struct {
 
 // ExecRequest runs a command inside a sandbox.
 type ExecRequest struct {
+	// Preview receives ordered Docker stdout and stderr chunks during a foreground Run.
+	Preview io.Writer `json:"-"`
 	Cmd     []string
 	WorkDir string
 	Env     map[string]string

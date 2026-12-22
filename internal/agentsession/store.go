@@ -91,9 +91,12 @@ func AssistantHistory(rows []*Message) []*Message {
 		if m == nil {
 			continue
 		}
-		if m.Role == RoleUser && m.RunID != "" {
-			var meta struct{ Executor string }
-			ordinary[m.RunID] = len(m.Meta) == 0 || (json.Unmarshal(m.Meta, &meta) == nil && meta.Executor == "")
+		if m.Role == RoleUser && m.RunID != "" && metaTypeOf(m.Meta) != "steer" {
+			var meta struct {
+				Executor string
+				ReviewOf string
+			}
+			ordinary[m.RunID] = len(m.Meta) == 0 || (json.Unmarshal(m.Meta, &meta) == nil && meta.Executor == "" && meta.ReviewOf == "")
 		}
 		if ordinary[m.RunID] {
 			out = append(out, m)
@@ -139,18 +142,22 @@ func IsCancelled(m *Message) bool {
 
 // ToolMeta is stored in agent_messages.meta for role=tool rows.
 type ToolMeta struct {
-	Type   string `json:"type"`
-	ToolID string `json:"toolId"`
-	Title  string `json:"title,omitempty"`
-	Status string `json:"status,omitempty"`
-	Kind   string `json:"kind,omitempty"`
-	Input  any    `json:"input,omitempty"`
-	Output any    `json:"output,omitempty"`
+	Changes any    `json:"changes,omitempty"`
+	Type    string `json:"type"`
+	ToolID  string `json:"toolId"`
+	Title   string `json:"title,omitempty"`
+	Status  string `json:"status,omitempty"`
+	Kind    string `json:"kind,omitempty"`
+	Input   any    `json:"input,omitempty"`
+	Output  any    `json:"output,omitempty"`
 }
 
 // MergeToolMeta keeps existing tool fields when a live update omits them.
 func MergeToolMeta(prev, patch ToolMeta) ToolMeta {
 	out := prev
+	if patch.Changes != nil {
+		out.Changes = patch.Changes
+	}
 	if patch.ToolID != "" {
 		out.ToolID = patch.ToolID
 	}

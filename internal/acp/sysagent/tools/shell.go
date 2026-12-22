@@ -133,7 +133,11 @@ func (b *AgentBinder) execRequest(ctx context.Context, sbID string, cmd []string
 	for k, v := range env {
 		merged[k] = v
 	}
-	return b.Exec.Exec(ctx, sbID, sandbox.ExecRequest{
+	var preview io.Writer
+	if si := SessionInteractor(ctx); si != nil {
+		preview = si.Preview
+	}
+	return b.Exec.Exec(ctx, sbID, sandbox.ExecRequest{Preview: preview,
 		Cmd:     cmd,
 		WorkDir: workDir,
 		Env:     merged,
@@ -147,14 +151,28 @@ func formatExecResult(res *sandbox.ExecResult) string {
 	}
 	payload := map[string]any{
 		"exitCode": res.ExitCode,
-		"stdout":   truncateRunes(string(res.Stdout), maxExecOutput),
-		"stderr":   truncateRunes(string(res.Stderr), maxExecOutput),
+		"stdout":   commandOutput(string(res.Stdout), maxExecOutput),
+		"stderr":   commandOutput(string(res.Stderr), maxExecOutput),
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Sprintf(`{"exitCode":%d}`, res.ExitCode)
 	}
 	return string(raw)
+}
+
+func commandOutput(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	left, right := maxBytes/2, len(s)-maxBytes/2
+	for left > 0 && !utf8.RuneStart(s[left]) {
+		left--
+	}
+	for right < len(s) && !utf8.RuneStart(s[right]) {
+		right++
+	}
+	return fmt.Sprintf("%s\n[… %d bytes omitted …]\n%s", s[:left], right-left, s[right:])
 }
 
 func truncateRunes(s string, max int) string {

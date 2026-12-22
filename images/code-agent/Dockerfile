@@ -47,6 +47,7 @@ RUN set -eux; \
         gnupg \
         jq \
         make \
+        ripgrep \
         openssh-client \
         python3 \
         python3-pip; \

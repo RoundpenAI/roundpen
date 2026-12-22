@@ -35,6 +35,7 @@ function Session({ id }: { id: string }) {
   const [draft, setDraft] = useState(() => drafts.get(id))
   const [executorOverride, setOpenCode] = useState<string>()
   const [continueChat, setContinueChat] = useState(false)
+  const [rulesRepo, trust] = useState('')
   const [choice, setRepository] = useState<string | null | undefined>()
   const [project, setProject] = useState<Project>()
   const [projectError, setProjectError] = useState(false)
@@ -129,9 +130,10 @@ function Session({ id }: { id: string }) {
       return
     }
     const ongoing = !!openCode && !configuredModel(openCode) && continueChat && !replace
-    live.submit(text, { repository: repository?.trim(), executor: replace ? undefined : openCode || undefined, continueChat: ongoing || undefined })
+    live.submit(text, { repository: repository?.trim(), useRules: (!!repository && rulesRepo === repository && (!openCode || configuredModel(openCode))) || undefined, executor: replace ? undefined : openCode || undefined, continueChat: ongoing || undefined })
     if (!ongoing) setOpenCode(undefined)
     setDraft('')
+    trust('')
     setRepository(undefined)
     setParams({ run: String(nextNumber) }, { replace })
   }
@@ -188,6 +190,10 @@ function Session({ id }: { id: string }) {
   )
   const composer = (
     <RunComposer project={project} assistantId={assistant?.id} sessionId={id} draft={draft} change={setDraft} submit={submit} repository={repository} setRepository={setRepository}
+      useRules={!!repository && rulesRepo === repository} onTrust={enable => trust(enable ? repository || '' : '')}
+      direct={busy && current === run && run?.request.runId && live.canSteer
+        ? (kind, text) => live.direct(kind, run.request.runId!, text) : undefined}
+      pendingRuns={live.pendingRuns} directing={live.directing}
       services={session?.openCodeServices}
       modelOwner={session?.providerId === 'sysadmin' && (!session.kind || session.kind === 'chat') ? session.userId : undefined}
       showOpenCode={session?.providerId === 'sysadmin' && !!assistant && assistant.networkTier !== 'none'}
@@ -266,6 +272,12 @@ function Session({ id }: { id: string }) {
               {run ? (
                 <Suspense fallback={<div className="rp-loading"><Spin /></div>}>
                   <RunDetail retry={!busy && !queued ? retry : undefined} key={run.number} run={run} assistantName={assistant?.name} latest={current === run}
+                    launch={!busy && !queued && wsOpen && session?.providerId === 'sysadmin' && run.request.repository &&
+                      (!original || configuredModel(original)) && original === openCode && repository === run.request.repository
+                      ? (text, reviewOf) => {
+                        live.submit(text, { repository: run.request.repository, executor: openCode || undefined, reviewOf })
+                        setParams({ run: String(nextNumber) })
+                      } : undefined}
                     reviewApproval={current === run ? reviewApproval : undefined} fill={fill} shell={assistant?.capabilities?.shell} />
                 </Suspense>
               ) : composer}

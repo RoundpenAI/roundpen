@@ -4,6 +4,8 @@ import { Spin } from '@douyinfe/semi-ui-19'
 import type { StoredRun } from '../api'
 import { useT } from '../i18n'
 import { useAssistantLayout } from './AssistantLayout'
+import { editSnippets } from '../lib/runs'
+import { ProposedEdits } from './RunCoding'
 import { approvalLabels } from '../lib/runs'
 import { useRunSession } from '../lib/useRunSession'
 import { localizePermissionTitle } from '../lib/localizePermission'
@@ -30,15 +32,19 @@ export function RunApproval({ live, number, onClose }: { live: Live; number?: nu
   if (!perm) return null
   // The SSE request identifies the pending call. Its input may only be
   // available on the preceding tool event, including after a reconnect.
-  const start = messages.findLastIndex(m => m.role === 'user')
+  const start = messages.findLastIndex(m => m.role === 'user' && m.meta?.type !== 'steer')
   const call = perm.requestId && messages.findLast((m, i) =>
     i > start && m.role === 'tool' && m.meta?.toolId === perm.requestId)
-  const approvalPreview = approvalInputPreview(perm.input ?? (call && call.meta?.input))
+  const input = perm.input ?? (call && call.meta?.input)
+  const approvalPreview = approvalInputPreview(input)
+  const edits = call && (call.meta?.kind === 'edit' || ['ApplyPatch', 'Write', 'Edit'].includes(call.meta?.title ?? ''))
+    && editSnippets(input).filter(e => e.before != null || e.after != null || e.content != null)
   const content = <section className="run-approval" aria-live="polite">
     <div className="run-width run-approval-request" role="region" aria-labelledby="approval-title">
       <h2 id="approval-title"><IconShield />{number && `Run #${number} · `}{t('run.reviewPrompt')}</h2>
       {perm.title && <p>{localizePermissionTitle(perm.title, t)}</p>}
-      {approvalPreview?.summary && <pre className="run-target">{approvalPreview.summary}</pre>}
+      {edits && edits.length > 0 ? <ProposedEdits edits={edits} /> :
+        approvalPreview?.summary && <pre className="run-target">{approvalPreview.summary}</pre>}
       {approvalPreview && (
         <details className="run-approval-detail">
           <summary>{t('run.params')}</summary>
@@ -72,7 +78,7 @@ export function StoredApproval({ run, close }: { run: StoredRun; close: () => vo
   const t = useT()
   const { refreshPending } = useAssistantLayout()
   const live = useRunSession(run.sessionId, refreshPending, 'review')
-  const current = live.messages.findLast(m => m.role === 'user')
+  const current = live.messages.findLast(m => m.role === 'user' && m.meta?.type !== 'steer')
   const ticket = current?.runId === run.id && (!live.perm?.runId || live.perm.runId === run.id)
     ? live.perm?.ticketId : undefined
   const seen = useRef<string | undefined>(undefined)

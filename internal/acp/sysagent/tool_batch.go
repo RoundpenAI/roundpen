@@ -32,6 +32,7 @@ type preparedCall struct {
 	status          acp.ToolCallStatus
 	ready           bool // true → invoke; false → result/status already set
 	parallelSafe    bool
+	guard           func(context.Context) error
 	skillAfterAllow bool // count toward skillInvocations when invoke succeeds
 }
 
@@ -130,6 +131,64 @@ func applyRunWorkdir(ctx context.Context, args any) bool {
 	return true
 }
 
+func normalizeRunPaths(ctx context.Context, name string, value any) (bool, error) {
+	dir, _ := ctx.Value(runShellDirKey{}).(string)
+	args, ok := value.(map[string]any)
+	if dir == "" || !ok {
+		return false, nil
+	}
+	var key string
+	switch name {
+	case "Bash":
+		return applyRunWorkdir(ctx, args), nil
+	case "Glob", "Grep":
+		key = "path"
+	case "Read", "Edit", "Write", "ReadImage":
+		key = "file_path"
+	case "ApplyPatch":
+		edits, _ := args["edits"].([]any)
+		for _, e := range edits {
+			if _, err := normalizeRunPaths(ctx, "Edit", e); err != nil {
+				return false, err
+			}
+		}
+		return true, nil
+	default:
+		return false, nil
+	}
+	v, ok := args[key].(string)
+	if !ok && args[key] != nil {
+		return false, nil
+	}
+	v = strings.TrimSpace(v)
+	if path.IsAbs(v) || key == "file_path" && v == "" {
+		return false, nil
+	}
+	if v == "" {
+		v = "."
+	}
+	rel, err := tools.ResolveWorkspacePathFrom(dir, v)
+	if err != nil {
+		return false, err
+	}
+	args[key] = tools.GuestAbs(rel)
+	return true, nil
+}
+
+func toolKind(name string) acp.ToolKind {
+	switch name {
+	case "Read", "ReadImage":
+		return acp.ToolKindRead
+	case "Glob", "Grep":
+		return acp.ToolKindSearch
+	case "Write", "Edit", "ApplyPatch":
+		return acp.ToolKindEdit
+	case "Bash":
+		return acp.ToolKindExecute
+	}
+	return acp.ToolKindOther
+}
+
 func (a *Agent) prepareToolCall(
 	ctx context.Context,
 	sid string,
@@ -145,7 +204,9 @@ func (a *Agent) prepareToolCall(
 	var argsObj any
 	if err := json.Unmarshal(args, &argsObj); err != nil {
 		argsObj = map[string]any{"raw": string(args)}
-	} else if name == "Bash" && applyRunWorkdir(ctx, argsObj) {
+	} else if changed, pathErr := normalizeRunPaths(ctx, name, argsObj); pathErr != nil {
+		return preparedCall{tc: tc, name: name, args: args, status: acp.ToolCallStatusFailed, result: pathErr.Error()}, nil
+	} else if changed {
 		args, err = json.Marshal(argsObj)
 		if err != nil {
 			return preparedCall{}, err
@@ -158,7 +219,7 @@ func (a *Agent) prepareToolCall(
 		Update: acp.StartToolCall(
 			acp.ToolCallId(tc.ID),
 			title,
-			acp.WithStartKind(acp.ToolKindOther),
+			acp.WithStartKind(toolKind(name)),
 			acp.WithStartStatus(acp.ToolCallStatusPending),
 			acp.WithStartRawInput(argsObj),
 		),
@@ -198,8 +259,17 @@ func (a *Agent) prepareToolCall(
 				Args:       string(args),
 				UserDigest: turnDigest(messages),
 			}
+			if tool.ApprovalGuard != nil && mode != automode.ModeAll && mode != automode.ModeEdit {
+				guard, err := tool.ApprovalGuard(ctx, a.deps.Actor, args)
+				if err != nil {
+					out.status = acp.ToolCallStatusFailed
+					out.result = tools.FormatToolError(err)
+					return out, nil
+				}
+				out.guard = guard
+			}
 			switch {
-			case mode == automode.ModeAll ||
+			case mode == automode.ModeAll || approvedRepeat(ctx, name, args) ||
 				(mode == automode.ModeEdit && automode.IsWorkspaceEdit(name, "")):
 				if v, ok := automode.PreCheck(req); ok {
 					allowed = false
@@ -224,7 +294,7 @@ func (a *Agent) prepareToolCall(
 				case res.AskHuman:
 					askTitle := annotatePermissionTitle(title, res.Verdict)
 					var err error
-					allowed, err = a.askToolPermission(ctx, sid, tc.ID, name, askTitle, res.Verdict)
+					allowed, err = a.askToolPermission(ctx, sid, tc.ID, name, askTitle, res.Verdict, args)
 					if err != nil {
 						_ = a.finishToolCall(ctx, sid, tc.ID, acp.ToolCallStatusFailed, "Tool call cancelled.")
 						return preparedCall{}, err
@@ -239,7 +309,7 @@ func (a *Agent) prepareToolCall(
 				}
 			default:
 				var err error
-				allowed, err = a.askToolPermission(ctx, sid, tc.ID, name, title, automode.Verdict{})
+				allowed, err = a.askToolPermission(ctx, sid, tc.ID, name, title, automode.Verdict{}, args)
 				if err != nil {
 					_ = a.finishToolCall(ctx, sid, tc.ID, acp.ToolCallStatusFailed, "Tool call cancelled.")
 					return preparedCall{}, err
@@ -275,6 +345,9 @@ func (a *Agent) prepareToolCall(
 // toolParallelSafe reports whether a ready call may share a concurrent wave.
 // Browser tools share one CDP session; Skill has a per-turn cap — keep both serial.
 func toolParallelSafe(name string, mutating bool) bool {
+	if name == "UpdatePlan" {
+		return false
+	}
 	if mutating {
 		return false
 	}
@@ -411,7 +484,18 @@ func (a *Agent) finishWave(
 }
 
 func (a *Agent) invokePrepared(ctx context.Context, sid string, prep preparedCall) (string, acp.ToolCallStatus) {
-	toolCtx := tools.WithInteractor(ctx, a.interactor(sid))
+	if prep.guard != nil {
+		if err := prep.guard(ctx); err != nil {
+			return tools.FormatToolError(err), acp.ToolCallStatusFailed
+		}
+	}
+	si := a.interactor(sid)
+	if prep.name == "Bash" && a.conn != nil {
+		si.Preview = &outputPreview{emit: func(tail string) {
+			_ = a.conn.SessionUpdate(ctx, acp.SessionNotification{SessionId: acp.SessionId(sid), Update: acp.UpdateToolCall(acp.ToolCallId(prep.tc.ID), acp.WithUpdateRawOutput(map[string]string{"stdout": tail}))})
+		}}
+	}
+	toolCtx := tools.WithInteractor(ctx, si)
 	inv := a.deps.Gateway.Invoke(toolCtx, toolgw.Call{
 		Actor:       a.deps.Actor,
 		SessionID:   a.deps.SessionID,

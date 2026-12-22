@@ -17,16 +17,18 @@ import (
 
 // Event is a simplified session update for the WebSocket UI.
 type Event struct {
-	Type      string `json:"type"`
-	Tokens    int    `json:"-"`
-	Text      string `json:"text,omitempty"`
-	Title     string `json:"title,omitempty"`
-	Status    string `json:"status,omitempty"`
-	Kind      string `json:"kind,omitempty"`
-	ToolID    string `json:"toolId,omitempty"`
-	Input     any    `json:"input,omitempty"`
-	Output    any    `json:"output,omitempty"`
-	SessionID string `json:"sessionId,omitempty"`
+	Changes   []FileChange    `json:"changes,omitempty"`
+	Steps     []acp.PlanEntry `json:"steps,omitempty"`
+	Type      string          `json:"type"`
+	Tokens    int             `json:"-"`
+	Text      string          `json:"text,omitempty"`
+	Title     string          `json:"title,omitempty"`
+	Status    string          `json:"status,omitempty"`
+	Kind      string          `json:"kind,omitempty"`
+	ToolID    string          `json:"toolId,omitempty"`
+	Input     any             `json:"input,omitempty"`
+	Output    any             `json:"output,omitempty"`
+	SessionID string          `json:"sessionId,omitempty"`
 }
 
 // Bridge is an ACP Client backed by Roundpen workspace files.
@@ -84,7 +86,7 @@ func (b *Bridge) SessionUpdate(ctx context.Context, params acp.SessionNotificati
 		b.emit(Event{Type: "agent_thought", Text: u.AgentThoughtChunk.Content.Text.Text, SessionID: sid})
 	case u.ToolCall != nil:
 		b.emit(Event{
-			Type: "tool_call", Title: u.ToolCall.Title, Status: string(u.ToolCall.Status),
+			Changes: changePreview(u.ToolCall.Content, u.ToolCall.Locations), Type: "tool_call", Title: u.ToolCall.Title, Status: string(u.ToolCall.Status),
 			Kind: string(u.ToolCall.Kind), ToolID: string(u.ToolCall.ToolCallId),
 			Input: u.ToolCall.RawInput, Output: u.ToolCall.RawOutput, SessionID: sid,
 		})
@@ -103,13 +105,18 @@ func (b *Bridge) SessionUpdate(ctx context.Context, params acp.SessionNotificati
 		}
 		b.emit(Event{
 			Type: "tool_call_update", Title: title, Status: status, Kind: kind,
-			ToolID: string(u.ToolCallUpdate.ToolCallId),
-			Input:  u.ToolCallUpdate.RawInput, Output: u.ToolCallUpdate.RawOutput, SessionID: sid,
+			Changes: changePreview(u.ToolCallUpdate.Content, u.ToolCallUpdate.Locations), ToolID: string(u.ToolCallUpdate.ToolCallId),
+			Input: u.ToolCallUpdate.RawInput, Output: u.ToolCallUpdate.RawOutput, SessionID: sid,
 		})
 	case u.UsageUpdate != nil:
 		b.emit(Event{Type: "usage", Tokens: u.UsageUpdate.Used, SessionID: sid})
 	case u.Plan != nil:
-		b.emit(Event{Type: "plan", Text: fmt.Sprintf("%d steps", len(u.Plan.Entries)), SessionID: sid})
+		steps := append([]acp.PlanEntry(nil), u.Plan.Entries[:min(24, len(u.Plan.Entries))]...)
+		for i := range steps {
+			steps[i].Meta = nil
+			steps[i].Content = previewText(steps[i].Content, 1024)
+		}
+		b.emit(Event{Steps: steps, Type: "plan", Text: fmt.Sprintf("%d steps", len(u.Plan.Entries)), SessionID: sid})
 	}
 	return nil
 }

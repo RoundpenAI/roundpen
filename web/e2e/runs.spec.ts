@@ -1202,3 +1202,78 @@ test('a writing assistant can chat with OpenCode without a project workspace', a
   await page.getByLabel('连续对话').check()
   await expect(page.locator('.run-track')).toHaveCount(0)
 })
+
+test('coding Run keeps mentions, steering, queue and live diff on the selected checkout', async ({ page }) => {
+  const actions: ChatActionFrame[] = []
+  const runId = 'coding-run'
+  await page.route('**/v1/me/git-hosts', r => r.fulfill({ json: { hosts: [] } }))
+  await page.route(localRepos, r => r.fulfill({ json: { repos: [{ path: 'demo' }] } }))
+  await page.route('**/repository-files?*', r => r.fulfill({ json: { files: ['src/count.ts'] } }))
+  await page.route('**/v1/runs/coding-run/patch?preview=1', r => r.fulfill({
+    contentType: 'text/plain', body: 'diff --git a/count.ts b/count.ts\n@@ -1 +1 @@\n-old\n+verified\n',
+  }))
+  await openRuns(page, frame => actions.push(frame))
+  await page.getByRole('button', { name: /跟踪本次/ }).click()
+  await page.getByRole('button', { name: 'demo' }).click()
+  const box = page.getByLabel('任务描述')
+  await box.fill('修改 @count')
+  await page.getByRole('button', { name: 'src/count.ts' }).click()
+  await expect(box).toHaveValue('修改 @"src/count.ts" ')
+  await page.getByRole('checkbox', { name: /AGENTS.md/ }).check()
+  await box.press('Control+Enter')
+  await expect.poll(() => actions.find(f => f.type === 'prompt')).toMatchObject({ repository: 'demo', useRules: true })
+  await pushChatFrame(page, { type: 'event', runId, event: { type: 'run_started', number: 3, repository: 'demo', text: '修改计数器' } })
+  await pushChatFrame(page, { type: 'status', busy: true, steer: true })
+  await pushChatFrame(page, { type: 'event', runId, event: { type: 'plan', steps: [{ content: '检查旧逻辑', status: 'in_progress' }] } })
+  await expect(page.getByText(/检查旧逻辑/)).toBeVisible()
+  await box.fill('保留接口')
+  await page.getByRole('button', { name: '补充到本轮' }).click()
+  await expect.poll(() => actions.find(f => f.type === 'steer')).toMatchObject({ runId, text: '保留接口' })
+  await pushChatFrame(page, { type: 'event', runId, event: { type: 'steer', id: 's', text: '保留接口' } })
+  await expect(page.getByText(/本轮补充 · 保留接口/)).toBeVisible()
+  await box.fill('更新文档')
+  await page.getByRole('button', { name: '排到下一轮' }).click()
+  await expect.poll(() => actions.find(f => f.type === 'enqueue')).toMatchObject({ runId, text: '更新文档' })
+  await pushChatFrame(page, { type: 'queue', version: 2, items: [{ id: 'q-test', text: '更新文档' }] })
+  await pushChatFrame(page, { type: 'queue', version: 1, items: [] })
+  await page.getByRole('button', { name: '撤回' }).click()
+  await expect.poll(() => actions.find(f => f.type === 'unqueue')).toMatchObject({ id: 'q-test' })
+  await page.getByText('查看当前 Git 差异').click()
+  await expect(page.getByText('+verified')).toBeAttached()
+  await expect(page).toHaveURL(session + '?run=3')
+})
+
+test('saved patch review submits only selected findings for a separate fix Run', async ({ page }) => {
+  await mockRecord(page)
+  const sent: ChatActionFrame[] = []
+  await openRuns(page, async frame => {
+    if (frame.type !== 'prompt') return
+    sent.push(frame)
+    const review = sent.length === 2
+    const runId = [stored.id, 'review', 'fix'][sent.length - 1]
+    await pushChatFrame(page, { type: 'event', runId, event: { type: 'run_started', number: sent.length + 2,
+      text: frame.text, repository: frame.repository, reviewOf: review ? stored.id : undefined } })
+    const text = review ? JSON.stringify({ summary: '有两处需核对', findings: [
+      { path: 'app.ts', line: 12, severity: 'error', note: '处理空值' },
+      { path: 'app.ts', line: 20, severity: 'warning', note: '提取常量' },
+    ] }) : '完成校验和测试'
+    await pushChatFrame(page, { type: 'event', runId, event: { type: 'agent_message', text } })
+    await pushChatFrame(page, { type: 'done', runId, runStatus: 'finished', stopReason: 'end_turn' })
+  })
+  await page.getByLabel('任务描述').fill(stored.prompt)
+  await page.getByRole('button', { name: /跟踪本次/ }).click()
+  await page.getByRole('button', { name: '手动输入路径' }).click()
+  await page.getByLabel('Git 仓库相对路径').fill('app')
+  await page.getByRole('button', { name: '开始 Run' }).click()
+  await page.getByRole('button', { name: '仅审查本轮差异' }).click()
+  await expect(page.getByText('有两处需核对')).toBeVisible()
+  expect(sent[1]).toMatchObject({ reviewOf: stored.id, repository: 'app' })
+  const fix = page.getByRole('button', { name: '修复所选问题并复验' })
+  await expect(fix).toBeDisabled()
+  await page.getByRole('checkbox', { name: /处理空值/ }).check()
+  await fix.click()
+  await expect(page).toHaveURL(session + '?run=5')
+  await expect.poll(() => sent[2]?.text).toContain('app.ts:12')
+  expect(sent[2].text).not.toContain('提取常量')
+  expect(sent[2]).not.toHaveProperty('reviewOf')
+})
