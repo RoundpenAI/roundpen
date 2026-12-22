@@ -56,6 +56,8 @@ export const en = {
   'run.first': 'Choose a skill from the store or customize the name, identity and capabilities of your assistant.',
   'run.task': 'Task description',
   'run.placeholder': 'For example: fix login form validation and add tests…',
+  'run.continueRun': 'Continue run #{n}',
+  'run.newPrompt': 'Sending starts a new run…',
   'run.next': 'Add a follow-up, or describe the next task…',
   'run.addToDraft': 'Add to chat draft',
   'run.workspace': 'Open shared workspace',

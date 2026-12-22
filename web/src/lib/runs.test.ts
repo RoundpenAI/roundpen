@@ -104,3 +104,31 @@ test('missing or failed answers preserve the failure signal without showing plac
   assert.equal(failed.reply, undefined)
   assert.deepEqual(failed.updates, ['partial'])
 })
+
+test('replying to an older Run keeps its prompt, previous answer and audit trail under one number', () => {
+  const rows: AgentMessage[] = [
+    { ...row('user', undefined, 'original'), id: 'r2', runId: 'r2', runNumber: 2, runStatus: 'review' },
+    row('permission', { outcome: 'cancelled' }),
+    row('tool', { title: 'Bash', status: 'failed' }),
+    row('assistant', { stopReason: 'end_turn' }, 'earlier answer'),
+    { ...row('user', undefined, 'other'), id: 'r3', runId: 'r3', runNumber: 3, runStatus: 'finished' },
+    row('assistant', { stopReason: 'end_turn' }, 'other answer'),
+    { ...row('user', { type: 'follow_up' }, '继续'), id: 'u4', runId: 'r2', runNumber: 2, runStatus: 'running' },
+  ]
+  const [other, resumed] = collectRuns(rows, 'approval')
+  assert.equal(other.number, 3)
+  assert.equal(other.reply, 'other answer')
+  assert.equal(resumed.request.content, 'original')
+  assert.equal(resumed.followUps[0].request.content, '继续')
+  assert.equal(resumed.followUps[0].priorReply, 'earlier answer')
+  assert.equal(resumed.reply, undefined)
+  assert.equal(resumed.state, 'approval')
+  assert.equal(resumed.decisions.length, 1)
+  rows[6].runStatus = 'finished'
+  rows.push(row('assistant', { stopReason: 'end_turn' }, 'done'), row('user'))
+  const saved = collectRuns(rows)
+  assert.deepEqual(saved.map(r => r.number), [3, 2, 4])
+  assert.equal(saved[1].state, 'finished')
+  assert.equal(saved[1].reply, 'done')
+  assert.equal(saved[1].failures, 1)
+})

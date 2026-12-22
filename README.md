@@ -29,6 +29,12 @@ Download the `fnos-x86.fpk` or `fnos-arm.fpk` package for your device from [Rele
 
 Direct access on port `9527` uses a separate `admin` account and is limited to localhost and LAN addresses. The generated initial password is in `var/data/bootstrap-admin-credentials.txt` under the app data directory. See the [fnOS installation guide](deploy/fnos/README.md).
 
+## Continue a task
+
+Open a previous Run in the default assistant’s session, enter a follow-up and choose **Continue run #2** (the number matches the selected Run). The original conversation and the new reply stay together. To start a separate task, return to Runs and choose **Start run**. Git deliveries and OpenCode requests use separate Runs.
+
+Select **Awaiting approval** to inspect the proposed action and choose **Allow once** or **Reject**. Typing “continue” does not authorize a command. If a request was cancelled, ask the assistant to continue in the same Run. It will request any permissions it needs again.
+
 ## From a repository to a reviewed change
 
 1. **Describe the outcome.** Create or select an assistant with coding enabled. Write the task and acceptance criteria in the Run composer.

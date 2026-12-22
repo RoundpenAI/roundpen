@@ -145,6 +145,8 @@ type ComposerProps = {
   repository: string | null
   setRepository: (repo: string | null) => void
   runs?: Run[]
+  followUpNumber?: number
+  startsNewRun?: boolean
   reviewApproval?: () => void
   shell?: boolean
 }
@@ -189,7 +191,9 @@ export function RunComposer(props: ComposerProps) {
     /^[\p{L}\p{N}_./ -]{1,240}$/u.test(repository.trim()) &&
     (repository.trim() === '.' || !repository.trim().split('/').some(part => ['', '.', '..', '.git', '.roundpen'].includes(part.toLowerCase())))
   )
-  const ready = !preparing && valid && !!draft.trim() && props.openCode !== 'opencode-go/'
+  const submitLabel = props.followUpNumber ? t('run.continueRun', { n: props.followUpNumber })
+    : t(runs ? 'run.start' : props.startsNewRun ? 'run.create' : 'run.send')
+  const ready = (!props.followUpNumber || connected) && !preparing && valid && !!draft.trim() && props.openCode !== 'opencode-go/'
     && (!system || services.some(service => service.executor === props.openCode))
   const send = () => { if (!locked && ready) submit(draft.trim()) }
   const hint = t(auto ? 'run.autoHint' : 'run.manualHint')
@@ -197,7 +201,7 @@ export function RunComposer(props: ComposerProps) {
     <>
       {runs && <RunIntro shell={shell} />}
       <div className="run-composer">
-        <textarea aria-label={t('run.task')} placeholder={t(runs ? 'run.placeholder' : 'run.next')}
+        <textarea aria-label={t('run.task')} placeholder={t(runs ? 'run.placeholder' : props.startsNewRun ? 'run.newPrompt' : 'run.next')}
           ref={input} value={draft} rows={runs ? 3 : 2} onChange={e => change(e.target.value)}
           onKeyDown={e => {
             if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
@@ -242,9 +246,9 @@ export function RunComposer(props: ComposerProps) {
               <IconStop />{t(queued ? 'run.dequeued' : 'run.pause')}
             </button>
           ) : (
-            <button className="rp-primary" aria-label={t(runs ? 'run.start' : 'run.send')} title={t('run.shortcut')} disabled={!ready}
+            <button className="rp-primary" aria-label={submitLabel} title={t('run.shortcut')} disabled={!ready}
               aria-keyshortcuts="Control+Enter Meta+Enter" onClick={send}>
-              {runs ? <><IconPlay />{t('run.start')}</> : <><IconArrowUp />{t('run.send')}</>}
+              {runs || props.startsNewRun ? <IconPlay /> : <IconArrowUp />}{submitLabel}
             </button>
           )}
         </div>

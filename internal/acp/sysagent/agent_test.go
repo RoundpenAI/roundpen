@@ -23,7 +23,7 @@ type memHistory struct {
 	rows []*agentsession.Message
 }
 
-func (m memHistory) ListMessages(context.Context, string, int) ([]*agentsession.Message, error) {
+func (m memHistory) ListModelMessages(context.Context, string, int) ([]*agentsession.Message, error) {
 	return m.rows, nil
 }
 

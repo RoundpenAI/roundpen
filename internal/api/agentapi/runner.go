@@ -893,7 +893,7 @@ func isQuestionRequest(req acp.RequestPermissionRequest) bool {
 func (r *runner) recentDigest() string {
 	var digest []automode.DigestMessage
 	if r.handler.Store != nil {
-		if rows, err := r.handler.Store.ListRecentMessages(r.ctx, r.session.ID, 200); err == nil {
+		if rows, err := r.handler.Store.ListModelMessages(r.ctx, r.session.ID, 200); err == nil {
 			for _, m := range agentsession.AssistantHistory(rows) {
 				digest = append(digest, automode.DigestMessage{Role: m.Role, Content: m.Content})
 			}

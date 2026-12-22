@@ -727,7 +727,7 @@ func (m *Manager) restorePreamble(ctx context.Context, sessionID, current string
 	if m.sys.History == nil || sessionID == "" {
 		return ""
 	}
-	rows, err := m.sys.History.ListMessages(ctx, sessionID, 2000)
+	rows, err := m.sys.History.ListModelMessages(ctx, sessionID, 2000)
 	if err != nil || len(rows) == 0 {
 		return ""
 	}

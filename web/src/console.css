@@ -374,6 +374,7 @@ body[theme-mode=dark] {
   background: var(--inset);
   border-radius: 18px 18px 5px 18px;
 }
+.run-follow-up { padding-top: 20px; }
 .run-request h1 { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 400 15px/1.65 var(--font); }
 .run-request button { margin: 4px -6px -6px; color: var(--muted); padding: 4px 6px; }
 .run-request button[aria-expanded=true] { background: none; color: var(--muted); }

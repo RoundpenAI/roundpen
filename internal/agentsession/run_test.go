@@ -111,6 +111,50 @@ func TestRunLifecycle(t *testing.T) {
 	if len(rows) != 2 || rows[0].RunStatus != "interrupted" || rows[0].RunID != retry.ID {
 		t.Fatal(rows)
 	}
+	// A reply cannot reopen a tracked checkout, a different session or an
+	// external executor, even if the client supplies a valid Run ID.
+	for _, target := range []struct {
+		sess *Session
+		id   string
+	}{{session, run.ID}, {second, old.ID}} {
+		if _, err := store.ContinueRun(ctx, target.sess, target.id, "continue"); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("unexpected continuation: %v", err)
+		}
+	}
+	external, err := store.BeginRun(ctx, second, "external", "", "", map[string]string{"executor": "opencode"})
+	check(err)
+	_, err = store.FinishRun(ctx, external.ID, "finished", GitResult{}, nil)
+	check(err)
+	if _, err := store.ContinueRun(ctx, second, external.ID, "continue"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("external continuation: %v", err)
+	}
+	// Tool identifiers can repeat between turns. A successful follow-up
+	// preserves the earlier failure for audit without failing the new turn.
+	chat, err := store.BeginRun(ctx, session, "question", "", "", nil)
+	check(err)
+	_, err = store.UpsertRunTool(ctx, session.ID, chat.ID, ToolMeta{ToolID: "same", Title: "Bash", Status: "failed"})
+	check(err)
+	_, err = store.FinishRun(ctx, chat.ID, "finished", GitResult{}, nil)
+	check(err)
+	follow, err := store.ContinueRun(ctx, session, chat.ID, "continue")
+	check(err)
+	if follow.RunID != chat.ID || follow.RunNumber != chat.Number || follow.ID == chat.ID {
+		t.Fatalf("invalid follow-up: %+v", follow)
+	}
+	check(store.Approval(ctx, chat.ID, true))
+	if _, err := store.ContinueRun(ctx, session, chat.ID, "continue"); !errors.Is(err, ErrRunBusy) {
+		t.Fatalf("continued through a pending decision: %v", err)
+	}
+	check(store.Approval(ctx, chat.ID, false))
+	_, err = store.UpsertRunTool(ctx, session.ID, chat.ID, ToolMeta{ToolID: "same", Title: "Bash", Status: "completed"})
+	check(err)
+	status, err = store.FinishRun(ctx, chat.ID, "finished", GitResult{}, nil)
+	check(err)
+	rows, err = store.RunMessages(ctx, chat)
+	check(err)
+	if status != "finished" || len(rows) != 4 || rows[1].ID == rows[3].ID {
+		t.Fatalf("turn boundaries lost: %s, %d rows", status, len(rows))
+	}
 	check(store.Delete(ctx, session.ID))
 	if _, err = store.GetRun(ctx, name, retry.ID); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatal(err)

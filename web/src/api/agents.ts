@@ -10,6 +10,7 @@ export type AgentProvider = {
 }
 
 export type AgentSession = {
+  kind?: 'chat' | 'routine' | 'worker'
   defaultExecutor?: string
   openCodeServices?: OpenCodeService[]
   projectId?: string
@@ -56,7 +57,7 @@ export type AgentMessage = {
   content: string
   meta?: AgentMessageMeta | null
   createdAt: string
-  /** Persistent Run linkage (user prompt id == run id). */
+  /** Only the initial user prompt shares the Run ID. Follow-ups have their own message IDs. */
   runId?: string
   runNumber?: number
   runStatus?: import('./runs').StoredRunStatus

@@ -182,6 +182,83 @@ test('reconnect recovers the final response without replaying a prompt', async (
   expect(prompts).toBe(1)
 })
 
+test('replying from Run 2 keeps its number, approval and transcript even after Run 3', async ({ page }) => {
+  const sent: ChatActionFrame[] = []
+  const request = { ...rows[4], id: 'second', runId: 'second', runNumber: 2, runStatus: 'review' }
+  const reply = { ...rows[4], id: 'follow', runId: 'second', runNumber: 2, runStatus: 'finished',
+    content: '继续', meta: { type: 'follow_up' } }
+  const history = [request, rows[5], { ...rows[0], id: 'third', runId: 'third', runNumber: 3, runStatus: 'finished' }, rows[3]]
+  let answered = false
+  await openRuns(page, frame => { if (frame.type !== 'auto') sent.push(frame) })
+  await page.route('**/v1/agent-sessions/sess-seed/messages', r => r.fulfill({ json: {
+    messages: answered ? [...history, reply, { ...rows[5], id: 'answer', content: '继续完成' }] : history,
+  } }))
+  await page.route('**/v1/assist-tickets/decision/resolve', async r => {
+    answered = true
+    await r.fulfill({ json: {} })
+    await pushChatFrame(page, { type: 'permission_resolved', ticketId: 'decision', message: 'allow' })
+    await pushChatFrame(page, { type: 'event', runId: 'second', event: { type: 'agent_message', text: '继续完成' } })
+    await pushChatFrame(page, { type: 'done', runId: 'second', runStatus: 'finished', stopReason: 'end_turn' })
+  })
+  await page.setViewportSize({ width: 390, height: 740 })
+  await page.goto(session + '?run=2')
+  await page.getByLabel('任务描述').fill('继续')
+  await page.getByRole('button', { name: '继续 Run #2' }).click()
+  await expect.poll(() => sent).toEqual([{ type: 'follow_up', runId: 'second', text: '继续' }])
+  await pushChatFrame(page, { type: 'event', runId: 'second', event: { type: 'run_follow_up', id: 'follow', number: 2, text: '继续' } })
+  await pushChatFrame(page, { type: 'permission_request', runId: 'second', ticketId: 'decision', requestId: 'tool', title: 'Bash',
+    options: [{ optionId: 'allow', name: 'Allow once', kind: 'allow_once' }] })
+  await expect(page).toHaveURL(session + '?run=2')
+  await expect(page.getByText('见 README', { exact: true })).toBeVisible()
+  await expect(page.getByText('请核对计数器测试')).toHaveCount(0)
+  await page.getByRole('button', { name: '待审批' }).click()
+  expect(sent).toHaveLength(1)
+  await page.getByRole('dialog').getByRole('button', { name: '允许一次' }).click()
+  await expect(page.getByText('继续完成')).toBeVisible()
+  expect(sent[1]).toMatchObject({ type: 'permission', requestId: 'tool', optionId: 'allow' })
+  await page.reload()
+  await expect(page.getByText('见 README', { exact: true })).toBeVisible()
+  await expect(page.getByText('继续完成')).toBeVisible()
+  // Session pagination can cut off the opening question on a later visit.
+  const answer = { ...rows[5], id: 'answer', content: '继续完成' }
+  await page.route('**/v1/agent-sessions/sess-seed/messages', r => r.fulfill({
+    json: { messages: [...history.slice(2), reply, answer], hasMore: true },
+  }))
+  await page.route('**/v1/runs/second', r => r.fulfill({
+    json: { run: { ...stored, id: 'second', number: 2 }, messages: [request, rows[5], reply, answer] },
+  }))
+  await page.reload()
+  await expect(page.getByText('见 README', { exact: true })).toBeVisible()
+  await expect(page.getByText('继续完成')).toHaveCount(1)
+  await expect(page.getByRole('link', { name: 'Run #2' })).toHaveAttribute('href', '/runs/second')
+  await page.getByRole('link', { name: '返回 Runs' }).click()
+  await expect(page.locator('.run-row')).toHaveCount(2)
+  await page.getByLabel('任务描述').fill('另一个任务')
+  await page.getByRole('button', { name: '开始 Run' }).click()
+  await expect(page).toHaveURL(session + '?run=4')
+})
+
+test('a rejected reply stays in the draft and never queues a new prompt', async ({ page }) => {
+  const sent: ChatActionFrame[] = []
+  await openRuns(page)
+  await page.route('**/v1/agent-sessions/sess-seed/messages', r => r.fulfill({ json: { messages: [
+    { ...rows[4], id: 'second', runId: 'second', runNumber: 2, runStatus: 'review' }, rows[5],
+  ] } }))
+  await page.route('**/v1/agent-sessions/*/actions', r => {
+    const frame = r.request().postDataJSON()
+    if (frame.type === 'auto') return r.fulfill({ json: {} })
+    sent.push(frame)
+    return r.fulfill({ status: 409, json: { error: '正在等待审批' } })
+  })
+  await page.goto(session + '?run=2')
+  await page.getByLabel('任务描述').fill('继续')
+  await page.getByRole('button', { name: '继续 Run #2' }).click()
+  await expect(page.getByText('正在等待审批')).toBeVisible()
+  await expect(page.getByLabel('任务描述')).toHaveValue('继续')
+  await expect(page).toHaveURL(session + '?run=2')
+  expect(sent).toEqual([{ type: 'follow_up', runId: 'second', text: '继续' }])
+})
+
 test('a browser task hands off one prompt without replay on refresh', async ({ page }) => {
   const sent: string[] = []
   await openRuns(page, frame => {

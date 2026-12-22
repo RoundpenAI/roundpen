@@ -413,6 +413,8 @@ func (s *Store) UpsertRunTool(ctx context.Context, sessionID, runID string, patc
 	row := s.DB.QueryRowContext(ctx, `
 		SELECT id, content, meta, created_at FROM agent_messages
 		WHERE session_id=$1 AND role='tool' AND meta->>'toolId'=$2 AND run_id IS NOT DISTINCT FROM NULLIF($3,'')
+		AND ($3='' OR created_at >= (SELECT max(created_at) FROM agent_messages
+		  WHERE run_id=$3 AND role='user' AND (id=$3 OR meta->>'type'='follow_up')))
 		ORDER BY created_at ASC LIMIT 1`, sessionID, toolID, runID)
 	var (
 		id, content string
@@ -605,6 +607,35 @@ func (s *Store) RunMessages(ctx context.Context, run *Run) ([]*Message, error) {
 		LEFT JOIN agent_runs r ON r.id = m.run_id AND m.role = 'user'
 		WHERE m.session_id=$1 AND m.run_id=$2
 		ORDER BY m.created_at ASC, m.id ASC`, run.SessionID, run.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanMessages(rows)
+}
+
+// ListModelMessages reads the newest context, in chronological order. When
+// replying to an older Run, keep its initial context and its own later turns,
+// excluding work the user did in other Runs after that task started.
+func (s *Store) ListModelMessages(ctx context.Context, sessionID string, limit int) ([]*Message, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+		WITH latest AS (
+			SELECT run_id,meta FROM agent_messages WHERE session_id=$1 AND role='user'
+			ORDER BY created_at DESC,id DESC LIMIT 1
+		), focus AS (
+			SELECT r.id,r.started_at FROM latest l JOIN agent_runs r ON r.id=l.run_id
+			WHERE l.meta->>'type'='follow_up' AND r.session_id=$1
+		)
+		SELECT * FROM (
+			SELECT m.id,m.session_id,m.role,m.content,m.meta,m.created_at,
+			       coalesce(m.run_id,''),coalesce(r.ordinal,0),coalesce(r.status,''),coalesce(r.repository,'')
+			FROM agent_messages m
+			LEFT JOIN agent_runs r ON r.id=m.run_id AND m.role='user'
+			LEFT JOIN focus f ON true
+			WHERE m.session_id=$1 AND (f.id IS NULL OR m.created_at<f.started_at OR m.run_id=f.id
+			  OR (m.role='event' AND m.meta->>'type'='clear'))
+			ORDER BY m.created_at DESC,m.id DESC LIMIT $2
+		) recent ORDER BY created_at,id`, sessionID, limit)
 	if err != nil {
 		return nil, err
 	}

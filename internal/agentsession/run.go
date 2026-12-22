@@ -56,6 +56,62 @@ var ErrRunBusy = errors.New("a Run is already using this workspace")
 
 // Serialize admission, not execution. Ordinary turns can still run concurrently
 // across sessions, but a tracked diff must not mix two assistants' changes.
+func lockWorkspace(ctx context.Context, tx *sql.Tx, sess *Session, repo string) error {
+	var owner string
+	var err error
+	if err = tx.QueryRowContext(ctx, `SELECT u.username FROM users u JOIN agent_sessions s ON u.username=s.user_id
+ WHERE s.id=$1 AND s.user_id=$2 AND s.status='active' FOR UPDATE OF u`, sess.ID, sess.UserID).Scan(&owner); err != nil {
+		return err
+	}
+	var busy bool
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT FROM agent_runs r JOIN agent_sessions s ON s.id=r.session_id
+ WHERE s.user_id=$1 AND r.status IN ('running','approval')
+ AND (r.session_id=$2 OR r.repository<>'' OR $3<>''))`, owner, sess.ID, repo).Scan(&busy); err != nil {
+		return err
+	}
+	if busy {
+		return ErrRunBusy
+	}
+	return nil
+}
+
+// ContinueRun adds a user turn to a conversation without replacing the original
+// prompt, reusing a permission decision or creating a queued Run. Git snapshots
+// and external executors have separate delivery and history contracts.
+func (s *Store) ContinueRun(ctx context.Context, sess *Session, id, text string) (*Message, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if err := lockWorkspace(ctx, tx, sess, ""); err != nil {
+		return nil, err
+	}
+	msg := &Message{ID: uuid.NewString(), SessionID: sess.ID, RunID: id, RunStatus: "running",
+		Role: RoleUser, Content: text, Meta: json.RawMessage(`{"type":"follow_up"}`)}
+	err = tx.QueryRowContext(ctx, `UPDATE agent_runs r SET status='running',finished_at=NULL
+ FROM agent_sessions s JOIN agent_messages m ON m.session_id=s.id
+ WHERE r.id=$1 AND m.id=r.id AND r.session_id=s.id AND s.id=$2 AND s.user_id=$3 AND s.kind='chat'
+ AND r.finished_at IS NOT NULL AND r.repository='' AND coalesce(m.meta->>'executor','')=''
+ AND (s.project_id IS NULL OR EXISTS (SELECT FROM projects p LEFT JOIN projects parent ON parent.id=p.parent_id
+   WHERE p.id=s.project_id AND p.user_id=s.user_id AND p.status='active' AND (p.parent_id IS NULL OR parent.status='active')))
+ AND NOT EXISTS (SELECT FROM agent_messages c WHERE c.session_id=s.id AND c.role='event'
+   AND c.meta->>'type'='clear' AND c.created_at>=r.started_at)
+ RETURNING r.ordinal`, id, sess.ID, sess.UserID).Scan(&msg.RunNumber)
+	if err != nil {
+		return nil, err
+	}
+	if err = tx.QueryRowContext(ctx, `INSERT INTO agent_messages (id,session_id,role,content,meta,created_at,run_id)
+ VALUES ($1,$2,'user',$3,$4,clock_timestamp(),$5) RETURNING created_at`,
+		msg.ID, sess.ID, text, []byte(msg.Meta), id).Scan(&msg.CreatedAt); err != nil {
+		return nil, err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE agent_sessions SET updated_at=$2 WHERE id=$1`, sess.ID, msg.CreatedAt); err != nil {
+		return nil, err
+	}
+	return msg, tx.Commit()
+}
+
 func (s *Store) BeginRun(ctx context.Context, sess *Session, prompt, repo, retry string, meta any) (*Run, error) {
 	if meta == nil {
 		meta = map[string]string{"type": "user"}
@@ -69,20 +125,10 @@ func (s *Store) BeginRun(ctx context.Context, sess *Session, prompt, repo, retry
 		return nil, err
 	}
 	defer tx.Rollback()
-	var owner string
-	if err = tx.QueryRowContext(ctx, `SELECT u.username FROM users u JOIN agent_sessions s ON u.username=s.user_id
- WHERE s.id=$1 AND s.user_id=$2 AND s.status='active' FOR UPDATE OF u`, sess.ID, sess.UserID).Scan(&owner); err != nil {
+	if err := lockWorkspace(ctx, tx, sess, repo); err != nil {
 		return nil, err
 	}
-	var busy bool
-	if err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT FROM agent_runs r JOIN agent_sessions s ON s.id=r.session_id
- WHERE s.user_id=$1 AND r.status IN ('running','approval')
- AND (r.session_id=$2 OR r.repository<>'' OR $3<>''))`, owner, sess.ID, repo).Scan(&busy); err != nil {
-		return nil, err
-	}
-	if busy {
-		return nil, ErrRunBusy
-	}
+	owner := sess.UserID
 	run := &Run{ID: uuid.NewString(), SessionID: sess.ID, AssistantID: sess.AssistantID, Status: "running", Prompt: prompt, Repository: repo, RetryOf: retry}
 	// A project chat has its own working copy, distinct from the assistant's primary chat.
 	var pid, projectPath string
@@ -143,6 +189,7 @@ func (s *Store) FinishRun(ctx context.Context, id, status string, git GitResult,
 	err = s.DB.QueryRowContext(ctx, `UPDATE agent_runs SET
  status=CASE WHEN $2='finished' AND EXISTS (
    SELECT FROM agent_messages WHERE run_id=$1 AND role='tool'
+   AND created_at >= (SELECT max(created_at) FROM agent_messages WHERE run_id=$1 AND role='user' AND (id=$1 OR meta->>'type'='follow_up'))
    AND (meta->>'status' IN ('failed','error','pending','in_progress')
      OR (meta->>'title'='Bash' AND meta->'output'->>'exitCode'<>'0'))
  ) THEN 'review' ELSE $2 END,git=$3,patch=$4,finished_at=now()

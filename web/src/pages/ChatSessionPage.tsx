@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState } 
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { Banner, Spin } from '@douyinfe/semi-ui-19'
 import { IconArrowLeft, IconChevronRight, IconDesktop, IconSetting } from '@douyinfe/semi-icons'
-import { runsApi, projects, type Project } from '../api'
+import { runsApi, projects, type AgentMessage, type Project } from '../api'
 import { AgentBrowserPanel } from '../components/AgentBrowserPanel'
 import { RunApproval } from '../components/RunApproval'
 import { useAssistantLayout } from '../components/AssistantLayout'
@@ -10,7 +10,7 @@ import { RunComposer, RunStatus } from '../components/RunHome'
 import { useT } from '../i18n'
 import { systemOpenCode } from '../lib/openCode'
 import { useRunDrafts } from '../lib/runDrafts'
-import { collectRuns, runPrompt, type Run } from '../lib/runs'
+import { collectRuns, runPrompt } from '../lib/runs'
 import { useRunSession } from '../lib/useRunSession'
 import { wsStatusLabel } from '../lib/sessionWsUi'
 
@@ -53,14 +53,27 @@ function Session({ id }: { id: string }) {
   const [reviewTicket, setReviewTicket] = useState<string | null>(null)
   const reviewApproval = perm ? () => setReviewTicket(perm.ticketId) : undefined
   const state = perm ? 'approval' : queued ? 'queued' : busy ? 'running' : undefined
-  const runs = useMemo(() => collectRuns(messages, state), [messages, state])
-  const current = runs.at(-1)
   const selected = params.get('run')
-  const recent = selected === null ? undefined : runs.find(r => r.number === Number(selected))
   const record = params.get('record')
-  const [archived, setArchived] = useState<{ id: string; run?: Run }>()
-  const lookup = histReady && !recent && selected && record
-  const run = recent ?? (lookup && archived?.id === record ? archived.run : undefined)
+  const [archived, setArchived] = useState<{ id: string; messages?: AgentMessage[] }>()
+  const first = selected && messages.find(m => m.role === 'user' && m.runNumber === Number(selected))
+  const lookup = histReady && selected && (first ? first.meta?.type === 'follow_up' && first.runId : record)
+  const history = lookup && archived?.id === lookup ? archived.messages : undefined
+  const runs = useMemo(() => {
+    // A reply can bring an old Run back into the recent window without its
+    // original question. Restore just the missing prefix before the live turn.
+    if (first && history) {
+      const at = messages.indexOf(first)
+      const overlap = history.findIndex(m => m.id === first.id)
+      const prefix = overlap < 0 ? history : history.slice(0, overlap)
+      return collectRuns([...messages.slice(0, at), ...prefix, ...messages.slice(at)], state)
+    }
+    return collectRuns(messages, state)
+  }, [messages, state, history, first])
+  const current = runs.at(-1)
+  const nextNumber = runs.reduce((max, item) => Math.max(max, item.number), 0) + 1
+  const recent = selected === null ? undefined : runs.find(r => r.number === Number(selected))
+  const run = recent ?? (history && collectRuns(history)[0])
   const defaultRepo = project
     ? project.automatic || project.tracked || project.repoUrl ? project.repoPath : null
     : run?.request.repository || null
@@ -78,15 +91,14 @@ function Session({ id }: { id: string }) {
        && !['running','approval'].includes(current.request.runStatus)) void refreshProjects()
   }, [current?.request.runId, current?.request.repository, current?.request.runStatus, refreshProjects])
 
-  // The live transcript only contains the latest 2,000 messages. A history
-  // link can still reopen and retry an older Run in its original session.
+  // A history link can reopen a Run outside the recent session window.
   useEffect(() => {
     if (!lookup) return
     const controller = new AbortController()
     runsApi.get(lookup, controller.signal).then(data => {
       if (controller.signal.aborted) return
       const match = data.run.sessionId === id && data.run.number === Number(selected)
-      setArchived({ id: lookup, run: match ? collectRuns(data.messages)[0] : undefined })
+      setArchived({ id: lookup, messages: match ? data.messages : undefined })
     }).catch(() => {
       if (!controller.signal.aborted) setArchived({ id: lookup })
     })
@@ -103,13 +115,22 @@ function Session({ id }: { id: string }) {
     }
   }, [drafts, id, session, location.pathname, location.search])
 
+  const followUpId = session?.providerId === 'sysadmin' && (!session.kind || session.kind === 'chat')
+    && !run?.request.repository && !repository && !run?.request.meta?.executor && !openCode
+    ? run?.request.runId : undefined
   const submit = (text: string, replace = false) => {
+    if (followUpId && !replace) {
+      void live.followUp(followUpId, text).then(sent => {
+        if (sent) setDraft(value => value.trim() === text ? '' : value)
+      })
+      return
+    }
     const ongoing = !!openCode && continueChat && !replace
     live.submit(text, { repository: repository?.trim(), executor: replace ? undefined : openCode || undefined, continueChat: ongoing || undefined })
     if (!ongoing) setOpenCode(undefined)
     setDraft('')
     setRepository(undefined)
-    setParams({ run: String((current?.number ?? 0) + 1) }, { replace })
+    setParams({ run: String(nextNumber) }, { replace })
   }
 
   const submitPending = useEffectEvent((text: string) => {
@@ -156,7 +177,7 @@ function Session({ id }: { id: string }) {
     const confirmKey = systemOpenCode(executor) ? 'run.ocSystemRetry' : executor?.startsWith('opencode-go/') ? 'run.ocRetry' : executor ? 'run.openCodeRetry' : 'run.retryConfirm'
     if (!window.confirm(t(confirmKey))) return
     live.submit(runPrompt(run.request), { repository: run.request.repository, retryOf: run.request.runId, executor })
-    setParams({ run: String((current?.number ?? 0) + 1) })
+    setParams({ run: String(nextNumber) })
   }
   const pack = assistant?.skillPack || trialPack
   const tools = pack && !project && (
@@ -171,6 +192,7 @@ function Session({ id }: { id: string }) {
       connected={wsOpen} auto={live.autoMode} toggleAuto={live.toggleAuto}
       busy={busy} queued={queued} shell={assistant?.capabilities?.shell}
       runs={run ? undefined : runs} reviewApproval={reviewApproval}
+      followUpNumber={followUpId ? run?.number : undefined} startsNewRun={!!run?.request.runId && !followUpId}
       cancel={() => {
         const unsent = live.cancel()
         if (unsent) {
@@ -232,7 +254,7 @@ function Session({ id }: { id: string }) {
           <div ref={scroller} className="run-scroll chat-pane-scroll">
             <div className={run ? 'run-width run-detail' : 'run-width'}>
               {!run && tools}
-              {selected && !run && (lookup && archived?.id !== record ? <Spin /> :
+              {selected && !run && (lookup && archived?.id !== lookup ? <Spin /> :
                 <p role="alert" className="run-warning">{t('run.missing')}</p>)}
               {run ? (
                 <Suspense fallback={<div className="rp-loading"><Spin /></div>}>

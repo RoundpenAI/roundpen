@@ -116,7 +116,7 @@ function upsertToolMessage(
   return [
     ...prev,
     {
-      id: `tool-${patch.toolId}`,
+      id: `tool-${prev.length}-${patch.toolId}`,
       sessionId,
       role: 'tool',
       content:
@@ -236,6 +236,10 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, c
           const previous = prev.findLast(m => m.role === 'user')
           const current = saved.findLast(m => m.role === 'user')
           if (current?.runNumber && previous?.runNumber) {
+            // Resuming an earlier Run can lower the ordinal.
+            if (current.meta?.type === 'follow_up' || previous.meta?.type === 'follow_up') {
+              return Date.parse(current.createdAt) >= Date.parse(previous.createdAt) ? saved : prev
+            }
             return current.runNumber >= previous.runNumber ? saved : prev
           }
           const count = (rows: AgentMessage[]) => rows.filter(m => m.role === 'user').length
@@ -348,11 +352,13 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, c
           setBusy(true)
           const e = msg.event
           const runId = msg.runId || e.id
-          if (e.type === 'run_started' && runId) {
+          if ((e.type === 'run_started' || e.type === 'run_follow_up') && runId) {
+            const followUp = e.type === 'run_follow_up'
             const user: AgentMessage = {
-              role: 'user', id: runId, sessionId: id, runId, runNumber: e.number,
+              role: 'user', id: followUp && e.id ? e.id : runId, sessionId: id, runId, runNumber: e.number,
               content: e.text ?? '', createdAt: e.startedAt ?? nowIso(), repository: e.repository,
-              meta: { executor: e.executor },
+              runStatus: followUp ? 'running' : undefined,
+              meta: followUp ? { type: 'follow_up' } : { executor: e.executor },
             }
             const local = localTurn.current
             setMessages(prev => {
@@ -510,7 +516,7 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, c
           // Keep diagnostics on that run and leave the composer to done.
           if (msg.runId && msg.runStatus) {
             setMessages(prev => {
-              const start = prev.findIndex(m => m.role === 'user' && m.runId === msg.runId)
+              const start = prev.findLastIndex(m => m.role === 'user' && m.runId === msg.runId)
               if (start < 0) return prev
               const next = prev.findIndex((m, i) => i > start && m.role === 'user')
               const end = next < 0 ? prev.length : next
@@ -703,6 +709,25 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, c
     }
   }
 
+  // The server admits the reply to this Run or rejects it. Never put it
+  // into the new-prompt outbox, even when the connection drops mid-request.
+  const followUp = async (runId: string, text: string) => {
+    if (!text.trim() || busy || perm || queued || !histReady || !wsOpen) return false
+    version.current++
+    setError(null)
+    setBusy(true)
+    localTurn.current = true
+    try {
+      await agents.sessionAction(id, { type: 'follow_up', runId, text })
+      return true
+    } catch (e) {
+      localTurn.current = false
+      setBusy(false)
+      setError(e instanceof Error ? e.message : String(e))
+      return false
+    }
+  }
+
   const cancel = () => {
     if (outboxRef.current.length) {
       const [text] = outboxRef.current
@@ -746,6 +771,6 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, c
   return {
     session, messages, busy, queued, error, perm, browserSeen,
     histReady, statusReady, reload: () => { setError(null); setRetry(n => n + 1) }, wsStatus, wsDetail,
-    wsOpen, autoMode, deciding, approvalError, toggleAuto, submit, cancel, answerPerm,
+    wsOpen, autoMode, deciding, approvalError, toggleAuto, submit, followUp, cancel, answerPerm,
   }
 }

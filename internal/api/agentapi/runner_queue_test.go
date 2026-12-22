@@ -45,7 +45,7 @@ func queueTestRunner(t *testing.T, llmURL string) (*runner, *agentsession.Store)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sys := manager.SysDeps{}
+	sys := manager.SysDeps{History: store}
 	if llmURL != "" {
 		sys.LLM = func(string) sysagent.LLMConfig {
 			return sysagent.LLMConfig{BaseURL: llmURL + "/llmgw/openai", APIKey: "k", Model: "m"}
@@ -273,4 +273,52 @@ func TestOpenCodeHistoryPersistsOnlyOptedInDialogue(t *testing.T) {
 		t.Fatal("OpenCode turns in system assistant history")
 	}
 	r.finishTrackedRun(ctx, "finished", "end_turn")
+}
+
+func TestFollowUpReusesSelectedRun(t *testing.T) {
+	llm := queueLLM(t)
+	r, store := queueTestRunner(t, llm.URL)
+	r.rt.SetEventHandler(r.onEvent)
+	ctx := t.Context()
+	first, err := r.beginTrackedRun(ctx, "original", "", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.persist(agentsession.RoleAssistant, "earlier answer", nil)
+	r.finishTrackedRun(ctx, "review", "end_turn")
+	other, err := r.beginTrackedRun(ctx, "unrelated", "", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.markRunApproval(true)
+	if err := r.followUp(first.ID, "continue"); err == nil || len(r.pendingSnapshot()) != 0 {
+		t.Fatal("queued a follow-up during approval")
+	}
+	r.finishTrackedRun(ctx, "finished", "end_turn")
+	if err := r.followUp(first.ID, "continue"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "follow-up to finish", func() bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return !r.busy
+	})
+	runs, err := store.Runs(ctx, r.session.UserID, "", "", "")
+	if err != nil || len(runs) != 2 || runs[0].ID != other.ID || runs[1].ID != first.ID || runs[1].Status != "finished" {
+		t.Fatalf("unexpected runs: %+v, %v", runs, err)
+	}
+	rows, err := store.RunMessages(ctx, first)
+	if err != nil || len(rows) != 4 || rows[0].Content != "original" || rows[1].Content != "earlier answer" ||
+		rows[2].RunID != first.ID || rows[2].RunNumber != first.Number || rows[2].Content != "continue" || rows[3].Content != "ok" {
+		dump, _ := json.Marshal(rows)
+		t.Fatalf("unexpected transcript: %s, %v", dump, err)
+	}
+	history, err := store.ListModelMessages(ctx, r.session.ID, 20)
+	if err != nil || len(history) != 4 || history[0].Content != "original" || history[2].Content != "continue" {
+		t.Fatalf("unexpected history: %+v, %v", history, err)
+	}
+	r.persist(agentsession.RoleEvent, "clear", map[string]string{"type": "clear"})
+	if err := r.followUp(first.ID, "continue"); err == nil {
+		t.Fatal("reopened a Run across a context reset")
+	}
 }

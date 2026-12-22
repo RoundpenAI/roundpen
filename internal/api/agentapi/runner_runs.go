@@ -47,6 +47,29 @@ func (r *runner) clearActiveRun() {
 	r.setActiveRun(nil)
 }
 
+// A follow-up must never fall through to the normal prompt queue. In
+// particular, typing "continue" does not resolve an outstanding permission.
+func (r *runner) followUp(id, text string) error {
+	r.mu.Lock()
+	busy := r.busy || r.runID != "" || len(r.perms) > 0 || len(r.pending) > 0
+	r.mu.Unlock()
+	if busy {
+		return agentsession.ErrRunBusy
+	}
+	msg, err := r.handler.Store.ContinueRun(r.ctx, r.session, id, text)
+	if err != nil {
+		return err
+	}
+	r.setActiveRun(&agentsession.Run{ID: id})
+	r.broadcast(streamOut{Type: "event", RunID: id, Event: map[string]any{
+		"type": "run_follow_up", "id": msg.ID, "number": msg.RunNumber, "text": text, "startedAt": msg.CreatedAt,
+	}})
+	r.mu.Lock()
+	r.beginTurnLocked(text)
+	r.mu.Unlock()
+	return nil
+}
+
 // beginTrackedRun creates a persistent Run (and its user message) for a prompt.
 func (r *runner) beginTrackedRun(ctx context.Context, text, repo, retryOf string, meta any) (*agentsession.Run, error) {
 	if r.handler == nil || r.handler.Store == nil || r.session == nil {

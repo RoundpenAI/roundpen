@@ -34,6 +34,8 @@ export type RunCommand = {
 export type Run = {
   number: number
   request: AgentMessage
+  followUps: { request: AgentMessage; priorReply?: string; priorError?: string }[]
+  priorFailures: number
   state: RunState
   files: Map<string, FileOperation[]>
   commands: RunCommand[]
@@ -121,11 +123,30 @@ function moveReplyToUpdates(run: Run) {
 export function collectRuns(messages: AgentMessage[], live?: 'queued' | 'running' | 'approval'): Run[] {
   const runs: Run[] = []
   let run: Run | undefined
+  let highest = 0
   for (const message of messages) {
     const { role, meta, content } = message
     if (role === 'user') {
+      // A reply can revisit an earlier Run. Keep the original prompt and
+      // audit trail, and put the most recently active conversation last.
+      const index = meta?.type === 'follow_up' && message.runId
+        ? runs.findIndex(item => item.request.runId === message.runId) : -1
+      if (index >= 0) {
+        run = runs.splice(index, 1)[0]
+        run.followUps.push({ request: message, priorReply: run.reply, priorError: run.error })
+        run.request = { ...run.request, runStatus: message.runStatus }
+        run.priorFailures = run.failures
+        run.reply = undefined
+        run.error = undefined
+        run.pending = undefined
+        run.state = 'unknown'
+        runs.push(run)
+        continue
+      }
+      const number = message.runNumber ?? highest + 1
+      highest = Math.max(highest, number)
       run = {
-        number: message.runNumber ?? (runs.at(-1)?.number ?? 0) + 1, request: message, state: 'unknown',
+        number, request: message, state: 'unknown', followUps: [], priorFailures: 0,
         files: new Map(), commands: [], otherTools: [], decisions: [], updates: [], failures: 0,
       }
       runs.push(run)
@@ -173,12 +194,12 @@ export function collectRuns(messages: AgentMessage[], live?: 'queued' | 'running
       run.state = 'cancelled'
     } else {
       const incomplete = meta?.stopReason && meta.stopReason !== 'end_turn'
-      run.state = run.failures || incomplete || !run.reply ? 'review' : 'finished'
+      run.state = run.failures > run.priorFailures || incomplete || !run.reply ? 'review' : 'finished'
     }
   }
   for (const item of runs) {
     if (item.request.runStatus) item.state = item.request.runStatus
-    if (item.state === 'finished' && (!item.reply || item.failures)) item.state = 'review'
+    if (item.state === 'finished' && (!item.reply || item.failures > item.priorFailures)) item.state = 'review'
   }
   if (run && live && ['unknown', 'running', 'approval'].includes(run.state)) run.state = live
   return runs

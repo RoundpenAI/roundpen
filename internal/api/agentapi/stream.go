@@ -73,6 +73,7 @@ type streamIn struct {
 	// Repository is an optional workspace-relative git repo for Run delivery.
 	Repository string `json:"repository,omitempty"`
 	// RetryOf restarts a previous Run with the same prompt/repo.
+	RunID        string `json:"runId,omitempty"`
 	RetryOf      string `json:"retryOf,omitempty"`
 	Executor     string `json:"executor,omitempty"`
 	ContinueChat bool   `json:"continueChat,omitempty"`
@@ -232,6 +233,20 @@ func (h *Handler) sessionAction(w http.ResponseWriter, r *http.Request) {
 	defer reply.close()
 
 	switch strings.ToLower(strings.TrimSpace(in.Type)) {
+	case "follow_up":
+		if sess.UserID != user.Username || sess.Kind != "chat" || sess.ProviderID != DefaultAssistantProvider ||
+			in.RunID == "" || strings.TrimSpace(in.Text) == "" || in.Executor != "" || in.Repository != "" || in.RetryOf != "" {
+			httpx.WriteErr(w, http.StatusBadRequest, "无法在此 Run 中继续")
+			return
+		}
+		if err := run.followUp(in.RunID, strings.TrimSpace(in.Text)); err != nil {
+			if errors.Is(err, agentsession.ErrRunBusy) {
+				httpx.WriteErr(w, http.StatusConflict, "任务正在执行或等待审批，请先处理当前任务。回复未发送。")
+			} else {
+				httpx.WriteErr(w, http.StatusConflict, "无法继续此 Run，请刷新后查看任务状态。")
+			}
+			return
+		}
 	case "prompt":
 		switch {
 		case in.Executor == "":

@@ -58,6 +58,8 @@ export const zh_CN: Record<MessageKey, string> = {
   'run.first': '从专业技能商店选择现成技能，或手动定制助手的名称、身份和能力。',
   'run.task': '任务描述',
   'run.placeholder': '例如：修复登录页表单校验，并补充测试…',
+  'run.continueRun': '继续 Run #{n}',
+  'run.newPrompt': '发送后将新建 Run…',
   'run.next': '继续提问或补充要求…',
   'run.addToDraft': '加入会话草稿',
   'run.workspace': '打开共享工作区',

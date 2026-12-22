@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { MarkdownRender, Spin, Toast } from '@douyinfe/semi-ui-19'
 import {
@@ -83,6 +83,11 @@ export function RunDetail({ run, latest, assistantName, fill, shell, retry, stor
   const record = stored ?? (metadata?.id === id ? metadata : undefined)
   const sessionUrl = stored?.assistantId && runSessionUrl(stored)
   const status = <RunStatus state={run.state} />
+  const latestPromptId = run.followUps.at(-1)?.request.id
+  const lastPrompt = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (latestPromptId) lastPrompt.current?.scrollIntoView({ block: 'start' })
+  }, [latestPromptId])
   const approval = run.state === 'approval' && reviewApproval && (
     <button type="button" className="rp-link run-review" aria-label={t('run.approval')} aria-haspopup="dialog" onClick={reviewApproval}>
       {status}<IconChevronRight />
@@ -123,6 +128,17 @@ export function RunDetail({ run, latest, assistantName, fill, shell, retry, stor
       </div>}
       {record && <RunProject key={'project-' + record.id} stored={record} active={active} />}
       <Request text={runPrompt(run.request)} />
+      {run.followUps.map(({ request, priorReply, priorError }) => (
+        <Fragment key={request.id}>
+          {priorReply && <MarkdownRender className="run-markdown" raw={priorReply} format="md" />}
+          {priorError && <details className="run-error">
+            <summary>{t('run.errorDetail')}</summary><pre>{priorError}</pre>
+          </details>}
+          <div className="run-follow-up" ref={request.id === latestPromptId ? lastPrompt : undefined}>
+            <Request text={runPrompt(request)} />
+          </div>
+        </Fragment>
+      ))}
       <section className="run-answer">
         <div className="run-byline">
           <img src={publicAsset('favicon.svg')} width="20" height="20" alt="" />
