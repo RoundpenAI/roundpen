@@ -32,4 +32,4 @@ service_port          = 9527
 checkport             = true
 ctl_stop              = true
 disable_authorization_path = false
-changelog             = 2.6.26 编码任务可随时补充要求、排队、查看计划和实时差异。支持多文件修改预览、独立工作树、测试复验，以及从评审结果中勾选需要修复的问题。
+changelog             = 2.6.27 可导入个人 auth.json，在 Run 中使用 ChatGPT 订阅运行 Codex。按 Enter 发送，Shift+Enter 换行，中文输入法回车选词不会误发。

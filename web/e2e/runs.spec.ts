@@ -135,6 +135,23 @@ test('start, inspect and approve, check delivery, then draft a verification run'
   expect(sent).toEqual(['写一个文件'])
 })
 
+test('Enter sends a message, Shift+Enter inserts a line and IME confirmation keeps the draft', async ({ page }) => {
+  const sent: string[] = []
+  await openRuns(page, frame => { if (frame.type === 'prompt') sent.push(frame.text!) })
+  await page.goto(session + '?run=2')
+  const input = page.getByLabel('任务描述')
+  await input.fill('查看文档')
+  await expect(page.getByRole('button', { name: '发送', exact: true })).toBeEnabled()
+  await input.dispatchEvent('keydown', { key: 'Enter', isComposing: true })
+  await input.dispatchEvent('keydown', { key: 'Enter', keyCode: 229 })
+  await input.press('Shift+Enter')
+  await input.pressSequentially('README')
+  await expect(input).toHaveValue('查看文档\nREADME')
+  expect(sent).toEqual([])
+  await input.press('Enter')
+  await expect.poll(() => sent).toEqual(['查看文档\nREADME'])
+})
+
 test('narrow view supports menu, keyboard submission and cancellation', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 740 })
   await openRuns(page, frame => {
@@ -204,7 +221,8 @@ test('replying from Run 2 keeps its number, approval and transcript even after R
   await page.setViewportSize({ width: 390, height: 740 })
   await page.goto(session + '?run=2')
   await page.getByLabel('任务描述').fill('继续')
-  await page.getByRole('button', { name: '继续 Run #2' }).click()
+  await expect(page.getByRole('button', { name: '继续 Run #2' })).toBeEnabled()
+  await page.getByLabel('任务描述').press('Enter')
   await expect.poll(() => sent).toEqual([{ type: 'follow_up', runId: 'second', text: '继续' }])
   await pushChatFrame(page, { type: 'event', runId: 'second', event: { type: 'run_follow_up', id: 'follow', number: 2, text: '继续' } })
   await pushChatFrame(page, { type: 'permission_request', runId: 'second', ticketId: 'decision', requestId: 'tool', title: 'Bash',
@@ -1276,4 +1294,41 @@ test('saved patch review submits only selected findings for a separate fix Run',
   await expect.poll(() => sent[2]?.text).toContain('app.ts:12')
   expect(sent[2].text).not.toContain('提取常量')
   expect(sent[2]).not.toHaveProperty('reviewOf')
+})
+
+test('Codex imports a private login, disconnects, and sends only the executor', async ({ page }) => {
+  const sent: ChatActionFrame[] = []
+  const uploads: string[] = []
+  let connected = false
+  await page.route('**/v1/me/codex', async route => {
+    const request = route.request()
+    if (request.method() === 'PUT') {
+      uploads.push(request.postDataJSON().auth)
+      connected = true
+    }
+    if (request.method() === 'DELETE') connected = false
+    await route.fulfill({ json: { connected } })
+  })
+  await openRuns(page, frame => { if (frame.type === 'prompt') sent.push(frame) })
+  const input = page.getByLabel('任务描述')
+  await input.fill('检查说明')
+  await page.getByRole('button', { name: 'Codex', exact: true }).click()
+  const submit = page.getByRole('button', { name: '开始 Run' })
+  await expect(submit).toBeDisabled()
+  const auth = '{"tokens":{"access_token":"private-fixture"}}'
+  await page.getByLabel('粘贴 auth.json 内容').fill(auth)
+  await page.getByRole('button', { name: '导入并加密保存' }).click()
+  await expect(submit).toBeEnabled()
+  page.once('dialog', dialog => dialog.accept())
+  await page.getByRole('button', { name: /断开/ }).click()
+  await expect(submit).toBeDisabled()
+  await page.locator('.codex-account input[type=file]').setInputFiles({
+    name: 'auth.json', mimeType: 'application/json', buffer: Buffer.from(auth),
+  })
+  await page.getByRole('button', { name: '导入并加密保存' }).click()
+  await expect(submit).toBeEnabled()
+  await input.press('Enter')
+  await expect.poll(() => sent[0]).toMatchObject({ text: '检查说明', executor: 'codex' })
+  expect(uploads).toEqual([auth, auth])
+  expect(JSON.stringify(sent)).not.toContain('private-fixture')
 })

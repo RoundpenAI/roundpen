@@ -31,7 +31,7 @@ docker compose exec roundpend cat /data/bootstrap-admin-credentials.txt
 
 ## 继续原来的任务
 
-在普通助手的会话里打开历史 Run，输入补充要求，点击 **继续 Run #2**（编号随任务变化）。你会在同一页看到原来的问答和新回复。要另开任务，返回 Runs 并选择 **开始 Run**。Git 交付和 OpenCode 会单独记录新的 Run。
+在普通助手的会话里打开历史 Run，输入补充要求，点击 **继续 Run #2**（编号随任务变化）。你会在同一页看到原来的问答和新回复。要另开任务，返回 Runs 并选择 **开始 Run**。Git 交付、OpenCode 和 Codex 会单独记录新的 Run。按 **Enter** 发送，**Shift+Enter** 换行。
 
 看到 **待审批** 时，点它查看具体操作，再选择 **允许一次** 或 **拒绝**。文字回复「继续」不会批准命令。已经取消的审批无法补批，可以在原 Run 里请助手继续，需要权限时会收到新请求。
 
@@ -58,6 +58,14 @@ docker compose exec roundpend cat /data/bootstrap-admin-credentials.txt
 ### 并行处理两个任务
 
 在普通会话选择工作区子目录中的仓库，点击 **新建工作树**。新目录位于工作区的 worktrees 下，从仓库 HEAD 创建，处于分离头指针状态。未提交修改和本地依赖目录不会复制。两个会话分别选用不同的托管工作树即可并发运行。工作树共享 Git 对象、引用和工作区访问权限，适合并行修改受信项目。工作树持续保留，确认成果已保存后可通过 Git 的 worktree remove 命令清理。
+
+### 使用个人 ChatGPT 订阅运行 Codex
+
+在自己的电脑上使用 ChatGPT 登录 Codex。通过 HTTPS 打开可信的 Roundpen，选择输入框旁的 **Codex**，选择或粘贴 `~/.codex/auth.json`，点击 **导入并加密保存**。如果找不到文件，请查看 [Codex 登录凭据存储说明](https://developers.openai.com/codex/auth/#credential-storage)。文件包含可续期的登录凭据，请勿发到聊天、工单或代码仓库。
+
+登录文件按 Roundpen 账号加密保存。导入时检查文件格式，实际运行时由 Codex 检查订阅。助手需要开发站点或更高网络权限和 Docker 沙箱，旧镜像首次运行会下载客户端。Codex 使用默认模型，任务、读取的文件和工具结果会发送给 OpenAI。可在 **设置 → 模型与工具偏好** 中设为自己的网页对话默认选项。定时任务和后台 Agent 不使用这份登录。
+
+点击 **断开** 可删除本机保存的副本，已启动的任务不受影响。同一登录文件在多台设备上刷新可能失效，届时重新登录并导入新文件。
 
 ### 选择 OpenCode 免费或订阅
 

@@ -825,3 +825,10 @@ body[theme-mode=dark] {
 .coding-actions label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
 .coding-actions .rp-link, .coding-actions span { min-width: 0; max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
 .run-followups { flex-wrap: wrap; }
+
+.codex-account { font-size: 12px; line-height: 1.6; color: var(--muted); }
+.codex-account .run-oc-options { margin-block: 6px; }
+.codex-account label { position: relative; overflow: hidden; }
+.codex-account label:focus-within { outline: 2px solid var(--accent); }
+.codex-account input[type=file] { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+.codex-account [role=alert] { color: var(--bad); }

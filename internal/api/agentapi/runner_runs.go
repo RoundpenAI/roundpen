@@ -232,7 +232,7 @@ func (r *runner) promptOpenCode(ctx context.Context, runID, repo, text, executor
 	if r.session.ProviderID != DefaultAssistantProvider || owner != r.actor.Username || r.session.AssistantID == "" || r.rt == nil ||
 		(job == nil && (r.session.Kind != "chat" || r.handler.Tickets == nil)) ||
 		(job != nil && r.session.Kind != "worker" && r.session.Kind != "routine") {
-		return "", errors.New("OpenCode 执行身份或会话无效")
+		return "", errors.New("外部助手执行身份或会话无效")
 	}
 	cwd := "/workspace"
 	if repo != "" {
@@ -247,7 +247,7 @@ func (r *runner) promptOpenCode(ctx context.Context, runID, repo, text, executor
 	}
 	p, err := service.Policy(ctx, owner, r.session.ID)
 	if err != nil || p == nil || (!p.Capabilities.Shell && (repo != "" || r.session.Kind == "worker")) || !policy.CheckDirectory(p, cwd, "readwrite").Allowed || (p.NetworkTier != policy.NetworkDevSites && p.NetworkTier != policy.NetworkAll) {
-		return "", errors.New("OpenCode 需要开发站点网络权限，使用项目工作区还需启用 Shell")
+		return "", errors.New("外部助手需要开发站点网络权限，使用项目工作区还需启用 Shell")
 	}
 	var ask opencode.Ask
 	if job == nil {

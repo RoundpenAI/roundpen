@@ -31,7 +31,7 @@ Direct access on port `9527` uses a separate `admin` account and is limited to l
 
 ## Continue a task
 
-Open a previous Run in the default assistant’s session, enter a follow-up and choose **Continue run #2** (the number matches the selected Run). The original conversation and the new reply stay together. To start a separate task, return to Runs and choose **Start run**. Git deliveries and OpenCode requests use separate Runs.
+Open a previous Run in the default assistant’s session, enter a follow-up and choose **Continue run #2** (the number matches the selected Run). The original conversation and the new reply stay together. To start a separate task, return to Runs and choose **Start run**. Git deliveries, OpenCode and Codex requests use separate Runs. Press **Enter** to send and **Shift+Enter** for a new line.
 
 Select **Awaiting approval** to inspect the proposed action and choose **Allow once** or **Reject**. Typing “continue” does not authorize a command. If a request was cancelled, ask the assistant to continue in the same Run. It will request any permissions it needs again.
 
@@ -43,6 +43,14 @@ Select **Approval cancelled**, **Question cancelled** or **Command failed** in t
 2. **Choose a repository.** Click **Git** to search your workspace and connected GitHub, GitLab or Gitea accounts. Reuse an existing checkout or clone a remote repository. Add connections in **Personal settings → Connected apps** and return to your draft.
 3. **Prepare the tools you need.** Open **Development environment** to inspect requirements, source files and available space. Select the relevant folders and click **Prepare selected**. Minimal images prompt for a one-time setup. Skip this step for a code review.
 4. **Run and review.** Click **Start run**. Review the answer, command output and Git diff. The diff includes new, unignored files. Avoid concurrent edits to the repository during a Run. You can confirm a local branch commit and draft a pull request. You control when to push or publish it.
+
+### Use Codex with a personal ChatGPT plan
+
+Sign in to Codex with ChatGPT on your computer. Open a trusted Roundpen installation over HTTPS, choose **Codex** in the composer and import or paste `~/.codex/auth.json`. See [Codex credential storage](https://developers.openai.com/codex/auth/#credential-storage) if the file is missing. Keep this file out of chat, support tickets and repositories.
+
+Roundpen encrypts the login per user and checks its format. Codex checks access at runtime. Enable developer site access and Docker for the assistant. Older images download the client on first use. OpenAI receives the task, files read and tool results. Runs use the default Codex model. You can save Codex as your personal web chat default. Scheduled tasks and background agents cannot use this login.
+
+Disconnect deletes the saved copy. Active Runs continue. If another device refreshes the same login and it expires, sign in again and import the new file.
 
 ### Choose OpenCode Free or a subscription
 

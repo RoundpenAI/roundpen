@@ -842,6 +842,12 @@ CREATE TABLE IF NOT EXISTS user_opencode_go (
     api_key TEXT NOT NULL CHECK (api_key LIKE 'enc:v1:%')
 );
 
+-- Only the user's own interactive Codex Runs may access this login.
+CREATE TABLE IF NOT EXISTS user_codex (
+    user_id TEXT PRIMARY KEY REFERENCES users (username) ON DELETE CASCADE,
+    auth TEXT NOT NULL CHECK (auth LIKE 'enc:v1:%')
+);
+
 -- Per-user Google OAuth clients and connector grants (Gmail + Calendar read-only).
 CREATE TABLE IF NOT EXISTS user_google_oauth_clients (
     user_id       TEXT PRIMARY KEY REFERENCES users (username) ON DELETE CASCADE,

@@ -125,6 +125,7 @@ type Runtime struct {
 	bridge         *acpclient.Bridge
 	conn           *acp.ClientSideConnection
 	acpSID         acp.SessionId
+	sessionModel   string
 
 	// seedHistory: stdio/Claude just did NewSession; first Prompt gets a
 	// Postgres transcript preamble (same projection as System Agent).
@@ -533,36 +534,37 @@ func (m *Manager) Start(ctx context.Context, sessionID, sandboxID string, provid
 		return nil, fmt.Errorf("acp new session: %w", err)
 	}
 
-	if opts.expectedModel != "" {
-		confirmed := false
+	var sessionModel string
+	if opts.expectedModel != "" || providerID == "codex" {
 		for _, o := range sess.ConfigOptions {
 			if o.Select != nil && o.Select.Id == "model" {
-				confirmed = string(o.Select.CurrentValue) == opts.expectedModel
+				sessionModel = string(o.Select.CurrentValue)
 				break
 			}
 		}
-		if !confirmed {
+		if opts.expectedModel != "" && sessionModel != opts.expectedModel {
 			cancel()
 			return nil, errors.New("ACP session did not confirm the required model")
 		}
 	}
 	rt := &Runtime{
-		SessionID:   sessionID,
-		SandboxID:   sandboxID,
-		Provider:    p,
-		Profile:     opts.Project.Profile,
-		Cwd:         strings.TrimSpace(opts.Project.Cwd),
-		RunKey:      opts.Routine.RunKey,
-		registry:    reg,
-		actor:       opts.Actor,
-		assistantID: opts.AssistantID,
-		routine:     opts.Routine,
-		bridge:      bridge,
-		conn:        conn,
-		acpSID:      sess.SessionId,
-		seedHistory: p.Mode == "stdio",
-		gen:         runtimeGen,
-		cancel:      cancel,
+		SessionID:    sessionID,
+		SandboxID:    sandboxID,
+		Provider:     p,
+		Profile:      opts.Project.Profile,
+		Cwd:          strings.TrimSpace(opts.Project.Cwd),
+		RunKey:       opts.Routine.RunKey,
+		registry:     reg,
+		actor:        opts.Actor,
+		assistantID:  opts.AssistantID,
+		routine:      opts.Routine,
+		bridge:       bridge,
+		conn:         conn,
+		acpSID:       sess.SessionId,
+		sessionModel: sessionModel,
+		seedHistory:  p.Mode == "stdio",
+		gen:          runtimeGen,
+		cancel:       cancel,
 	}
 	if sysAgent != nil {
 		sid := string(sess.SessionId)

@@ -3,6 +3,7 @@ import { Button } from '@douyinfe/semi-ui-19'
 import { agents, type OpenCodeService } from '../api'
 import { useT } from '../i18n'
 import { openCodeLabel, systemService } from '../lib/openCode'
+import { CodexAccount } from './CodexAccount'
 import { GoAccount, SystemServices } from './OpenCodePanel'
 
 type Props = { suggestFree?: boolean; onSaved?: (executor: string) => void }
@@ -26,6 +27,8 @@ export function OpenCodeChatSettings({ suggestFree, onSaved }: Props) {
   }, [])
 
   const executor = choice ?? (suggestFree ? 'opencode' : saved ?? '')
+  const [codexReady, setCodexReady] = useState(false)
+  const codex = executor === 'codex'
   const go = executor.startsWith('opencode-go/')
   const change = (value: string) => {
     setChoice(value)
@@ -57,23 +60,24 @@ export function OpenCodeChatSettings({ suggestFree, onSaved }: Props) {
           {t('settings.ocCurrent')} · <strong>{openCodeLabel(t, saved)}</strong>
         </div>
         <div className="settings-actions">
-          {['', 'opencode', 'opencode-go/'].map(value => {
+          {['', 'opencode', 'opencode-go/', 'codex'].map(value => {
             const active = value === 'opencode-go/' ? go : value === executor
             return <Button key={value} aria-pressed={active} disabled={saving}
               theme={active ? 'light' : 'borderless'} type={active ? 'primary' : 'tertiary'}
               onClick={() => change(value === 'opencode-go/' && saved.startsWith(value) ? saved : value)}>
-              {!value ? t('run.ocDefault') : value === 'opencode' ? t('run.openCode') : t('settings.ocPersonalGo')}
+              {value === 'codex' ? 'Codex' : !value ? t('run.ocDefault') : value === 'opencode' ? t('run.openCode') : t('settings.ocPersonalGo')}
             </Button>
           })}
         </div>
         <SystemServices services={services} executor={executor} change={change} disabled={saving} />
+        {codex && <CodexAccount onReady={setCodexReady} />}
         {go && <GoAccount executor={executor} change={change} />}
-        {executor && !systemService(executor) && <>
+        {executor && !codex && !systemService(executor) && <>
           <span>{t(go ? 'run.ocBilling' : 'settings.ocGuest')}</span>
           <span className="settings-account">{t('run.openCodeHint')}</span>
         </>}
         <div className="settings-actions">
-          <Button theme="solid" loading={saving} disabled={saving || saved === executor || executor === 'opencode-go/'
+          <Button theme="solid" loading={saving} disabled={saving || (codex && !codexReady) || saved === executor || executor === 'opencode-go/'
             || (systemService(executor) && !services.some(s => s.executor === executor))}
             onClick={save}>{t('settings.ocSaveChat')}</Button>
           {notice && <span role="status" className="settings-status">{notice}</span>}

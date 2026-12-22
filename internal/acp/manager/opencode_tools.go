@@ -40,11 +40,11 @@ func openCodeTool(name, profile string, routine RoutineStart) bool {
 	return false
 }
 
-func approveTool(ask opencode.Ask, name string, args json.RawMessage) bool {
+func approveTool(ask opencode.Ask, provider, name string, args json.RawMessage) bool {
 	if ask == nil || len(args) > 4096 {
 		return false
 	}
-	title := "OpenCode · " + name
+	title := provider + " · " + name
 	resp, err := ask(acp.RequestPermissionRequest{
 		ToolCall: acp.ToolCallUpdate{ToolCallId: acp.ToolCallId(uuid.NewString()), Title: &title, RawInput: args},
 		Options: []acp.PermissionOption{
@@ -55,7 +55,21 @@ func approveTool(ask opencode.Ask, name string, args json.RawMessage) bool {
 	return err == nil && resp.Outcome.Selected != nil && resp.Outcome.Selected.OptionId == "allow"
 }
 
-func (m *Manager) toolServer(rt *Runtime, routine RoutineStart, job *OpenCodeJob, ask opencode.Ask, ready func()) (*mcp.Server, int) {
+type toolScope struct {
+	provider string
+	// Codex runs in an empty directory. Only explicit Roundpen file tools
+	// may access this checkout, with fresh approval for every invocation.
+	checkout string
+}
+
+func (s toolScope) contains(file string) bool {
+	return s.checkout != "" && (s.checkout == "/workspace" || strings.HasPrefix(s.checkout, "/workspace/")) &&
+		path.Clean(file) == file && strings.TrimSpace(file) == file &&
+		(file == s.checkout || strings.HasPrefix(file, s.checkout+"/")) &&
+		!strings.Contains(file+"/", "/.git/") && !strings.Contains(file+"/", "/.roundpen/")
+}
+
+func (m *Manager) toolServer(rt *Runtime, routine RoutineStart, job *OpenCodeJob, ask opencode.Ask, scope toolScope, ready func()) (*mcp.Server, int) {
 	server := mcp.NewServer(&mcp.Implementation{Name: "roundpen", Version: "1"}, &mcp.ServerOptions{
 		InitializedHandler: func(context.Context, *mcp.InitializedRequest) { ready() },
 	})
@@ -63,7 +77,10 @@ func (m *Manager) toolServer(rt *Runtime, routine RoutineStart, job *OpenCodeJob
 	reg := tools.NewRegistry()
 	rt.mu.Lock()
 	for _, t := range rt.registry.List() {
-		if openCodeTool(t.Name, rt.Profile, routine) {
+		if scope.checkout != "" && (t.Name == "Read" || t.Name == "Glob" || t.Name == "Write" || t.Name == "Edit") {
+			t.Description += " Always use absolute paths. Project files must be under " + scope.checkout + "."
+			reg.Register(t)
+		} else if openCodeTool(t.Name, rt.Profile, routine) {
 			switch t.Name {
 			case "Read":
 				t.Description = "Read text from an absolute path in a granted NAS folder. For project files use the native read tool."
@@ -88,10 +105,9 @@ func (m *Manager) toolServer(rt *Runtime, routine RoutineStart, job *OpenCodeJob
 			if len(args) == 0 {
 				args = json.RawMessage("{}")
 			}
-			// Workspace reads use the confined ACP callbacks. These two
-			// Roundpen tools are only for absolute, granted NAS paths.
 			var nasPath string
-			if t.Name == "Read" || t.Name == "Glob" {
+			workspaceFile := false
+			if t.Name == "Read" || t.Name == "Glob" || t.Name == "Edit" || t.Name == "Write" {
 				var a struct {
 					Path string
 					File string `json:"file_path"`
@@ -99,12 +115,23 @@ func (m *Manager) toolServer(rt *Runtime, routine RoutineStart, job *OpenCodeJob
 				if json.Unmarshal(args, &a) != nil {
 					return nil, errors.New("invalid arguments")
 				}
-				if t.Name == "Read" {
-					a.Path = a.File
+				file := a.File
+				if t.Name == "Glob" {
+					file = a.Path
 				}
-				nasPath = a.Path
-				if !path.IsAbs(a.Path) || path.Clean(a.Path) != a.Path || a.Path == "/workspace" || strings.HasPrefix(a.Path, "/workspace/") {
-					return nil, errors.New("use a granted absolute NAS path")
+				if !path.IsAbs(file) || path.Clean(file) != file || strings.TrimSpace(file) != file {
+					return nil, errors.New("use an absolute path")
+				}
+				if file == "/workspace" || strings.HasPrefix(file, "/workspace/") {
+					if !scope.contains(file) {
+						return nil, errors.New("outside the selected checkout")
+					}
+					workspaceFile = true
+				} else {
+					if t.Name != "Read" && t.Name != "Glob" {
+						return nil, errors.New("only project files can be edited")
+					}
+					nasPath = file
 				}
 			}
 			if routine.RunKey != "" {
@@ -120,13 +147,16 @@ func (m *Manager) toolServer(rt *Runtime, routine RoutineStart, job *OpenCodeJob
 					}
 				}
 			}
-			if routine.RunKey == "" && !approveTool(ask, t.Name, args) {
+			if routine.RunKey == "" && !approveTool(ask, scope.provider, t.Name, args) {
 				return nil, errors.New("Roundpen did not approve this action")
 			}
 			ctx = authz.WithActor(ctx, rt.actor.Authz())
 			p := m.sys.PolicyFor(ctx, rt.actor.Username, rt.assistantID)
 			if p == nil || ctx.Err() != nil || (p.NetworkTier != policy.NetworkDevSites && p.NetworkTier != policy.NetworkAll) {
 				return nil, errors.New("assistant policy unavailable or revoked")
+			}
+			if workspaceFile && !p.Capabilities.Shell {
+				return nil, errors.New("workspace unavailable")
 			}
 			if !p.Capabilities.Shell && t.Name == "HostCopy" {
 				var input struct{ From string }

@@ -9,6 +9,7 @@ import { Button, Modal } from '@douyinfe/semi-ui-19'
 import { useAuth } from '../auth'
 import { agents, assistantsApi, runsApi, type OpenCodeService, type ReviewReason } from '../api'
 import { configuredModel, openCodeLabel, serviceName, serviceOption, systemService } from '../lib/openCode'
+import { CodexAccount } from './CodexAccount'
 import { OpenCodePanel } from './OpenCodePanel'
 import { RunRepoPicker } from './RunRepoPicker'
 import { useT } from '../i18n'
@@ -202,6 +203,8 @@ export function RunComposer(props: ComposerProps) {
   const selected = services.find(service => service.executor === props.openCode)
   const modelPicker = direct || services.length > 0
   const panelOpen = !!props.openCode && !direct && !locked
+  const codex = props.openCode === 'codex'
+  const [codexReady, setCodexReady] = useState(false)
   const personal = !!props.openCode && !system
   const activeService = props.openCode ? selected : effective
   const showName = activeService && (activeService.vendor === 'roundpen' || activeService.model === 'default'
@@ -229,7 +232,7 @@ export function RunComposer(props: ComposerProps) {
   const resume = props.resume && props.followUpNumber && !draft.trim()
   const submitLabel = resume ? t('run.resume') : props.followUpNumber ? t('run.continueRun', { n: props.followUpNumber })
     : t(runs ? 'run.start' : props.startsNewRun ? 'run.create' : 'run.send')
-  const ready = (!props.followUpNumber || connected) && !preparing && valid && !!draft.trim() && props.openCode !== 'opencode-go/'
+  const ready = (!codex || (ownChat && props.showOpenCode && codexReady)) && (!props.followUpNumber || connected) && !preparing && valid && !!draft.trim() && props.openCode !== 'opencode-go/'
     && (!system || !!selected)
   const [repoError, setRepoError] = useState('')
   const [suggestions, suggest] = useState<{ repository: string; query: string; files: string[]; error?: string }>()
@@ -275,10 +278,11 @@ export function RunComposer(props: ComposerProps) {
         <textarea aria-label={t('run.task')} placeholder={t(runs ? 'run.placeholder' : props.startsNewRun ? 'run.newPrompt' : 'run.next')}
           ref={input} value={draft} rows={runs ? 3 : 2} onChange={e => change(e.target.value)}
           onKeyDown={e => {
-            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
-              e.preventDefault()
-              send()
-            }
+            if (e.key !== 'Enter' || e.shiftKey || e.altKey) return
+            // Safari can end composition before the keydown that confirms a candidate.
+            if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
+            e.preventDefault()
+            if (!e.repeat) send()
           }} />
         {mention != null && files.length > 0 && <div className="coding-actions">
           {files.map(file => <button type="button" className="rp-link" key={file} onClick={() => {
@@ -311,7 +315,16 @@ export function RunComposer(props: ComposerProps) {
         {direct && !locked && <div className="run-external-note">
           {selected ? t('run.modelHint') : <span role="alert">{t('run.ocUnavailable')}</span>}
         </div>}
-        {panelOpen && <OpenCodePanel services={services.filter(service => !configuredModel(service.executor))} allowCLI={props.showOpenCode} isolated={shell === false} executor={props.openCode} change={props.setOpenCode}
+        {panelOpen && codex && ownChat && <div className="run-external-note">
+          <CodexAccount onReady={setCodexReady} />
+          {!props.showOpenCode && <span role="alert">{t('run.codexNetwork')}</span>}
+          <label className="run-oc-continue">
+            <input type="checkbox" checked={props.continueChat} onChange={e => props.setContinueChat(e.target.checked)} />
+            {t('run.ocContinue')}
+          </label>
+          {props.continueChat && <p>{t('run.ocHistory')}</p>}
+        </div>}
+        {panelOpen && !codex && <OpenCodePanel services={services.filter(service => !configuredModel(service.executor))} allowCLI={props.showOpenCode} isolated={shell === false} executor={props.openCode} change={props.setOpenCode}
           continueChat={props.continueChat} setContinueChat={props.setContinueChat} />}
         <div className="run-composer-actions">
           <Link to={props.project ? '/workspace?path=' + encodeURIComponent(props.project.repoPath) : '/workspace'} state={{ fromComposer: location.pathname + location.search }} title={t('run.workspace')} aria-label={t('run.workspace')} className="rp-link run-path">
@@ -342,9 +355,13 @@ export function RunComposer(props: ComposerProps) {
             title={t('run.modelSettings')} aria-haspopup="dialog" disabled={locked} onClick={() => setSettingsOpen(true)}>
             <IconSetting />{!modelPicker && t('run.modelSettings')}
           </button>}
-          {(props.showOpenCode || personal) && (
-            <button className="rp-link run-opencode" aria-label="OpenCode" aria-pressed={personal} disabled={locked}
-              title={t('run.openCodeHint')} onClick={() => props.setOpenCode(personal ? '' : 'opencode')}>
+          {ownChat && (props.showOpenCode || codex) && (
+            <button type="button" className="rp-link run-opencode" aria-pressed={codex} disabled={locked}
+              title={t('run.codexHint')} onClick={() => props.setOpenCode(codex ? '' : 'codex')}>Codex</button>
+          )}
+          {(props.showOpenCode || (personal && !codex)) && (
+            <button className="rp-link run-opencode" aria-label="OpenCode" aria-pressed={personal && !codex} disabled={locked}
+              title={t('run.openCodeHint')} onClick={() => props.setOpenCode(personal && !codex ? '' : 'opencode')}>
               <IconCode />{!modelPicker && <>OpenCode<IconChevronDown size="small" /></>}
             </button>
           )}
@@ -361,14 +378,14 @@ export function RunComposer(props: ComposerProps) {
               onClick={() => submit(t('run.resumePrompt'))}><IconPlay />{submitLabel}</button>
           ) : (
             <button className="rp-primary" aria-label={submitLabel} title={t('run.shortcut')} disabled={!ready}
-              aria-keyshortcuts="Control+Enter Meta+Enter" onClick={send}>
+              aria-keyshortcuts="Enter Control+Enter Meta+Enter" onClick={send}>
               {runs || props.startsNewRun ? <IconPlay /> : <IconArrowUp />}{submitLabel}
             </button>
           )}
         </div>
       </div>
       {props.openCode ? null : runs ? (
-        <p className="run-help">{t(auto ? 'run.autoScope' : 'run.help')}</p>
+        <p className="run-help">{t(auto ? 'run.autoScope' : 'run.shortcut')}</p>
       ) : auto ? (
         <p className="run-help is-dock">{t('run.autoScope')}</p>
       ) : null}

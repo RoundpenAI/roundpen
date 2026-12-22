@@ -103,6 +103,7 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /v1/me/opencode-preferences", h.openCodePreferences)
 	for _, method := range []string{"GET", "PUT", "DELETE"} {
 		mux.HandleFunc(method+" /v1/me/opencode-go", h.openCodeGo)
+		mux.HandleFunc(method+" /v1/me/codex", h.codexAccount)
 	}
 	mux.HandleFunc("GET /v1/agents", h.listAgents)
 	mux.HandleFunc("GET /v1/agent-sessions", h.listSessions)

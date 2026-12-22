@@ -16,6 +16,7 @@ export function serviceOption(t: ReturnType<typeof useT>, service: OpenCodeServi
 
 export function openCodeLabel(t: ReturnType<typeof useT>, executor: string, model?: string) {
   if (!executor) return t('run.ocDefault')
+  if (executor === 'codex') return model ? 'Codex · ' + model : 'Codex'
   const parts = executor.split('/')
   if (configuredModel(executor)) return [model || parts.slice(3).join('/'), t('run.ocSystem')].join(' · ')
   if (systemService(executor)) {

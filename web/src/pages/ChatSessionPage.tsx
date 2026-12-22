@@ -179,7 +179,7 @@ function Session({ id }: { id: string }) {
   const retry = () => {
     if (!run?.request.runId || busy || queued) return
     const executor = run.request.meta?.executor
-    const confirmKey = configuredModel(executor) ? 'run.modelRetry' : systemService(executor) ? 'run.ocSystemRetry' : executor?.startsWith('opencode-go/') ? 'run.ocRetry' : executor ? 'run.openCodeRetry' : 'run.retryConfirm'
+    const confirmKey = executor === 'codex' ? 'run.codexRetry' : configuredModel(executor) ? 'run.modelRetry' : systemService(executor) ? 'run.ocSystemRetry' : executor?.startsWith('opencode-go/') ? 'run.ocRetry' : executor ? 'run.openCodeRetry' : 'run.retryConfirm'
     if (!window.confirm(t(confirmKey))) return
     live.submit(runPrompt(run.request), { repository: run.request.repository, retryOf: run.request.runId, executor })
     setParams({ run: String(nextNumber) })

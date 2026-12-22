@@ -106,7 +106,7 @@ func ResolveSystem(items *settingitems.Catalog, owner, executor string) (SystemS
 }
 
 func (a *Accounts) ValidateChat(owner, executor string) error {
-	if Valid(executor) {
+	if Valid(executor) || executor == CodexID {
 		return nil
 	}
 	if a != nil && IsSystem(executor) {

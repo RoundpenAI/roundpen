@@ -104,6 +104,10 @@ export type OpenCodeAccount = {
 }
 
 export const agents = {
+  codex: (method: 'GET' | 'PUT' | 'DELETE', auth?: string, signal?: AbortSignal) =>
+    api<{ connected: boolean }>('/v1/me/codex', {
+      method, signal, body: method === 'PUT' ? JSON.stringify({ auth }) : undefined,
+    }),
   openCodeChat: (executor?: string, signal?: AbortSignal) =>
     api<{ executor: string; services?: OpenCodeService[] | null }>('/v1/me/opencode-chat', {
       method: executor === undefined ? 'GET' : 'PUT', signal,
