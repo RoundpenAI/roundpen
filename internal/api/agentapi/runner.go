@@ -648,18 +648,22 @@ func (r *runner) finishTurn() {
 		go r.reset()
 		return
 	}
-	r.busy = false
+	// Keep the workspace reserved while BeginRun revalidates the queued
+	// selection and writes its user row. A follow-up must not overtake it.
+	r.busy = len(r.pending) > 0
 	var next pendingItem
-	haveNext := false
-	if len(r.pending) > 0 {
+	haveNext := r.busy
+	if haveNext {
 		next = r.pending[0]
 		r.pending = r.pending[1:]
-		haveNext = true
 	}
 	r.mu.Unlock()
 	if haveNext {
 		run, err := r.beginTrackedRun(r.ctx, next.Text, next.Repository, next.RetryOf, next.Meta)
 		if err != nil {
+			r.mu.Lock()
+			r.busy = false
+			r.mu.Unlock()
 			r.broadcast(streamOut{Type: "error", Message: err.Error()})
 			r.broadcast(r.snapshot())
 			return

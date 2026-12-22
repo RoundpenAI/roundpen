@@ -358,7 +358,7 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, c
               role: 'user', id: followUp && e.id ? e.id : runId, sessionId: id, runId, runNumber: e.number,
               content: e.text ?? '', createdAt: e.startedAt ?? nowIso(), repository: e.repository,
               runStatus: followUp ? 'running' : undefined,
-              meta: followUp ? { type: 'follow_up' } : { executor: e.executor },
+              meta: followUp ? { type: 'follow_up', executor: e.executor } : { executor: e.executor },
             }
             const local = localTurn.current
             setMessages(prev => {

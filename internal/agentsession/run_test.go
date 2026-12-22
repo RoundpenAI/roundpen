@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/RoundpenAI/roundpen/internal/storage"
@@ -128,6 +129,21 @@ func TestRunLifecycle(t *testing.T) {
 	if _, err := store.ContinueRun(ctx, second, external.ID, "continue"); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("external continuation: %v", err)
 	}
+	const executor = "model-system/deepseek/ds/deepseek-flash"
+	pinned, err := store.BeginRun(ctx, second, "model", "", "", map[string]string{"executor": executor})
+	check(err)
+	_, err = store.FinishRun(ctx, pinned.ID, "finished", GitResult{}, nil)
+	check(err)
+	if _, err := store.ContinueRun(ctx, second, pinned.ID, "continue"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("continued with the wrong model", err)
+	}
+	reply, err := store.ContinueRunWithModel(ctx, second, pinned.ID, "continue", executor)
+	check(err)
+	if reply.RunID != pinned.ID || !strings.Contains(string(reply.Meta), executor) {
+		t.Fatal(reply)
+	}
+	_, err = store.FinishRun(ctx, pinned.ID, "finished", GitResult{}, nil)
+	check(err)
 	// Tool identifiers can repeat between turns. A successful follow-up
 	// preserves the earlier failure for audit without failing the new turn.
 	chat, err := store.BeginRun(ctx, session, "question", "", "", nil)

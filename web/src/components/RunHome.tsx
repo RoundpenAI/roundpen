@@ -1,18 +1,25 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import {
   IconAlertCircle, IconArrowUp, IconBranch, IconCheckList,
   IconChevronDown, IconChevronRight, IconClock, IconCode, IconFolder, IconHistory, IconPlay,
-  IconSearch, IconShieldStroked, IconStop, IconTerminal, IconTickCircle,
+  IconSearch, IconSetting, IconShieldStroked, IconStop, IconTerminal, IconTickCircle,
 } from '@douyinfe/semi-icons'
+import { Button, Modal } from '@douyinfe/semi-ui-19'
+import { useAuth } from '../auth'
 import { agents, assistantsApi, type OpenCodeService, type ReviewReason } from '../api'
-import { systemOpenCode } from '../lib/openCode'
+import { configuredModel, openCodeLabel, serviceName, serviceOption, systemService } from '../lib/openCode'
 import { OpenCodePanel } from './OpenCodePanel'
 import { RunRepoPicker } from './RunRepoPicker'
 import { useT } from '../i18n'
 import { AssistantActions } from './AssistantActions'
 import { publicAsset } from '../lib/publicAsset'
 import { runPrompt, type Run, type RunState } from '../lib/runs'
+
+const ModelSettings = lazy(async () => {
+  const { LlmgwSection } = await import('../pages/settings/LlmgwSection')
+  return { default: LlmgwSection }
+})
 
 function RunIntro({ welcome = false, shell = true }) {
   const t = useT()
@@ -137,6 +144,7 @@ type ComposerProps = {
   draft: string
   change: (value: string) => void
   submit: (text: string) => void
+  modelOwner?: string
   showOpenCode: boolean
   services?: OpenCodeService[]
   continueChat: boolean
@@ -177,15 +185,29 @@ export function RunComposer(props: ComposerProps) {
   }, [homeAssistant])
   const [preparing, setPreparing] = useState(false)
   const locked = busy || queued
+  const auth = useAuth()
+  const ownChat = auth.status === 'ok' && auth.user.username === props.modelOwner
+  const canConfigure = ownChat && auth.user.role === 'admin'
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const [updatedServices, setUpdatedServices] = useState<OpenCodeService[]>()
   const services = updatedServices ?? props.services ?? []
   const effective = services.find(service => service.effective)
-  const system = systemOpenCode(props.openCode)
-  const panelOpen = !!props.openCode && !locked
-  // Refresh on opening the picker or returning from another settings tab.
+  const system = systemService(props.openCode)
+  const direct = configuredModel(props.openCode)
+  const selected = services.find(service => service.executor === props.openCode)
+  const modelPicker = direct || services.length > 0
+  const panelOpen = !!props.openCode && !direct && !locked
+  const personal = !!props.openCode && !system
+  const activeService = props.openCode ? selected : effective
+  const showName = activeService && (activeService.vendor === 'roundpen' || activeService.model === 'default'
+    || services.some(s => s.executor !== activeService.executor && s.model === activeService.model))
+  const current = activeService
+    ? showName ? serviceName(t, activeService) : activeService.label || activeService.model
+    : openCodeLabel(t, props.openCode)
+  // The settings editor saves individual items. Re-read on close or tab focus.
   // Never silently replace an explicit choice if its service has changed.
   useEffect(() => {
-    if (!panelOpen) return
+    if (settingsOpen || !ownChat) return
     const controller = new AbortController()
     const refresh = () => agents.openCodeChat(undefined, controller.signal)
       .then(result => { if (!controller.signal.aborted) setUpdatedServices(result.services ?? []) })
@@ -193,7 +215,7 @@ export function RunComposer(props: ComposerProps) {
     void refresh()
     window.addEventListener('focus', refresh)
     return () => { controller.abort(); window.removeEventListener('focus', refresh) }
-  }, [panelOpen])
+  }, [ownChat, settingsOpen])
   const { repository, setRepository } = props
   const valid = repository === null || (
     /^[\p{L}\p{N}_./ -]{1,240}$/u.test(repository.trim()) &&
@@ -203,11 +225,16 @@ export function RunComposer(props: ComposerProps) {
   const submitLabel = resume ? t('run.resume') : props.followUpNumber ? t('run.continueRun', { n: props.followUpNumber })
     : t(runs ? 'run.start' : props.startsNewRun ? 'run.create' : 'run.send')
   const ready = (!props.followUpNumber || connected) && !preparing && valid && !!draft.trim() && props.openCode !== 'opencode-go/'
-    && (!system || services.some(service => service.executor === props.openCode))
+    && (!system || !!selected)
   const send = () => { if (!locked && ready) submit(draft.trim()) }
   const hint = t(auto ? 'run.autoHint' : 'run.manualHint')
   return (
     <>
+      {canConfigure && settingsOpen && <Modal visible className="settings-editor" width={680} title={t('run.modelSettings')}
+        onCancel={() => setSettingsOpen(false)}
+        footer={<Button theme="solid" onClick={() => setSettingsOpen(false)}>{t('dev.done')}</Button>}>
+        <Suspense fallback={t('settings.loadingSystem')}><ModelSettings isAdmin loading={false} t={t} /></Suspense>
+      </Modal>}
       {runs && <RunIntro shell={shell} />}
       <div className="run-composer">
         <textarea aria-label={t('run.task')} placeholder={t(runs ? 'run.placeholder' : props.startsNewRun ? 'run.newPrompt' : 'run.next')}
@@ -226,7 +253,10 @@ export function RunComposer(props: ComposerProps) {
           <RunRepoPicker sessionId={props.sessionId} value={repository} onChange={setRepository}
             valid={valid} locked={locked || preparing} onPreparing={setPreparing} />
         )}
-        {panelOpen && <OpenCodePanel services={services} allowCLI={props.showOpenCode} isolated={shell === false} executor={props.openCode} change={props.setOpenCode}
+        {direct && !locked && <div className="run-external-note">
+          {selected ? t('run.modelHint') : <span role="alert">{t('run.ocUnavailable')}</span>}
+        </div>}
+        {panelOpen && <OpenCodePanel services={services.filter(service => !configuredModel(service.executor))} allowCLI={props.showOpenCode} isolated={shell === false} executor={props.openCode} change={props.setOpenCode}
           continueChat={props.continueChat} setContinueChat={props.setContinueChat} />}
         <div className="run-composer-actions">
           <Link to={props.project ? '/workspace?path=' + encodeURIComponent(props.project.repoPath) : '/workspace'} state={{ fromComposer: location.pathname + location.search }} title={t('run.workspace')} aria-label={t('run.workspace')} className="rp-link run-path">
@@ -239,11 +269,28 @@ export function RunComposer(props: ComposerProps) {
               <IconBranch />Git{repository === null && <IconChevronDown size="small" />}
             </button>
           )}
-          {(props.showOpenCode || props.openCode || services.length > 0) && (
-            <button className="rp-link run-opencode" aria-label="OpenCode" aria-pressed={!!props.openCode} disabled={locked}
-              title={t(system || (!props.openCode && effective) ? 'run.ocSystemHint' : 'run.openCodeHint')}
-              onClick={() => props.setOpenCode(props.openCode ? '' : effective?.executor ?? (props.showOpenCode ? 'opencode' : services[0].executor))}>
-              <IconCode />OpenCode{!props.openCode && effective && (effective.vendor === 'opencode-go' ? ' Go' : '') + ' · ' + t('run.ocSystem')}<IconChevronDown size="small" />
+          {modelPicker && (
+            <label className="rp-link run-model" title={current}>
+              <span>{current}</span><IconChevronDown size="small" />
+              <select aria-label={t('run.chooseModel')} disabled={locked}
+                value={props.openCode || effective?.executor || ''} onChange={e => props.setOpenCode(e.target.value)}>
+                {!effective && <option value="">{t('run.ocDefault')}</option>}
+                {personal && <option value={props.openCode} hidden>{current}</option>}
+                {system && !selected && <option value={props.openCode} disabled>{t('run.ocUnavailable')}</option>}
+                {services.map(s => <option key={s.executor} value={s.executor}>
+                  {serviceOption(t, s)}{s.effective && ' · ' + t('run.ocDefault')}
+                </option>)}
+              </select>
+            </label>
+          )}
+          {canConfigure && <button type="button" className="rp-link run-model-settings" aria-label={t('run.modelSettings')}
+            title={t('run.modelSettings')} aria-haspopup="dialog" disabled={locked} onClick={() => setSettingsOpen(true)}>
+            <IconSetting />{!modelPicker && t('run.modelSettings')}
+          </button>}
+          {(props.showOpenCode || personal) && (
+            <button className="rp-link run-opencode" aria-label="OpenCode" aria-pressed={personal} disabled={locked}
+              title={t('run.openCodeHint')} onClick={() => props.setOpenCode(personal ? '' : 'opencode')}>
+              <IconCode />{!modelPicker && <>OpenCode<IconChevronDown size="small" /></>}
             </button>
           )}
           {(!props.openCode || system) && <button className="rp-link run-policy" title={hint} aria-pressed={auto} disabled={!connected || locked}
@@ -255,7 +302,7 @@ export function RunComposer(props: ComposerProps) {
               <IconStop />{t(queued ? 'run.dequeued' : 'run.pause')}
             </button>
           ) : resume ? (
-            <button type="button" className="rp-primary" disabled={!connected || preparing}
+            <button type="button" className="rp-primary" disabled={!connected || preparing || (system && !selected)}
               onClick={() => submit(t('run.resumePrompt'))}><IconPlay />{submitLabel}</button>
           ) : (
             <button className="rp-primary" aria-label={submitLabel} title={t('run.shortcut')} disabled={!ready}

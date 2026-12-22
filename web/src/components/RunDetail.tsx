@@ -7,7 +7,7 @@ import {
 } from '@douyinfe/semi-icons'
 import { runsApi, type StoredRun } from '../api'
 import { useT } from '../i18n'
-import { openCodeLabel } from '../lib/openCode'
+import { configuredModel, openCodeLabel } from '../lib/openCode'
 import { publicAsset } from '../lib/publicAsset'
 import { activityCounts, runPrompt, runSessionUrl, type Run } from '../lib/runs'
 import { RunProject } from './ProjectRuns'
@@ -168,7 +168,7 @@ export function RunDetail({ run, latest, assistantName, fill, shell, retry, stor
           <pre>{run.error}</pre>
         </details>}
         {run.issue && !run.issue.target && <p ref={warning} className="run-warning">{t('run.incomplete')}</p>}
-        {run.issue && sessionUrl && !run.request.repository && !run.request.meta?.executor &&
+        {run.issue && sessionUrl && !run.request.repository && (!run.request.meta?.executor || configuredModel(run.request.meta?.executor)) &&
           <Link className="rp-link" to={sessionUrl + '#issue'}>{t('run.resumeInSession')}<IconChevronRight /></Link>}
         {!active && (run.reply || canCheck) && <div className="run-followups">
           {run.reply && <button className="rp-icon" title={t('run.copyReply')} aria-label={t('run.copyReply')}

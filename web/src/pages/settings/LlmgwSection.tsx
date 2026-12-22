@@ -7,13 +7,14 @@ import { setupApi, type SettingItem } from '../../api'
 import { ItemListSection } from './items/ItemListSection'
 import { sectionGap } from './constants'
 import type { SectionBase } from './helpers'
+import './settings.css'
 
 const CUSTOM = { id: 'custom', name: 'Custom' }
 
 // Providers are setting items (kind "llm"). Picking one as default binds
 // agent / sysagent slots automatically. Relay is always on; body logging is
 // env-only (ROUNDPEN_LLMGW_LOG_BODY_MAX_BYTES).
-export function LlmgwSection({ isAdmin, loading, t }: SectionBase) {
+export function LlmgwSection({ isAdmin, loading, t }: Pick<SectionBase, 'isAdmin' | 'loading' | 't'>) {
   const [open, setOpen] = useState(false)
   const [chatOpen, setChatOpen] = useState(false)
   const [chatSaved, setChatSaved] = useState<string>()

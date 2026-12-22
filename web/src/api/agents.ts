@@ -85,7 +85,8 @@ export type AgentBrowserStatus = {
 export type OpenCodeService = {
   executor: string
   name: string
-  vendor: 'opencode' | 'opencode-go'
+  vendor: string
+  label?: string
   model: string
   effective?: boolean
 }

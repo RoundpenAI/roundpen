@@ -8,9 +8,12 @@ import (
 	"github.com/RoundpenAI/roundpen/internal/settingitems"
 )
 
-const systemPrefix = "opencode-system/"
+const (
+	systemPrefix = "opencode-system/"
+	modelPrefix  = "model-system/"
+)
 
-var ErrService = errors.New("系统 OpenCode 服务或模型已更改或停用，请重新选择")
+var ErrService = errors.New("系统服务或模型已更改或停用，请重新选择")
 
 // SystemService is the public projection of a configured provider. Never
 // serialize a setting item, its endpoint or its credentials into a Run.
@@ -19,13 +22,20 @@ type SystemService struct {
 	Name      string `json:"name"`
 	Vendor    string `json:"vendor"`
 	Model     string `json:"model"`
+	Label     string `json:"label,omitempty"`
 	Effective bool   `json:"effective,omitempty"`
 	ItemID    string `json:"-"`
 }
 
 // IsSystem also recognizes stale selections so users can still open the
 // composer and change a saved default after an administrator removes it.
-func IsSystem(executor string) bool { return strings.HasPrefix(executor, systemPrefix) }
+func IsSystem(executor string) bool {
+	return strings.HasPrefix(executor, systemPrefix) || IsModel(executor)
+}
+
+// IsModel identifies a configured assistant model, independent of the
+// OpenCode client's personal account and cross-Run history preferences.
+func IsModel(executor string) bool { return strings.HasPrefix(executor, modelPrefix) }
 
 func SystemServices(items *settingitems.Catalog, owner string) []SystemService {
 	if items == nil || owner == "" {
@@ -36,25 +46,51 @@ func SystemServices(items *settingitems.Catalog, owner string) []SystemService {
 	var out []SystemService
 	for _, it := range snap.Items(settingitems.KindLLM, false) {
 		vendor := it.String("vendor")
-		if vendor != llmgw.VendorOpenCode && vendor != llmgw.VendorOpenCodeGo {
-			continue
-		}
 		preset := llmgw.LookupVendor(vendor)
-		if it.Secret("apiKey") == "" || it.String("protocol") != preset.Protocol || it.String("baseUrl") != preset.BaseURL ||
-			(it.String("authMode") != "" && it.String("authMode") != llmgw.AuthModeAPIKey) {
-			continue
-		}
 		effective := it.ID == target.ItemID
 		model := it.String("defaultModel")
 		if effective {
 			model = target.Model
 		}
-		if !preset.AllowsModel(model) {
+		// Use the same enabled items and order as the settings selector.
+		// The in-process assistant speaks OpenAI chat completions.
+		if it.String("protocol") != llmgw.ProtocolOpenAI || it.String("baseUrl") == "" {
 			continue
 		}
-		// Pin billing path, item and model. A retry must never switch plans.
-		out = append(out, SystemService{Executor: systemPrefix + vendor + "/" + it.ID + "/" + model,
-			Name: it.Name, Vendor: vendor, Model: model, Effective: effective, ItemID: it.ID})
+		auth := it.String("authMode")
+		free := it.ID == llmgw.FreeItemID && auth == llmgw.AuthModeInstallIdentity
+		if !free && (it.Secret("apiKey") == "" || (auth != "" && auth != llmgw.AuthModeAPIKey)) {
+			continue
+		}
+		if preset.Preset() && (it.String("baseUrl") != preset.BaseURL || !preset.AllowsModel(model)) {
+			continue
+		}
+		if vendor == "" {
+			vendor = llmgw.VendorCustom
+		}
+		if model == "" {
+			model = "default"
+		}
+		prefix, label := modelPrefix, model
+		if vendor == llmgw.VendorOpenCode || vendor == llmgw.VendorOpenCodeGo {
+			prefix = systemPrefix
+		}
+		for _, m := range preset.Models {
+			if m.ID == model {
+				label = m.Label
+				break
+			}
+		}
+		if free {
+			vendor, label = "roundpen", "Roundpen FREE"
+		}
+		name := it.Name
+		if name == "" {
+			name = it.ID
+		}
+		// Only publish the configured model, not the vendor's entire price list.
+		out = append(out, SystemService{Executor: prefix + vendor + "/" + it.ID + "/" + model,
+			Name: name, Vendor: vendor, Model: model, Label: label, Effective: effective, ItemID: it.ID})
 	}
 	return out
 }

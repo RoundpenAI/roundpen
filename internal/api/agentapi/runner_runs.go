@@ -56,13 +56,25 @@ func (r *runner) followUp(id, text string) error {
 	if busy {
 		return agentsession.ErrRunBusy
 	}
-	msg, err := r.handler.Store.ContinueRun(r.ctx, r.session, id, text)
+	original, err := r.handler.Store.GetRun(r.ctx, r.session.UserID, id)
 	if err != nil {
 		return err
 	}
-	r.setActiveRun(&agentsession.Run{ID: id})
+	if original.Executor != "" {
+		if !opencode.IsModel(original.Executor) || original.SessionID != r.session.ID {
+			return opencode.ErrService
+		}
+		if err := r.handler.OpenCode.ValidateChat(r.session.UserID, original.Executor); err != nil {
+			return err
+		}
+	}
+	msg, err := r.handler.Store.ContinueRunWithModel(r.ctx, r.session, id, text, original.Executor)
+	if err != nil {
+		return err
+	}
+	r.setActiveRun(original)
 	r.broadcast(streamOut{Type: "event", RunID: id, Event: map[string]any{
-		"type": "run_follow_up", "id": msg.ID, "number": msg.RunNumber, "text": text, "startedAt": msg.CreatedAt,
+		"type": "run_follow_up", "executor": original.Executor, "id": msg.ID, "number": msg.RunNumber, "text": text, "startedAt": msg.CreatedAt,
 	}})
 	r.mu.Lock()
 	r.beginTurnLocked(text)
@@ -187,7 +199,7 @@ func (r *runner) finishTrackedRun(ctx context.Context, status, stopReason string
 func (r *runner) promptSystemService(ctx context.Context, runID, repo, text, executor string, job *manager.OpenCodeJob) (acp.StopReason, error) {
 	if job != nil || r.session.Kind != "chat" || r.session.ProviderID != DefaultAssistantProvider ||
 		r.session.UserID != r.actor.Username || r.session.AssistantID == "" || !opencode.IsSystem(executor) {
-		return "", errors.New("OpenCode 执行身份或会话无效")
+		return "", errors.New("系统模型执行身份或会话无效")
 	}
 	if err := r.handler.OpenCode.ValidateChat(r.session.UserID, executor); err != nil {
 		return "", err
@@ -196,7 +208,12 @@ func (r *runner) promptSystemService(ctx context.Context, runID, repo, text, exe
 	if err != nil {
 		return "", err
 	}
-	history := agentsession.OpenCodeHistory(rows, runID, executor, repo)
+	var history string
+	if opencode.IsModel(executor) {
+		history = agentsession.ModelRunHistory(rows, runID, executor)
+	} else {
+		history = agentsession.OpenCodeHistory(rows, runID, executor, repo)
+	}
 	if history != "" {
 		text = history + "Current request:\n" + text
 	}

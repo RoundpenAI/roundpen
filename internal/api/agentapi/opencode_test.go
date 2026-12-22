@@ -146,4 +146,44 @@ func TestOpenCodeChatDefaults(t *testing.T) {
 	if request(owner, chat, "", 200)["defaultExecutor"] != nil {
 		t.Fatal("chat preference not cleared")
 	}
+	// The Run picker and model settings use the same catalog, including
+	// custom deployments and the built-in trial, independent of CLI access.
+	if err := llmgw.SeedFree(ctx, cat, llmgw.FreeEnv{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range []settingitems.Item{
+		{Kind: settingitems.KindLLM, ID: "ds", Name: "DeepSeek", Enabled: true, Config: map[string]any{"vendor": "deepseek", "apiKey": "fixture-upstream"}},
+		{Kind: settingitems.KindLLM, ID: "team", Name: "Team", Enabled: true, Config: map[string]any{"vendor": "custom", "protocol": "openai", "apiKey": "fixture-upstream", "baseUrl": "https://internal.invalid", "defaultModel": "team/v1"}},
+	} {
+		if _, err := cat.Save(ctx, it); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := cat.SetBindings(ctx, []settingitems.Binding{{Slot: settingitems.SlotLLMSysAgent, ItemID: "ds"}}); err != nil {
+		t.Fatal(err)
+	}
+	choices := request(owner, chat, "", 200)["openCodeServices"].([]any)
+	if len(choices) != 3 || strings.Contains(fmt.Sprint(choices), "fixture-upstream") || strings.Contains(fmt.Sprint(choices), "internal.invalid") {
+		t.Fatal("unexpected configuration projection", choices)
+	}
+	for _, choice := range choices {
+		entry := choice.(map[string]any)
+		if (entry["effective"] == true) != (entry["model"] == "deepseek-flash") {
+			t.Fatal("wrong default model", entry)
+		}
+	}
+	request(owner, path, `{"executor":"model-system/custom/team/team/v1"}`, 200)
+	request(owner, path, `{"executor":"model-system/custom/team/other"}`, 400)
+	request(owner, path, `{"executor":"model-system/deepseek/ds/deepseek-flash"}`, 200)
+	pinned, err := run.beginTrackedRun(ctx, "test", "", "", map[string]string{"executor": "model-system/deepseek/ds/deepseek-flash"})
+	if err != nil || run.openCodeCtx != nil {
+		t.Fatal("DeepSeek entered CLI", err)
+	}
+	run.finishTrackedRun(ctx, "finished", "end_turn")
+	if err := cat.Delete(ctx, settingitems.KindLLM, "ds", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := run.followUp(pinned.ID, "continue"); err != opencode.ErrService {
+		t.Fatal("stale service resumed", err)
+	}
 }

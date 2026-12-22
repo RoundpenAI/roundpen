@@ -8,7 +8,7 @@ import { RunApproval } from '../components/RunApproval'
 import { useAssistantLayout } from '../components/AssistantLayout'
 import { RunComposer, RunStatus } from '../components/RunHome'
 import { useT } from '../i18n'
-import { systemOpenCode } from '../lib/openCode'
+import { configuredModel, systemService } from '../lib/openCode'
 import { MetricsContext } from '../lib/productMetrics'
 import { useRunDrafts } from '../lib/runDrafts'
 import { collectRuns, runPrompt } from '../lib/runs'
@@ -48,7 +48,6 @@ function Session({ id }: { id: string }) {
     setParams({}, { replace: true })
   } })
   const { session, messages, perm, queued, busy, wsOpen, error, histReady } = live
-  const openCode = executorOverride ?? session?.defaultExecutor ?? ''
   const assistant = assistants.find(a => a.id === session?.assistantId)
   const pendingHandled = useRef(false)
   const scroller = useRef<HTMLDivElement>(null)
@@ -76,6 +75,8 @@ function Session({ id }: { id: string }) {
   const nextNumber = runs.reduce((max, item) => Math.max(max, item.number), 0) + 1
   const recent = selected === null ? undefined : runs.find(r => r.number === Number(selected))
   const run = recent ?? (history && collectRuns(history)[0])
+  const original = run?.request.meta?.executor || ''
+  const openCode = executorOverride ?? (configuredModel(original) ? original : session?.defaultExecutor ?? '')
   const defaultRepo = project
     ? project.automatic || project.tracked || project.repoUrl ? project.repoPath : null
     : run?.request.repository || null
@@ -118,7 +119,7 @@ function Session({ id }: { id: string }) {
   }, [drafts, id, session, location.pathname, location.search])
 
   const followUpId = session?.providerId === 'sysadmin' && (!session.kind || session.kind === 'chat')
-    && !run?.request.repository && !repository && !run?.request.meta?.executor && !openCode
+    && !run?.request.repository && !repository && original === openCode && (!openCode || configuredModel(openCode))
     ? run?.request.runId : undefined
   const submit = (text: string, replace = false) => {
     if (followUpId && !replace) {
@@ -127,7 +128,7 @@ function Session({ id }: { id: string }) {
       })
       return
     }
-    const ongoing = !!openCode && continueChat && !replace
+    const ongoing = !!openCode && !configuredModel(openCode) && continueChat && !replace
     live.submit(text, { repository: repository?.trim(), executor: replace ? undefined : openCode || undefined, continueChat: ongoing || undefined })
     if (!ongoing) setOpenCode(undefined)
     setDraft('')
@@ -176,7 +177,7 @@ function Session({ id }: { id: string }) {
   const retry = () => {
     if (!run?.request.runId || busy || queued) return
     const executor = run.request.meta?.executor
-    const confirmKey = systemOpenCode(executor) ? 'run.ocSystemRetry' : executor?.startsWith('opencode-go/') ? 'run.ocRetry' : executor ? 'run.openCodeRetry' : 'run.retryConfirm'
+    const confirmKey = configuredModel(executor) ? 'run.modelRetry' : systemService(executor) ? 'run.ocSystemRetry' : executor?.startsWith('opencode-go/') ? 'run.ocRetry' : executor ? 'run.openCodeRetry' : 'run.retryConfirm'
     if (!window.confirm(t(confirmKey))) return
     live.submit(runPrompt(run.request), { repository: run.request.repository, retryOf: run.request.runId, executor })
     setParams({ run: String(nextNumber) })
@@ -188,8 +189,9 @@ function Session({ id }: { id: string }) {
   const composer = (
     <RunComposer project={project} assistantId={assistant?.id} sessionId={id} draft={draft} change={setDraft} submit={submit} repository={repository} setRepository={setRepository}
       services={session?.openCodeServices}
+      modelOwner={session?.providerId === 'sysadmin' && (!session.kind || session.kind === 'chat') ? session.userId : undefined}
       showOpenCode={session?.providerId === 'sysadmin' && !!assistant && assistant.networkTier !== 'none'}
-      openCode={busy || queued ? current?.request.meta?.executor || '' : openCode} setOpenCode={value => { setOpenCode(value); if (!value) setContinueChat(false) }}
+      openCode={busy || queued ? current?.request.meta?.executor || '' : openCode} setOpenCode={value => { setOpenCode(value); if (!value || configuredModel(value)) setContinueChat(false) }}
       continueChat={continueChat} setContinueChat={setContinueChat}
       connected={wsOpen} auto={live.autoMode} toggleAuto={live.toggleAuto}
       busy={busy} queued={queued} shell={assistant?.capabilities?.shell}

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Button } from '@douyinfe/semi-ui-19'
 import { agents, type OpenCodeService } from '../api'
 import { useT } from '../i18n'
-import { openCodeLabel, systemOpenCode } from '../lib/openCode'
+import { openCodeLabel, systemService } from '../lib/openCode'
 import { GoAccount, SystemServices } from './OpenCodePanel'
 
 type Props = { suggestFree?: boolean; onSaved?: (executor: string) => void }
@@ -68,13 +68,13 @@ export function OpenCodeChatSettings({ suggestFree, onSaved }: Props) {
         </div>
         <SystemServices services={services} executor={executor} change={change} disabled={saving} />
         {go && <GoAccount executor={executor} change={change} />}
-        {executor && !systemOpenCode(executor) && <>
+        {executor && !systemService(executor) && <>
           <span>{t(go ? 'run.ocBilling' : 'settings.ocGuest')}</span>
           <span className="settings-account">{t('run.openCodeHint')}</span>
         </>}
         <div className="settings-actions">
           <Button theme="solid" loading={saving} disabled={saving || saved === executor || executor === 'opencode-go/'
-            || (systemOpenCode(executor) && !services.some(s => s.executor === executor))}
+            || (systemService(executor) && !services.some(s => s.executor === executor))}
             onClick={save}>{t('settings.ocSaveChat')}</Button>
           {notice && <span role="status" className="settings-status">{notice}</span>}
         </div>

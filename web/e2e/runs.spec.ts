@@ -857,6 +857,87 @@ async function mockChatDefault(page: Page, services: typeof goService[] = []) {
   return writes
 }
 
+const deepSeek = {
+  executor: 'model-system/deepseek/ds/deepseek-flash', vendor: 'deepseek', name: '工作区 DeepSeek',
+  label: 'DeepSeek Flash', model: 'deepseek-flash', effective: true,
+}
+const freeModel = {
+  executor: 'model-system/roundpen/roundpen-free/roundpen-free', vendor: 'roundpen', name: 'Roundpen FREE',
+  label: 'Roundpen FREE', model: 'roundpen-free', effective: false,
+}
+
+test('new Run shows DeepSeek on mobile and pins the selected model without changing preferences', async ({ page }) => {
+  const sent: ChatActionFrame[] = []
+  const writes = await mockChatDefault(page, [freeModel, deepSeek, meteredService])
+  await page.setViewportSize({ width: 375, height: 740 })
+  await openRuns(page, frame => { if (frame.type === 'prompt') sent.push(frame) })
+  const picker = page.getByRole('combobox', { name: '选择模型' })
+  await expect(picker).toHaveValue(deepSeek.executor)
+  await expect(picker.locator('option')).toHaveCount(3)
+  await expect(page.locator('.run-model > span').first()).toHaveText('DeepSeek Flash')
+  await expect(page.locator('.run-model > span').first().evaluate(el => el.scrollWidth <= el.clientWidth)).resolves.toBe(true)
+  await page.getByRole('button', { name: 'OpenCode', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'OpenCode 免费', exact: true })).toBeVisible()
+  await picker.selectOption(freeModel.executor)
+  await picker.selectOption(deepSeek.executor)
+  await expect(page.getByLabel('OpenCode 个人 API Key')).toHaveCount(0)
+  await expect(page.locator('.run-policy')).toBeVisible()
+  await page.getByLabel('任务描述').fill('查看文件')
+  await page.getByRole('button', { name: '开始 Run' }).click()
+  await expect.poll(() => sent[0]?.executor).toBe(deepSeek.executor)
+  expect(writes).toEqual([])
+})
+
+test('model settings opens in place and refreshes configured choices without losing the task', async ({ page }) => {
+  const sent: ChatActionFrame[] = []
+  await page.setViewportSize({ width: 390, height: 780 })
+  await openRuns(page, frame => { if (frame.type === 'prompt') sent.push(frame) })
+  const task = page.getByLabel('任务描述')
+  await task.fill('待发送的任务')
+  const url = page.url()
+  await page.getByRole('button', { name: '模型配置' }).click()
+  const modal = page.getByRole('dialog').first()
+  await modal.getByRole('button', { name: '添加模型服务' }).click()
+  await page.getByText('DeepSeek', { exact: true }).last().click()
+  const editor = page.getByRole('dialog').last()
+  await editor.locator('input').first().fill('临时模型')
+  await editor.locator('input[type=password]').fill('test-key')
+  await editor.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(modal.getByRole('group', { name: '临时模型' })).toBeVisible()
+  await modal.getByRole('button', { name: '完成', exact: true }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  const picker = page.getByRole('combobox', { name: '选择模型' })
+  const choice = picker.locator('option').filter({ hasText: '临时模型' })
+  await expect(choice).toContainText('deepseek-flash')
+  const executor = (await choice.getAttribute('value'))!
+  await picker.selectOption(executor)
+  await expect(task).toHaveValue('待发送的任务')
+  await expect(page).toHaveURL(url)
+  await page.getByRole('button', { name: '开始 Run' }).click()
+  await expect.poll(() => sent[0]?.executor).toBe(executor)
+  const removed = await page.request.delete('/v1/admin/setting-items/llm/' + executor.split('/')[2])
+  expect(removed.ok()).toBe(true)
+})
+
+test('a saved DeepSeek Run follows up in place and refuses to silently switch a disabled service', async ({ page }) => {
+  const services = [freeModel, deepSeek]
+  const sent: ChatActionFrame[] = []
+  await mockChatDefault(page, services)
+  await openRuns(page, frame => { if (frame.type !== 'auto') sent.push(frame) })
+  const request = { ...rows[4], id: 'second', runId: 'second', runNumber: 2, runStatus: 'finished', meta: { executor: deepSeek.executor } }
+  await page.route('**/v1/agent-sessions/sess-seed/messages', r => r.fulfill({ json: { messages: [request, rows[5]] } }))
+  await page.goto(session + '?run=2')
+  await expect(page.getByRole('combobox', { name: '选择模型' })).toHaveValue(deepSeek.executor)
+  await page.getByLabel('任务描述').fill('继续')
+  await page.getByRole('button', { name: '继续 Run #2' }).click()
+  await expect.poll(() => sent).toEqual([{ type: 'follow_up', runId: 'second', text: '继续' }])
+  services.pop()
+  await page.reload()
+  await expect(page.locator('.run-external-note [role=alert]')).toBeVisible()
+  await page.getByLabel('任务描述').fill('重试')
+  await expect(page.getByRole('button', { name: '继续 Run #2' })).toBeDisabled()
+})
+
 test('OpenCode uses configured Go and metered services without connecting a personal account', async ({ page }) => {
   const sent: ChatActionFrame[] = []
   const personal: string[] = []
@@ -864,9 +945,10 @@ test('OpenCode uses configured Go and metered services without connecting a pers
   const writes = await mockChatDefault(page, [goService, meteredService])
   await page.setViewportSize({ width: 375, height: 740 })
   await openRuns(page, frame => { if (frame.type === 'prompt') sent.push(frame) })
-  const toggle = page.getByRole('button', { name: 'OpenCode', exact: true })
-  await expect(toggle).toContainText('OpenCode Go · 系统')
-  await toggle.click()
+  const picker = page.getByRole('combobox', { name: '选择模型' })
+  await expect(picker).toHaveValue(goService.executor)
+  await picker.selectOption(meteredService.executor)
+  await picker.selectOption(goService.executor)
   const shared = page.getByRole('button', { name: /团队 Go · glm-5.4 · 共享订阅/ })
   await expect(shared).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByLabel('OpenCode 个人 API Key')).toHaveCount(0)

@@ -70,7 +70,7 @@ const productQuery = `WITH bounds AS (
  WHERE m.role='user' AND m.meta->>'type'='follow_up' AND m.created_at>=lo AND m.created_at<$1
 ), activity AS (
  SELECT s.user_id,c.id,c.at,c.kind,r.id AS run_id,CASE WHEN c.kind='followup' THEN c.at ELSE r.started_at END AS origin,
- CASE WHEN coalesce(m.meta->>'executor','')<>'' THEN 'opencode'
+ CASE WHEN m.meta->>'executor' LIKE 'opencode%' THEN 'opencode'
       WHEN t.sku IS NOT NULL OR a.skill_pack IS NOT NULL THEN 'skills'
       WHEN r.repository<>'' THEN 'git'
       WHEN s.project_id IS NOT NULL OR r.project_id IS NOT NULL THEN 'projects'

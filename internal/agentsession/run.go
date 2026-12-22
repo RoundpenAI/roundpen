@@ -80,6 +80,11 @@ func lockWorkspace(ctx context.Context, tx *sql.Tx, sess *Session, repo string) 
 // prompt, reusing a permission decision or creating a queued Run. Git snapshots
 // and external executors have separate delivery and history contracts.
 func (s *Store) ContinueRun(ctx context.Context, sess *Session, id, text string) (*Message, error) {
+	return s.ContinueRunWithModel(ctx, sess, id, text, "")
+}
+
+// ContinueRunWithModel requires the exact original server-validated selection.
+func (s *Store) ContinueRunWithModel(ctx context.Context, sess *Session, id, text, executor string) (*Message, error) {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -93,14 +98,17 @@ func (s *Store) ContinueRun(ctx context.Context, sess *Session, id, text string)
 	err = tx.QueryRowContext(ctx, `UPDATE agent_runs r SET status='running',finished_at=NULL
  FROM agent_sessions s JOIN agent_messages m ON m.session_id=s.id
  WHERE r.id=$1 AND m.id=r.id AND r.session_id=s.id AND s.id=$2 AND s.user_id=$3 AND s.kind='chat'
- AND r.finished_at IS NOT NULL AND r.repository='' AND coalesce(m.meta->>'executor','')=''
+ AND r.finished_at IS NOT NULL AND r.repository='' AND coalesce(m.meta->>'executor','')=$4
  AND (s.project_id IS NULL OR EXISTS (SELECT FROM projects p LEFT JOIN projects parent ON parent.id=p.parent_id
    WHERE p.id=s.project_id AND p.user_id=s.user_id AND p.status='active' AND (p.parent_id IS NULL OR parent.status='active')))
  AND NOT EXISTS (SELECT FROM agent_messages c WHERE c.session_id=s.id AND c.role='event'
    AND c.meta->>'type'='clear' AND c.created_at>=r.started_at)
- RETURNING r.ordinal`, id, sess.ID, sess.UserID).Scan(&msg.RunNumber)
+ RETURNING r.ordinal`, id, sess.ID, sess.UserID, executor).Scan(&msg.RunNumber)
 	if err != nil {
 		return nil, err
+	}
+	if executor != "" {
+		msg.Meta, _ = json.Marshal(map[string]string{"type": "follow_up", "executor": executor})
 	}
 	if err = tx.QueryRowContext(ctx, `INSERT INTO agent_messages (id,session_id,role,content,meta,created_at,run_id)
  VALUES ($1,$2,'user',$3,$4,clock_timestamp(),$5) RETURNING created_at`,

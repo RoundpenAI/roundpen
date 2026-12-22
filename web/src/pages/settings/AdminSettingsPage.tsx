@@ -119,7 +119,7 @@ export function AdminSettingsPage() {
       )}
 
       {section === 'llmgw' && (
-        <LlmgwSection isAdmin={isAdmin} loading={loading} t={t} form={form} patch={patch} />
+        <LlmgwSection isAdmin={isAdmin} loading={loading} t={t} />
       )}
 
       {section === 'webtools' && (

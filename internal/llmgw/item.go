@@ -255,12 +255,12 @@ func UpstreamFromItem(snap *settingitems.Snapshot, it settingitems.Item) Upstrea
 	if up.ModelMap == nil {
 		up.ModelMap = map[string]string{}
 	}
-	// A personal slot can select another model on the same OpenCode service.
+	// A personal slot can select another model on the same built-in service.
 	// Keep those ids through the relay's unknown-model fallback. Respect any
 	// explicit mapping rules the administrator has configured.
-	if id := it.String("vendor"); (id == VendorOpenCode || id == VendorOpenCodeGo) &&
+	if vendor := LookupVendor(it.String("vendor")); vendor.Preset() &&
 		len(up.ModelMap) == 0 && len(up.ModelPatterns) == 0 {
-		models := LookupVendor(id).Models
+		models := vendor.Models
 		up.ModelMap = make(map[string]string, len(models))
 		for _, m := range models {
 			up.ModelMap[m.ID] = m.ID
