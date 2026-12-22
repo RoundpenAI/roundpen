@@ -9,7 +9,7 @@ import { runsApi, type StoredRun } from '../api'
 import { useT } from '../i18n'
 import { openCodeLabel } from '../lib/openCode'
 import { publicAsset } from '../lib/publicAsset'
-import { activityCounts, runPrompt, type Run } from '../lib/runs'
+import { activityCounts, runPrompt, runSessionUrl, type Run } from '../lib/runs'
 import { RunProject } from './ProjectRuns'
 import { RunActivity } from './RunActivity'
 import { RunStatus, RunTime } from './RunHome'
@@ -33,6 +33,7 @@ type DetailProps = {
   assistantName?: string
   fill?: (text: string) => void
   retry?: () => void
+  reviewApproval?: () => void
   stored?: StoredRun
   back?: string
   shell?: boolean
@@ -72,7 +73,7 @@ function MoreActions({ run, fill, retry, active }: Pick<DetailProps, 'run' | 'fi
   </div>
 }
 
-export function RunDetail({ run, latest, assistantName, fill, shell, retry, stored, back }: DetailProps) {
+export function RunDetail({ run, latest, assistantName, fill, shell, retry, stored, back, reviewApproval }: DetailProps) {
   const t = useT()
   const active = ['queued', 'running', 'approval'].includes(run.state)
   const id = run.request.runId
@@ -80,6 +81,14 @@ export function RunDetail({ run, latest, assistantName, fill, shell, retry, stor
   const [failedID, setFailedID] = useState('')
   const [version, refresh] = useState(0)
   const record = stored ?? (metadata?.id === id ? metadata : undefined)
+  const sessionUrl = stored?.assistantId && runSessionUrl(stored)
+  const status = <RunStatus state={run.state} />
+  const approval = run.state === 'approval' && (
+    sessionUrl ? <Link className="rp-link run-review" to={sessionUrl}>{status}<IconChevronRight /></Link>
+      : reviewApproval && <button type="button" className="rp-link run-review" onClick={reviewApproval}>
+        {status}<IconChevronDown />
+      </button>
+  )
   // Live results need the final project and delivery state, not the full transcript.
   useEffect(() => {
     if (!id || active || stored) return
@@ -108,7 +117,7 @@ export function RunDetail({ run, latest, assistantName, fill, shell, retry, stor
         <Link to={back || '/runs'} className="rp-link"><IconArrowLeft />{t('run.history')}</Link>
         <div className="run-meta">
           {stored.retryOf && <Link to={'/runs/' + stored.retryOf}>{t('run.original')}</Link>}
-          {stored.assistantId && <Link className="rp-link" to={`/a/${stored.assistantId}/s/${stored.sessionId}?run=${run.number}&record=${stored.id}`}>
+          {sessionUrl && <Link className="rp-link" to={sessionUrl}>
             {t('run.openSession')}<IconChevronRight />
           </Link>}
         </div>
@@ -124,7 +133,7 @@ export function RunDetail({ run, latest, assistantName, fill, shell, retry, stor
           <span role="status">
             {run.state === 'running' ? <span className="run-progress"><Spin size="small" />
               {run.pending ? t(`run.phase.${run.pending}`) : t(run.reply ? 'run.writing' : 'run.working')}
-            </span> : <RunStatus state={run.state} />}
+            </span> : approval || status}
           </span>
           <RunTime iso={stored?.startedAt || run.request.createdAt} />
           <MoreActions run={run} fill={fill} retry={retry} active={active} />

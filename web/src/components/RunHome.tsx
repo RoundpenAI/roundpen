@@ -43,6 +43,7 @@ export function RunWelcome({ error, retry }: { error: string | null; retry: () =
 export function RunStatus({ state }: { state: RunState }) {
   const t = useT()
   const icon = state === 'finished' ? <IconTickCircle /> :
+    state === 'approval' ? <IconShieldStroked /> :
     state === 'running' ? <IconPlay /> :
     state === 'cancelled' ? <IconStop /> :
     state === 'failed' || state === 'review' ? <IconAlertCircle /> : <IconClock />

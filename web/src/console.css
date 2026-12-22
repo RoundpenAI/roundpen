@@ -332,6 +332,8 @@ body[theme-mode=dark] {
 .run-status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; color: var(--muted); white-space: nowrap; }
 .run-status.is-finished, .exit-ok { color: var(--ok); }
 .run-status.is-approval, .run-status.is-review { color: var(--warn); }
+.run-review { padding: 4px 8px; color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, transparent); }
+.run-review:hover { border-color: var(--warn); }
 .run-status.is-failed, .exit-fail { color: var(--bad); }
 .run-status.is-running, .run-status.is-queued { color: var(--accent); }
 
@@ -456,7 +458,11 @@ body[theme-mode=dark] {
 .run-dock .run-composer-actions { margin-top: 4px; }
 .run-dock .run-help { text-align: center; margin-top: 6px; }
 .run-live-link { justify-content: center; padding: 7px; font-size: 13px; text-decoration: none; color: var(--body); background: var(--rail); }
-.run-approval { background: var(--rail); border-top: 1px solid var(--outline); max-height: 50%; }
+.run-approval { flex-direction: column; background: var(--rail); border-top: 1px solid var(--outline); max-height: 50%; }
+.run-approval-request, .run-approval-actions { overflow: auto; overscroll-behavior: contain; }
+.run-approval-request:focus { outline: 2px solid var(--warn); outline-offset: -2px; border-radius: 6px; }
+.run-approval-request p { margin: 0 0 8px; overflow-wrap: anywhere; }
+.run-approval-actions { flex: none; max-height: 55%; }
 .run-approval h2 { padding: 4px 0 10px; overflow-wrap: anywhere; font-size: 15px; gap: 8px; }
 .run-approval h2 .semi-icon { color: var(--warn); }
 .run-approval-detail { margin: 0 0 10px; }
@@ -464,6 +470,7 @@ body[theme-mode=dark] {
 .run-approval pre.run-target { margin-top: 0; }
 .run-approval pre { background: var(--canvas); max-height: 16vh; margin-top: 8px; }
 .run-options { flex-wrap: wrap; margin: 4px 0 0; }
+.run-options button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .run-options .rp-link { background: var(--panel); border-color: var(--outline); min-height: 36px; }
 
 @media (max-width: 767px) {

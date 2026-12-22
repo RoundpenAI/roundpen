@@ -1,4 +1,4 @@
-import type { AgentMessage, StoredRunStatus } from '../api'
+import type { AgentMessage, StoredRun, StoredRunStatus } from '../api'
 import type { useT } from '../i18n'
 import { classifyTool, toolExitCode, toolFailed, type ToolBucket } from './toolStats.ts'
 
@@ -8,6 +8,10 @@ export const approvalLabels = {
 } as const
 
 export type RunState = StoredRunStatus | 'queued' | 'unknown'
+
+export function runSessionUrl(run: StoredRun) {
+  return `/a/${run.assistantId}/s/${run.sessionId}?run=${run.number}&record=${run.id}`
+}
 
 type FileOperation = {
   id: string

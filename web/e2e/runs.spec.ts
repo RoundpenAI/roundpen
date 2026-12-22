@@ -115,7 +115,8 @@ test('start, inspect and approve, check delivery, then draft a verification run'
   await expect(page.getByText('new.ts')).toHaveCount(0)
   await pushChatFrame(page, { type: 'permission_request', ticketId: 'ticket-1', requestId: 'write-1', title: 'Write',
     options: [{ optionId: 'allow', name: 'Allow once', kind: 'allow_once' }] })
-  await expect(page.getByText('待审批', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '待审批' }).click()
+  await expect(page.getByRole('region', { name: 'Run #3 · 请确认工具请求' })).toBeFocused()
   await expect(page.getByText('new.ts', { exact: true })).toBeVisible()
   await expect(page.getByText(/"file_path": "new.ts"/)).toBeHidden()
   await page.getByText('查看完整参数').click()
@@ -205,6 +206,40 @@ const stored = {
   git: { target: 'main', base: '1'.repeat(40), origin: 'https://github.com/example/app' },
 }
 const delta = 'diff --git a/app.ts b/app.ts\n--- a/app.ts\n+++ b/app.ts\n@@ -1 +1 @@\n-old\n+new\n'
+
+test('pending history and saved Run links lead to the live approval without answering it', async ({ page }) => {
+  const run = { ...stored, number: 2, status: 'approval', finishedAt: undefined, repository: '' }
+  const request = { ...rows[4], runNumber: 2, runStatus: run.status, runId: run.id, content: run.prompt }
+  const decisions: ChatActionFrame[] = []
+  await loginViaApi(page)
+  await page.route('**/v1/runs?*', r => r.fulfill({ json: { runs: [run] } }))
+  await page.route('**/v1/runs/run-abc', r => r.fulfill({ json: { run, messages: [request] } }))
+  await page.route('**/v1/agent-sessions/sess-seed/messages', r => r.fulfill({ json: { messages: [request] } }))
+  await installChatStreamMock(page, {
+    initialFrames: [{ type: 'status', busy: true, perm: {
+      ticketId: 'ticket-2', requestId: 'bash-2', title: 'Bash · ' + 'Check the command. '.repeat(7),
+      input: { command: 'echo example\n'.repeat(30) },
+      options: ['allow', 'allow_tool', 'allow_all', 'reject', 'reject_tool'].map(optionId => ({ optionId, name: optionId })),
+    } }],
+    onAction: frame => { if (frame.type === 'permission') decisions.push(frame) },
+  })
+  const url = session + '?run=2&record=run-abc'
+  await page.goto('/runs')
+  await expect(page.getByRole('link', { name: /待审批/ })).toHaveAttribute('href', url)
+  await page.goto('/runs/run-abc')
+  await page.getByRole('link', { name: '待审批' }).click()
+  await expect(page).toHaveURL(url)
+  await page.setViewportSize({ width: 375, height: 560 })
+  const panel = page.getByRole('region', { name: 'Run #2 · 请确认工具请求' })
+  await expect(panel).toBeVisible()
+  await expect(page.getByRole('button', { name: '允许一次', exact: true })).toBeInViewport({ ratio: 1 })
+  await panel.evaluate(el => { el.scrollTop = el.scrollHeight })
+  await page.getByRole('button', { name: '待审批' }).click()
+  await expect(panel).toBeFocused()
+  await expect(panel).toHaveJSProperty('scrollTop', 0)
+  await expect(page.getByRole('button', { name: '拒绝', exact: true })).toBeInViewport({ ratio: 1 })
+  expect(decisions).toEqual([])
+})
 
 async function mockRecord(page: Page) {
   await page.route(/\/v1\/runs\/run-abc(?:\?messages=false)?$/, r => r.fulfill({ json: { run: stored, messages: [

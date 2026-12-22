@@ -32,4 +32,4 @@ service_port          = 9527
 checkport             = true
 ctl_stop              = true
 disable_authorization_path = false
-changelog             = 2.6.20 声明统一网关所需的最低系统版本。9527 直连端口默认只在本机和局域网监听，不再对公网地址开放。
+changelog             = 2.6.21 点击运行历史或会话中的「待审批」，即可查看请求并选择允许或拒绝。小窗口里也能直接看到审批按钮。

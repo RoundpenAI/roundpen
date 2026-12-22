@@ -6,6 +6,7 @@ import { projects, runsApi, type Project, type StoredRun } from '../api'
 import { useT } from '../i18n'
 import { AssistantActions } from './AssistantActions'
 import { pickHomeAssistant } from '../lib/assistants'
+import { runSessionUrl } from '../lib/runs'
 import { useAssistantLayout } from './AssistantLayout'
 import { useUiPreference } from './SemiAppProvider'
 import { RunStatus, RunTime } from './RunHome'
@@ -118,7 +119,7 @@ export function ProjectRuns({ project: p, onChange }: Props) {
   const review = runs?.find((r) => r.status === 'approval') ?? runs?.find((r) => r.status === 'running')
   const href = (r: StoredRun) =>
     !r.finishedAt && r.assistantId
-      ? '/a/' + r.assistantId + '/s/' + r.sessionId + '?run=' + r.number + '&record=' + r.id
+      ? runSessionUrl(r)
       : '/runs/' + r.id + '?project=' + p.key
   useEffect(() => {
     const controller = new AbortController()

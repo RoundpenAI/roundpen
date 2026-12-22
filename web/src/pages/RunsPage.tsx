@@ -6,7 +6,7 @@ import { runsApi, type RunResult, type StoredRun } from '../api'
 import { RunDetail } from '../components/RunDetail'
 import { RunStatus, RunTime } from '../components/RunHome'
 import { useT } from '../i18n'
-import { collectRuns } from '../lib/runs'
+import { collectRuns, runSessionUrl } from '../lib/runs'
 
 const states = ['running', 'approval', 'review', 'finished', 'failed', 'cancelled', 'interrupted'] as const
 
@@ -99,7 +99,7 @@ function History() {
       </div> :
       <div className="run-list history-list">
         {data.runs.map(r => (
-          <Link key={r.id} to={`/runs/${r.id}?${params}`} className="run-row">
+          <Link key={r.id} to={r.status === 'approval' && r.assistantId ? runSessionUrl(r) : `/runs/${r.id}?${params}`} className="run-row">
             <RunStatus state={r.status} />
             <span className="rp-truncate">{(r.display || r.prompt).split('\n')[0]}
               <small className="rp-truncate">{r.assistantName || t('nav.agents')} · #{r.number}

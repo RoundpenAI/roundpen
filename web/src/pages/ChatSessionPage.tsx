@@ -49,6 +49,7 @@ function Session({ id }: { id: string }) {
   const assistant = assistants.find(a => a.id === session?.assistantId)
   const pendingHandled = useRef(false)
   const scroller = useRef<HTMLDivElement>(null)
+  const approvalPanel = useRef<HTMLDivElement>(null)
   const state = perm ? 'approval' : queued ? 'queued' : busy ? 'running' : undefined
   const runs = useMemo(() => collectRuns(messages, state), [messages, state])
   const current = runs.at(-1)
@@ -188,6 +189,12 @@ function Session({ id }: { id: string }) {
   const call = perm?.requestId && messages.findLast((m, i) =>
     i > start && m.role === 'tool' && m.meta?.toolId === perm.requestId)
   const approvalPreview = approvalInputPreview(perm?.input ?? (call && call.meta?.input))
+  const reviewApproval = () => {
+    const panel = approvalPanel.current
+    if (!panel) return
+    panel.scrollTop = 0
+    panel.focus()
+  }
   return (
     <div className="chat-thread">
       <header className="run-header">
@@ -233,15 +240,17 @@ function Session({ id }: { id: string }) {
                 <p role="alert" className="run-warning">{t('run.missing')}</p>)}
               {run ? (
                 <Suspense fallback={<div className="rp-loading"><Spin /></div>}>
-                  <RunDetail retry={!busy && !queued ? retry : undefined} key={run.number} run={run} assistantName={assistant?.name} latest={current === run} fill={fill} shell={assistant?.capabilities?.shell} />
+                  <RunDetail retry={!busy && !queued ? retry : undefined} key={run.number} run={run} assistantName={assistant?.name} latest={current === run}
+                    reviewApproval={current === run && perm ? reviewApproval : undefined} fill={fill} shell={assistant?.capabilities?.shell} />
                 </Suspense>
               ) : composer}
             </div>
           </div>
           {perm ? (
             <section key={perm.ticketId} className="run-approval" aria-live="polite">
-              <div className="run-width">
-                <h2><IconShield />{perm.title || t('run.reviewPrompt')}</h2>
+              <div ref={approvalPanel} tabIndex={-1} className="run-width run-approval-request" role="region" aria-labelledby="approval-title">
+                <h2 id="approval-title"><IconShield />{current && `Run #${current.number} · `}{t('run.reviewPrompt')}</h2>
+                {perm.title && <p>{perm.title}</p>}
                 {approvalPreview?.summary && <pre className="run-target">{approvalPreview.summary}</pre>}
                 {approvalPreview && (
                   <details className="run-approval-detail">
@@ -249,6 +258,8 @@ function Session({ id }: { id: string }) {
                     <pre>{approvalPreview.body}</pre>
                   </details>
                 )}
+              </div>
+              <div className="run-width run-approval-actions">
                 {live.approvalError && <p role="alert">{live.approvalError}</p>}
                 <div className="run-options">
                   {perm.options.map(o => {
