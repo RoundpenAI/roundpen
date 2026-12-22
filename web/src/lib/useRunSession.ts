@@ -30,6 +30,7 @@ import {
 import { readPermMode } from '../pages/chat/sessionChatHelpers'
 
 type PermReq = {
+  runId?: string
   title: string
   options: { optionId: string; name: string; kind?: string }[]
   ticketId: string
@@ -164,8 +165,11 @@ function consumeSSE(chunk: string, onData: (json: string) => void): string {
   return rest
 }
 
-export function useRunSession(id: string, refreshPending: () => Promise<void>, onRejected: (text: string, options: RunOptions) => void) {
-  const restoreDraft = useEffectEvent(onRejected)
+export function useRunSession(id: string, refreshPending: () => Promise<void>, client: 'review' | { onRejected: (text: string, options: RunOptions) => void }) {
+  const reviewing = client === 'review'
+  const restoreDraft = useEffectEvent((text: string, options: RunOptions) => {
+    if (client !== 'review') client.onRejected(text, options)
+  })
   const submitted = useRef<AgentMessage | null>(null)
   const [retry, setRetry] = useState(0)
   const [queued, setQueued] = useState(false)
@@ -181,6 +185,7 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, o
   const version = useRef(0)
   const localTurn = useRef(false)
   const [histReady, setHistReady] = useState(false)
+  const [statusReady, setStatusReady] = useState(false)
   const [wsStatus, setWsStatus] = useState<WsUiStatus>('connecting')
   const [wsDetail, setWsDetail] = useState<string | null>(null)
   const wsOpen = wsStatus === 'open'
@@ -331,6 +336,7 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, o
           void syncHistory(handle)
         }
         if (msg.type === 'status') {
+          setStatusReady(true)
           if (msg.busy) setBusy(true)
           if (msg.perm?.ticketId) {
             setPerm(msg.perm)
@@ -451,6 +457,7 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, o
           setApprovalError(null)
           setBusy(true)
           setPerm({
+            runId: msg.runId,
             title: msg.title ?? 'Permission',
             options: msg.options ?? [],
             ticketId: msg.ticketId,
@@ -546,6 +553,7 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, o
       }
       clearOpenTimer()
       announcedOpen = false
+      setStatusReady(false)
       setPerm(null)
       setAutoMode(false)
       setWsStatus('connecting')
@@ -593,7 +601,7 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, o
           handle.readyState = STREAM_OPEN
           if (markOpen(handle)) {
             flushOutbox()
-            void agents.sessionAction(id, { type: 'auto', mode: readPermMode() }).catch(() => undefined)
+            if (!reviewing) void agents.sessionAction(id, { type: 'auto', mode: readPermMode() }).catch(() => undefined)
           }
           const reader = res.body.getReader()
           const dec = new TextDecoder()
@@ -659,7 +667,7 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, o
       }
       detachStream(s)
     }
-  }, [id, histReady, refreshPending])
+  }, [id, histReady, refreshPending, reviewing])
 
   const toggleAuto = () => {
     const next = !autoMode
@@ -737,7 +745,7 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, o
 
   return {
     session, messages, busy, queued, error, perm, browserSeen,
-    histReady, reload: () => { setError(null); setRetry(n => n + 1) }, wsStatus, wsDetail,
+    histReady, statusReady, reload: () => { setError(null); setRetry(n => n + 1) }, wsStatus, wsDetail,
     wsOpen, autoMode, deciding, approvalError, toggleAuto, submit, cancel, answerPerm,
   }
 }

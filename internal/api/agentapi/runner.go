@@ -191,6 +191,7 @@ type queueSnapshot struct {
 }
 
 type permSnapshot struct {
+	RunID       string `json:"runId,omitempty"`
 	Input       any    `json:"input,omitempty"`
 	RequestID   string `json:"requestId"`
 	Title       string `json:"title"`
@@ -215,6 +216,7 @@ func (r *runner) snapshot() statusSnapshot {
 	}
 	for reqID, pw := range r.perms {
 		s.Perm = &permSnapshot{
+			RunID:       r.runID,
 			RequestID:   reqID,
 			Title:       pw.title,
 			Input:       pw.input,
@@ -906,11 +908,10 @@ func (r *runner) recentDigest() string {
 	return automode.RecentDigest(digest, 4000)
 }
 
-// onPermission is wired to the ACP runtime exactly once per runtime and
-// outlives any individual WebSocket connection. If no client is connected and
-// the user has no Web Push subscription, the permission is auto-cancelled so
-// the turn is not stuck. With a push subscription we keep waiting (turn
-// timeout /clear / answer still apply) so the user can open the notification.
+// Browsing history, switching tabs or locking a phone detaches the session
+// stream. Give an interactive Run time to reconnect and answer its ticket.
+const permissionReconnectGrace = 5 * time.Minute
+
 func (r *runner) onPermission(req acp.RequestPermissionRequest) (acp.RequestPermissionResponse, error) {
 	return r.waitPermission(r.ctx, req, false)
 }
@@ -989,7 +990,7 @@ func (r *runner) waitPermission(ctx context.Context, req acp.RequestPermissionRe
 		pw.ticketID = ticketID
 		pw.multiSelect = multi
 	}
-	nclients := len(r.clients)
+	canReconnect := ticketID != "" && r.runID != "" && r.session.Kind != "worker"
 	r.mu.Unlock()
 	r.broadcast(streamOut{
 		Type:        "permission_request",
@@ -1004,19 +1005,18 @@ func (r *runner) waitPermission(ctx context.Context, req acp.RequestPermissionRe
 	// ticketID is captured here: answerPermission may delete the wait record
 	// before the select below observes the option.
 
-	if nclients == 0 && !r.userHasPush() {
-		r.cancelPermission(reqID, title, req.Options)
-		r.mu.Lock()
-		resp := r.permResult(reqID, "", true)
-		r.mu.Unlock()
-		return resp, nil
-	}
-
+	var detachedAt time.Time
 	for {
 		r.mu.Lock()
-		nclients = len(r.clients)
+		connected := len(r.clients) > 0
+		waiting := r.perms[reqID] != nil
 		r.mu.Unlock()
-		if nclients == 0 && !r.userHasPush() {
+		if connected {
+			detachedAt = time.Time{}
+		} else if detachedAt.IsZero() {
+			detachedAt = time.Now()
+		}
+		if waiting && !connected && (!canReconnect || time.Since(detachedAt) >= permissionReconnectGrace) && !r.userHasPush() {
 			r.cancelPermission(reqID, title, req.Options)
 			r.mu.Lock()
 			resp := r.permResult(reqID, "", true)

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import {
   IconAlertCircle, IconArrowUp, IconBranch, IconCheckList,
@@ -64,7 +64,23 @@ export function RunTime({ iso }: { iso: string }) {
   )
 }
 
-function RunHistory({ runs }: { runs: Run[] }) {
+export function RunRow({ state, to, review, children, className = 'run-row' }: {
+  state: RunState; to: string; review?: () => void; children: ReactNode; className?: string
+}) {
+  const t = useT()
+  if (state === 'approval' && review) {
+    return <div className={className + ' has-approval'}>
+      <button type="button" className="rp-link run-review" aria-label={t('run.approval')} aria-haspopup="dialog" onClick={review}>
+        <RunStatus state={state} />
+      </button>
+      <Link className="run-row-target" to={to}>{children}</Link>
+      <button type="button" className="rp-primary" aria-haspopup="dialog" onClick={review}>{t('run.openApproval')}</button>
+    </div>
+  }
+  return <Link className={className} to={to}><RunStatus state={state} />{children}<IconChevronRight /></Link>
+}
+
+function RunHistory({ runs, reviewApproval }: { runs: Run[]; reviewApproval?: () => void }) {
   const t = useT()
   const [query, setQuery] = useState('')
   const [limit, setLimit] = useState(10)
@@ -86,15 +102,15 @@ function RunHistory({ runs }: { runs: Run[] }) {
       ) : results.length === 0 ? <p className="rp-muted">{t('run.noMatch')}</p> : (
         <div className="run-list">
           {results.slice(0, limit).map(run => (
-            <Link key={run.request.id} to={`?run=${run.number}`} className="run-row">
-              <RunStatus state={run.state} />
+            <RunRow key={run.request.id} to={`?run=${run.number}`} state={run.state}
+              review={run === runs.at(-1) ? reviewApproval : undefined}>
               <span className="rp-truncate">{runPrompt(run.request).split('\n')[0]}</span>
               <span className="run-counts">
                 {run.files.size > 0 && <span>{t('run.fileCount', { n: run.files.size })}</span>}
                 {run.commands.length > 0 && t('run.commandCount', { n: run.commands.length })}
               </span>
-              <RunTime iso={run.request.createdAt} /><IconChevronRight />
-            </Link>
+              <RunTime iso={run.request.createdAt} />
+            </RunRow>
           ))}
           {results.length > limit && <button className="rp-link" onClick={() => setLimit(limit + 10)}>{t('run.more')}</button>}
         </div>
@@ -129,6 +145,7 @@ type ComposerProps = {
   repository: string | null
   setRepository: (repo: string | null) => void
   runs?: Run[]
+  reviewApproval?: () => void
   shell?: boolean
 }
 
@@ -259,7 +276,7 @@ export function RunComposer(props: ComposerProps) {
             </button>
           ))}
         </div>}
-        <RunHistory runs={runs} />
+        <RunHistory runs={runs} reviewApproval={props.reviewApproval} />
       </>}
     </>
   )

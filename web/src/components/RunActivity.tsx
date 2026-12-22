@@ -5,6 +5,7 @@ import {
 } from '@douyinfe/semi-icons'
 import { meWorkspace, type AgentMessage } from '../api'
 import { useT } from '../i18n'
+import { localizePermissionTitle } from '../lib/localizePermission'
 import { workspacePreviewHref } from '../lib/changeSet'
 import { activityCounts, approvalLabels, type Run } from '../lib/runs'
 import { downloadWorkspacePaths } from '../lib/workspaceDownload'
@@ -37,14 +38,17 @@ function Decision({ message }: { message: AgentMessage }) {
     : options?.find(o => o.optionId === optionId)?.name
   const label = outcome === 'auto_deny' ? t('run.reject') : choice ||
     t(outcome === 'cancelled' ? 'run.cancelDecision' : 'run.decided')
-  return <p className="run-decision"><IconShield />{title && <span>{title}</span>}{label}</p>
+  return <p className="run-decision">
+    <IconShield /><span>{title && localizePermissionTitle(title, t)}</span><strong>{label}</strong>
+  </p>
 }
 
-export function RunActivity({ run, active }: { run: Run; active: boolean }) {
+export function RunActivity({ run, active, reviewApproval }: { run: Run; active: boolean; reviewApproval?: () => void }) {
   const t = useT()
   const [open, setOpen] = useState(false)
   const counts = activityCounts(run, t)
-  if (!counts && !run.decisions.length && !run.updates.length) return null
+  const pending = run.state === 'approval' && reviewApproval
+  if (!pending && !counts && !run.decisions.length && !run.updates.length) return null
   return <details className="run-report" onToggle={e => setOpen(e.currentTarget.open)}>
     <summary className="run-report-bar">
       <IconList /><span>{t('run.log')}</span>
@@ -106,8 +110,11 @@ export function RunActivity({ run, active }: { run: Run; active: boolean }) {
           </Step>
         ))}
       </>}
-      {run.decisions.length > 0 && <>
+      {(pending || run.decisions.length > 0) && <>
         <h3>{t('run.decisions')}</h3>
+        {pending && <button type="button" className="rp-primary" aria-haspopup="dialog" onClick={pending}>
+          <IconShield aria-hidden="true" />{t('run.openApproval')}
+        </button>}
         {run.decisions.map(m => <Decision key={m.id} message={m} />)}
       </>}
       {run.updates.length > 0 && <Step label={t('run.updates')}>

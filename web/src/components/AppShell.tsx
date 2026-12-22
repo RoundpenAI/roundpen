@@ -28,6 +28,7 @@ import { useRunDrafts } from '../lib/runDrafts'
 import { publicAsset } from '../lib/publicAsset'
 import { useT } from '../i18n'
 import { useUiPreference } from './SemiAppProvider'
+import { localizePermissionTitle } from '../lib/localizePermission'
 import { useAssistantLayout } from './AssistantLayout'
 import {
   matchPrimaryMenu,
@@ -303,7 +304,7 @@ export function AppShell() {
               )
             }
           >
-            <span className="rp-truncate">{ticket.title}</span>
+            <span className="rp-truncate">{localizePermissionTitle(ticket.title, t)}</span>
             <IconChevronRight />
           </button>
         ))}

@@ -120,6 +120,8 @@ export const en = {
   'run.queued': 'Queued',
   'run.running': 'Running',
   'run.approval': 'Awaiting approval',
+  'run.openApproval': 'Review',
+  'run.noApproval': 'This run has no pending request.',
   'run.finished': 'Finished',
   'run.failed': 'Failed',
   'run.cancelled': 'Stopped',

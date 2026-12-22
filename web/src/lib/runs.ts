@@ -3,7 +3,7 @@ import type { useT } from '../i18n'
 import { classifyTool, toolExitCode, toolFailed, type ToolBucket } from './toolStats.ts'
 
 export const approvalLabels = {
-  allow: 'run.allow', allow_tool: 'run.allow_tool', allow_all: 'run.allow_all',
+  allow: 'run.allow', allow_once: 'run.allow', allow_tool: 'run.allow_tool', allow_all: 'run.allow_all',
   reject: 'run.reject', reject_tool: 'run.reject_tool',
 } as const
 

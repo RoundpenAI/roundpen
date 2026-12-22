@@ -1,15 +1,16 @@
 import { lazy, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { Banner, Spin } from '@douyinfe/semi-ui-19'
-import { IconArrowLeft, IconChevronRight, IconDesktop, IconSetting, IconShield } from '@douyinfe/semi-icons'
+import { IconArrowLeft, IconChevronRight, IconDesktop, IconSetting } from '@douyinfe/semi-icons'
 import { runsApi, projects, type Project } from '../api'
 import { AgentBrowserPanel } from '../components/AgentBrowserPanel'
+import { RunApproval } from '../components/RunApproval'
 import { useAssistantLayout } from '../components/AssistantLayout'
 import { RunComposer, RunStatus } from '../components/RunHome'
 import { useT } from '../i18n'
 import { systemOpenCode } from '../lib/openCode'
 import { useRunDrafts } from '../lib/runDrafts'
-import { approvalLabels, collectRuns, runPrompt, type Run } from '../lib/runs'
+import { collectRuns, runPrompt, type Run } from '../lib/runs'
 import { useRunSession } from '../lib/useRunSession'
 import { wsStatusLabel } from '../lib/sessionWsUi'
 
@@ -36,20 +37,21 @@ function Session({ id }: { id: string }) {
   const [project, setProject] = useState<Project>()
   const [projectError, setProjectError] = useState(false)
   const [showBrowser, setShowBrowser] = useState(false)
-  const live = useRunSession(id, refreshPending, (text, options) => {
+  const live = useRunSession(id, refreshPending, { onRejected(text, options) {
     if (!options.retryOf) {
       setDraft(prev => [text, prev].filter(Boolean).join('\n'))
       setRepository(options.repository ?? null)
       setOpenCode(options.executor?.startsWith('opencode-go/') ? 'opencode-go/' : options.executor || '')
     }
     setParams({}, { replace: true })
-  })
+  } })
   const { session, messages, perm, queued, busy, wsOpen, error, histReady } = live
   const openCode = executorOverride ?? session?.defaultExecutor ?? ''
   const assistant = assistants.find(a => a.id === session?.assistantId)
   const pendingHandled = useRef(false)
   const scroller = useRef<HTMLDivElement>(null)
-  const approvalPanel = useRef<HTMLDivElement>(null)
+  const [reviewTicket, setReviewTicket] = useState<string | null>(null)
+  const reviewApproval = perm ? () => setReviewTicket(perm.ticketId) : undefined
   const state = perm ? 'approval' : queued ? 'queued' : busy ? 'running' : undefined
   const runs = useMemo(() => collectRuns(messages, state), [messages, state])
   const current = runs.at(-1)
@@ -168,7 +170,7 @@ function Session({ id }: { id: string }) {
       continueChat={continueChat} setContinueChat={setContinueChat}
       connected={wsOpen} auto={live.autoMode} toggleAuto={live.toggleAuto}
       busy={busy} queued={queued} shell={assistant?.capabilities?.shell}
-      runs={run ? undefined : runs}
+      runs={run ? undefined : runs} reviewApproval={reviewApproval}
       cancel={() => {
         const unsent = live.cancel()
         if (unsent) {
@@ -183,18 +185,6 @@ function Session({ id }: { id: string }) {
   const connection = wsStatusLabel(live.wsStatus, live.wsDetail)
   const connectionKey = live.wsDetail || live.wsStatus === 'error' ? 'run.wsClosed'
     : wsOpen ? 'run.wsConnected' : 'run.wsConnecting'
-  // The SSE request identifies the pending call. Its input may only be
-  // available on the preceding tool event, including after a reconnect.
-  const start = perm ? messages.findLastIndex(m => m.role === 'user') : -1
-  const call = perm?.requestId && messages.findLast((m, i) =>
-    i > start && m.role === 'tool' && m.meta?.toolId === perm.requestId)
-  const approvalPreview = approvalInputPreview(perm?.input ?? (call && call.meta?.input))
-  const reviewApproval = () => {
-    const panel = approvalPanel.current
-    if (!panel) return
-    panel.scrollTop = 0
-    panel.focus()
-  }
   return (
     <div className="chat-thread">
       <header className="run-header">
@@ -229,9 +219,15 @@ function Session({ id }: { id: string }) {
       <div className={showBrowser ? 'chat-browser-split is-open' : 'chat-browser-split'}>
         <div className="chat-pane">
           {state && current?.state === state && current !== run && (
-            <Link className="run-live-link" to={`?run=${current.number}`}>
-              <RunStatus state={state} />{t('run.latest')}<IconChevronRight />
-            </Link>
+            reviewApproval ? (
+              <button type="button" className="run-live-link run-live-review" onClick={reviewApproval} aria-haspopup="dialog">
+                <RunStatus state={state} />Run #{current.number}<span className="rp-primary">{t('run.openApproval')}</span>
+              </button>
+            ) : (
+              <Link className="run-live-link" to={`?run=${current.number}`}>
+                <RunStatus state={state} />{t('run.latest')}<IconChevronRight />
+              </Link>
+            )
           )}
           <div ref={scroller} className="run-scroll chat-pane-scroll">
             <div className={run ? 'run-width run-detail' : 'run-width'}>
@@ -241,41 +237,14 @@ function Session({ id }: { id: string }) {
               {run ? (
                 <Suspense fallback={<div className="rp-loading"><Spin /></div>}>
                   <RunDetail retry={!busy && !queued ? retry : undefined} key={run.number} run={run} assistantName={assistant?.name} latest={current === run}
-                    reviewApproval={current === run && perm ? reviewApproval : undefined} fill={fill} shell={assistant?.capabilities?.shell} />
+                    reviewApproval={current === run ? reviewApproval : undefined} fill={fill} shell={assistant?.capabilities?.shell} />
                 </Suspense>
               ) : composer}
             </div>
           </div>
           {perm ? (
-            <section key={perm.ticketId} className="run-approval" aria-live="polite">
-              <div ref={approvalPanel} tabIndex={-1} className="run-width run-approval-request" role="region" aria-labelledby="approval-title">
-                <h2 id="approval-title"><IconShield />{current && `Run #${current.number} · `}{t('run.reviewPrompt')}</h2>
-                {perm.title && <p>{perm.title}</p>}
-                {approvalPreview?.summary && <pre className="run-target">{approvalPreview.summary}</pre>}
-                {approvalPreview && (
-                  <details className="run-approval-detail">
-                    <summary>{t('run.params')}</summary>
-                    <pre>{approvalPreview.body}</pre>
-                  </details>
-                )}
-              </div>
-              <div className="run-width run-approval-actions">
-                {live.approvalError && <p role="alert">{live.approvalError}</p>}
-                <div className="run-options">
-                  {perm.options.map(o => {
-                    const key = Object.hasOwn(approvalLabels, o.optionId)
-                      ? approvalLabels[o.optionId as keyof typeof approvalLabels] : null
-                    return (
-                      <button key={o.optionId} className={o.kind === 'allow_once' ? 'rp-primary' : 'rp-link'}
-                        disabled={!wsOpen || live.deciding === perm.ticketId} onClick={() => void live.answerPerm(o)}
-                        title={o.kind !== 'allow_once' ? t('run.scope') : undefined}>
-                        {key ? t(key) : o.name || o.optionId}
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
-            </section>
+            <RunApproval key={perm.ticketId} live={live} number={current?.number}
+              onClose={reviewTicket === perm.ticketId ? () => setReviewTicket(null) : undefined} />
           ) : run && (
             <div className="run-dock">
               <div className="run-width">{tools}{composer}</div>
@@ -290,22 +259,4 @@ function Session({ id }: { id: string }) {
       </div>
     </div>
   )
-}
-
-function approvalInputPreview(input: unknown): { summary: string; body: string } | null {
-  if (input == null) return null
-  const body = typeof input === 'string'
-    ? input
-    : (() => { try { return JSON.stringify(input, null, 2) } catch { return String(input) } })()
-  if (!body.trim()) return null
-  if (input && typeof input === 'object' && !Array.isArray(input)) {
-    const o = input as Record<string, unknown>
-    for (const key of ['command', 'cmd', 'path', 'file_path', 'filePath', 'url', 'query'] as const) {
-      const value = o[key]
-      if (typeof value === 'string' && value.trim()) {
-        return { summary: value.trim(), body }
-      }
-    }
-  }
-  return { summary: '', body }
 }

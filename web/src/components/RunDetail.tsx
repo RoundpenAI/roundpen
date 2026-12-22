@@ -83,11 +83,10 @@ export function RunDetail({ run, latest, assistantName, fill, shell, retry, stor
   const record = stored ?? (metadata?.id === id ? metadata : undefined)
   const sessionUrl = stored?.assistantId && runSessionUrl(stored)
   const status = <RunStatus state={run.state} />
-  const approval = run.state === 'approval' && (
-    sessionUrl ? <Link className="rp-link run-review" to={sessionUrl}>{status}<IconChevronRight /></Link>
-      : reviewApproval && <button type="button" className="rp-link run-review" onClick={reviewApproval}>
-        {status}<IconChevronDown />
-      </button>
+  const approval = run.state === 'approval' && reviewApproval && (
+    <button type="button" className="rp-link run-review" aria-label={t('run.approval')} aria-haspopup="dialog" onClick={reviewApproval}>
+      {status}<IconChevronRight />
+    </button>
   )
   // Live results need the final project and delivery state, not the full transcript.
   useEffect(() => {
@@ -156,7 +155,7 @@ export function RunDetail({ run, latest, assistantName, fill, shell, retry, stor
             {t('run.retry')} · Git Diff
           </button> : <Spin size="small" />
       )}
-      <RunActivity run={run} active={active} />
+      <RunActivity run={run} active={active} reviewApproval={reviewApproval} />
     </>
   )
 }
