@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useT } from '../i18n'
+import { MetricsContext } from '../lib/productMetrics'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { skillMetrics, type Store } from '../api/skillStore'
 
 // A filtered list, focus refresh, or React Strict Mode must not count the same
@@ -41,20 +43,22 @@ export function useSkillViews(store?: Store) {
   return { container, click: (sku: string, index?: number) => observe(sku, index, true) }
 }
 
-export function SkillPrivacy({ store, reload }: { store: Store; reload: () => void }) {
+export function SkillPrivacy({ store, reload }: { store?: Store; reload?: () => void }) {
+  const t = useT()
+  const usage = useContext(MetricsContext)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(false)
-  if (!store.analyticsAvailable) return null
+  if (!usage.analyticsAvailable && !store?.analyticsAvailable) return null
   async function change(enabled: boolean) {
     setBusy(true)
     setError(false)
-    try { await skillMetrics.preference(enabled); reload() }
+    try { await skillMetrics.preference(enabled); usage.setEnabled?.(enabled); reload?.() }
     catch { setError(true) }
     finally { setBusy(false) }
   }
   return <div className="pack-note">
-    <label><input type="checkbox" checked={!!store.analytics} disabled={busy} onChange={e => void change(e.target.checked)} /> 参与技能使用统计</label>
-    <span>　仅向 Skill Hub 发送去标识化的浏览、使用、订单和任务状态，用于分析转化与留存。不含对话、文件和密钥。可按账号关闭。</span>
-    {error && <span role="alert">保存失败，请重试。</span>}
+    <label><input type="checkbox" checked={!!(usage.analytics ?? store?.analytics)} disabled={busy} onChange={e => void change(e.target.checked)} /> {t('usage.participate')}</label>
+    <span>　{t('usage.notice')}</span>
+    {error && <span role="alert">{t('usage.error')}</span>}
   </div>
 }

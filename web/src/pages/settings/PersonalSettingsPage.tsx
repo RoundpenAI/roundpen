@@ -9,6 +9,7 @@ import { isFnOSApp } from '../../api/client'
 import { useAuth } from '../../auth'
 import { isAdminSectionKey, resolvePersonalSection } from '../../lib/appNav'
 import { isPushSupported } from '../../lib/pushSupport'
+import { SkillPrivacy } from '../../skills/metrics'
 import { AppearanceSection } from './AppearanceSection'
 
 export function PersonalSettingsPage() {
@@ -33,7 +34,7 @@ export function PersonalSettingsPage() {
 
   return (
     <div className="settings-page">
-      {section === 'profile' && <ProfilePanel />}
+      {section === 'profile' && <><ProfilePanel /><SkillPrivacy /></>}
 
       {section === 'appearance' && <AppearanceSection />}
 

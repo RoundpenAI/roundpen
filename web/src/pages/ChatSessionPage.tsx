@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useContext, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { Banner, Spin } from '@douyinfe/semi-ui-19'
 import { IconArrowLeft, IconChevronRight, IconDesktop, IconSetting } from '@douyinfe/semi-icons'
@@ -9,6 +9,7 @@ import { useAssistantLayout } from '../components/AssistantLayout'
 import { RunComposer, RunStatus } from '../components/RunHome'
 import { useT } from '../i18n'
 import { systemOpenCode } from '../lib/openCode'
+import { MetricsContext } from '../lib/productMetrics'
 import { useRunDrafts } from '../lib/runDrafts'
 import { collectRuns, runPrompt } from '../lib/runs'
 import { useRunSession } from '../lib/useRunSession'
@@ -30,6 +31,7 @@ function Session({ id }: { id: string }) {
   const [trialPack] = useState(() => (location.state as { skillPack?: string } | null)?.skillPack)
   const [params, setParams] = useSearchParams()
   const drafts = useRunDrafts()
+  const metrics = useContext(MetricsContext)
   const [draft, setDraft] = useState(() => drafts.get(id))
   const [executorOverride, setOpenCode] = useState<string>()
   const [continueChat, setContinueChat] = useState(false)
@@ -226,7 +228,10 @@ function Session({ id }: { id: string }) {
         <span className={'run-connection ' + live.wsStatus} title={connection} aria-label={t(connectionKey)}>
           {wsOpen ? <span className="rp-sr-only">{t(connectionKey)}</span> : t(connectionKey)}
         </span>
-        <button type="button" className="rp-icon" onClick={() => setShowBrowser(!showBrowser)}
+        <button type="button" className="rp-icon" onClick={() => {
+            if (!showBrowser) metrics.visit?.('browser')
+            setShowBrowser(!showBrowser)
+          }}
           aria-label={t('run.browser')} aria-pressed={showBrowser} title={t('run.browser')}>
           <IconDesktop />
         </button>

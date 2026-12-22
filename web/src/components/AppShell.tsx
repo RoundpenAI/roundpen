@@ -24,6 +24,7 @@ import {
   IconUser,
 } from '@douyinfe/semi-icons'
 import { doLogout, useAuth } from '../auth'
+import { MetricsContext, useProductMetrics } from '../lib/productMetrics'
 import { useRunDrafts } from '../lib/runDrafts'
 import { publicAsset } from '../lib/publicAsset'
 import { useT } from '../i18n'
@@ -69,6 +70,7 @@ export function AppShell() {
   const location = useLocation()
   const { assistantId, id, key } = useParams()
   const drafts = useRunDrafts()
+  const metrics = useProductMetrics()
   const { assistants, projectList, pending, refreshPending, pendingError, error, refresh } =
     useAssistantLayout()
   const { preference, setTheme } = useUiPreference()
@@ -146,6 +148,7 @@ export function AppShell() {
           title={t('nav.inbox')}
           onClick={() => {
             setMobileOpen(false)
+            metrics.visit('approvals')
             setInbox(true)
             void refreshPending()
           }}
@@ -321,7 +324,7 @@ export function AppShell() {
           <img alt="" src={faviconSrc()} width="23" height="23" />
           Roundpen
         </div>
-        <Outlet />
+        <MetricsContext.Provider value={metrics}><Outlet /></MetricsContext.Provider>
       </div>
     </div>
   )
