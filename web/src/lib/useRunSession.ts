@@ -485,6 +485,7 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, c
               content: msg.message ? `协助单已处理 · ${msg.message}` : '协助单已取消',
               meta: {
                 type: 'permission',
+                toolId: msg.requestId,
                 title: msg.title,
                 optionId: msg.message,
                 outcome: msg.message ? 'selected' : 'cancelled',

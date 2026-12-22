@@ -192,7 +192,7 @@ function Session({ id }: { id: string }) {
       connected={wsOpen} auto={live.autoMode} toggleAuto={live.toggleAuto}
       busy={busy} queued={queued} shell={assistant?.capabilities?.shell}
       runs={run ? undefined : runs} reviewApproval={reviewApproval}
-      followUpNumber={followUpId ? run?.number : undefined} startsNewRun={!!run?.request.runId && !followUpId}
+      resume={run?.state === 'review'} followUpNumber={followUpId ? run?.number : undefined} startsNewRun={!!run?.request.runId && !followUpId}
       cancel={() => {
         const unsent = live.cancel()
         if (unsent) {

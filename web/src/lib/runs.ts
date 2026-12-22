@@ -1,4 +1,4 @@
-import type { AgentMessage, StoredRun, StoredRunStatus } from '../api'
+import type { AgentMessage, ReviewReason, StoredRun, StoredRunStatus } from '../api'
 import type { useT } from '../i18n'
 import { classifyTool, toolExitCode, toolFailed, type ToolBucket } from './toolStats.ts'
 
@@ -35,6 +35,7 @@ export type Run = {
   number: number
   request: AgentMessage
   followUps: { request: AgentMessage; priorReply?: string; priorError?: string }[]
+  issue?: { reason: ReviewReason; target?: string; step?: string }
   priorFailures: number
   state: RunState
   files: Map<string, FileOperation[]>
@@ -71,6 +72,27 @@ export function activityCounts(run: Run, t: ReturnType<typeof useT>) {
   ].filter(Boolean).join(' · ')
 }
 
+// A tool row is often persisted before its permission decision. Resolve the
+// pair after the turn is complete, using only decisions from that turn.
+function reviewIssue(step: AgentMessage | undefined, decisions: AgentMessage[]): Run['issue'] {
+  if (!step) return { reason: 'answerIncomplete' }
+  const { title = '', status = '', toolId, output, kind } = step.meta ?? {}
+  const question = title === 'AskUserQuestion' && output === 'error: user cancelled the question'
+  const decision = decisions.findLast(({ meta }) => {
+    const id = meta?.toolId || meta?.requestId
+    return question ? id?.startsWith('ask-') && meta?.outcome === 'cancelled' : toolId && id === toolId
+  })
+  const d = decision?.meta
+  const reason = question ? 'questionCancelled'
+    : d?.outcome === 'cancelled' ? 'approvalCancelled'
+    : d?.outcome === 'auto_deny' || d?.optionId === 'reject' || d?.optionId === 'reject_tool'
+      || output === 'Permission rejected by user.' ? 'approvalRejected'
+    : ['pending', 'in_progress', 'running'].includes(status) ? 'toolIncomplete'
+    : classifyTool({ title, status, kind }) === 'command' ? 'commandFailed' : 'toolFailed'
+  const useDecision = question || reason === 'approvalCancelled' || reason === 'approvalRejected'
+  return { reason, target: (useDecision && decision?.id) || step.id, step: step.id }
+}
+
 function addTool(run: Run, message: AgentMessage) {
   const { id, meta } = message
   const call = {
@@ -94,13 +116,13 @@ function addTool(run: Run, message: AgentMessage) {
       failed,
       output: [text(out.stdout), text(out.stderr)].filter(Boolean).join('\n') || text(call.output) || '',
     })
-    return
+    return failed || pending
   }
   // Record a tool once. Only confirmed edits with a path count as file writes.
   const path = text(input.file_path ?? input.path ?? input.filePath ?? input.file)?.replace(/^(?:\/workspace\/|\.\/)+/, '')
   if (kind !== 'edit' || call.status !== 'completed' || failed || !path) {
     run.otherTools.push({ message, kind, failed })
-    return
+    return failed || pending
   }
   const changes = run.files.get(path) ?? []
   changes.push({
@@ -124,9 +146,20 @@ export function collectRuns(messages: AgentMessage[], live?: 'queued' | 'running
   const runs: Run[] = []
   let run: Run | undefined
   let highest = 0
+  let step: AgentMessage | undefined
+  let decisionStart = 0
+  const finish = () => {
+    if (!run) return
+    if (run.request.runStatus) run.state = run.request.runStatus
+    if (run.state === 'finished' && (!run.reply || run.failures > run.priorFailures)) run.state = 'review'
+    run.issue = run.state === 'review' ? reviewIssue(step, run.decisions.slice(decisionStart)) : undefined
+    step = undefined
+    decisionStart = 0
+  }
   for (const message of messages) {
     const { role, meta, content } = message
     if (role === 'user') {
+      finish()
       // A reply can revisit an earlier Run. Keep the original prompt and
       // audit trail, and put the most recently active conversation last.
       const index = meta?.type === 'follow_up' && message.runId
@@ -135,6 +168,7 @@ export function collectRuns(messages: AgentMessage[], live?: 'queued' | 'running
         run = runs.splice(index, 1)[0]
         run.followUps.push({ request: message, priorReply: run.reply, priorError: run.error })
         run.request = { ...run.request, runStatus: message.runStatus }
+        decisionStart = run.decisions.length
         run.priorFailures = run.failures
         run.reply = undefined
         run.error = undefined
@@ -159,7 +193,7 @@ export function collectRuns(messages: AgentMessage[], live?: 'queued' | 'running
     }
     if (role === 'tool' || meta?.type === 'tool_call') {
       moveReplyToUpdates(run)
-      addTool(run, message)
+      if (addTool(run, message)) step = message
       continue
     }
     if (meta?.type === 'error') {
@@ -197,10 +231,7 @@ export function collectRuns(messages: AgentMessage[], live?: 'queued' | 'running
       run.state = run.failures > run.priorFailures || incomplete || !run.reply ? 'review' : 'finished'
     }
   }
-  for (const item of runs) {
-    if (item.request.runStatus) item.state = item.request.runStatus
-    if (item.state === 'finished' && (!item.reply || item.failures > item.priorFailures)) item.state = 'review'
-  }
+  finish()
   if (run && live && ['unknown', 'running', 'approval'].includes(run.state)) run.state = live
   return runs
 }

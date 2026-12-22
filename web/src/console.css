@@ -334,6 +334,10 @@ body[theme-mode=dark] {
 .run-status.is-approval, .run-status.is-review { color: var(--warn); }
 .run-review { padding: 4px 8px; color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, transparent); }
 .run-review:hover { border-color: var(--warn); }
+.run-row.has-issue { grid-template-columns: auto minmax(0, 1fr); }
+.has-issue .run-row-target > .semi-icon { color: var(--subtle); font-size: 12px; }
+.run-evidence [data-issue] { scroll-margin-block: 16px; border-radius: 6px; background: color-mix(in srgb, var(--warn) 9%, transparent); }
+.run-evidence [data-issue]:focus { outline: 2px solid var(--warn); outline-offset: 3px; }
 .run-row.has-approval { grid-template-columns: auto minmax(0, 1fr) auto; }
 .run-row-target { display: flex; gap: 10px; flex: 1; min-width: 0; color: inherit; text-decoration: none; align-items: center; }
 .run-row-target > .rp-truncate { flex: 1; }
@@ -380,7 +384,7 @@ body[theme-mode=dark] {
 .run-request button[aria-expanded=true] { background: none; color: var(--muted); }
 .run-request button[aria-expanded=true] .semi-icon { transform: rotate(180deg); }
 .run-answer { margin-bottom: 18px; }
-.run-byline { display: flex; align-items: center; gap: 9px; margin: 0 0 8px; min-height: 24px; }
+.run-byline { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin: 0 0 8px; min-height: 24px; }
 .run-byline time { white-space: nowrap; }
 .run-byline .run-more { margin-left: auto; margin-right: -6px; }
 .run-byline strong { font-weight: 600; font-size: 14px; }
@@ -425,6 +429,7 @@ body[theme-mode=dark] {
 .run-evidence h3 .rp-link { margin-left: auto; font-size: 12px; }
 .run-evidence p { margin: 10px 0 4px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 .run-evidence .run-decision { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 8px; }
+.run-decision small { grid-column: 2 / -1; font-size: 12px; line-height: 1.5; }
 .run-decision span { color: var(--body); }
 .run-decision strong { font-weight: 500; }
 .run-evidence > details > summary { font-size: 13px; }

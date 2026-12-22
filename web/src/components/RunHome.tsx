@@ -5,7 +5,7 @@ import {
   IconChevronDown, IconChevronRight, IconClock, IconCode, IconFolder, IconHistory, IconPlay,
   IconSearch, IconShieldStroked, IconStop, IconTerminal, IconTickCircle,
 } from '@douyinfe/semi-icons'
-import { agents, assistantsApi, type OpenCodeService } from '../api'
+import { agents, assistantsApi, type OpenCodeService, type ReviewReason } from '../api'
 import { systemOpenCode } from '../lib/openCode'
 import { OpenCodePanel } from './OpenCodePanel'
 import { RunRepoPicker } from './RunRepoPicker'
@@ -40,14 +40,15 @@ export function RunWelcome({ error, retry }: { error: string | null; retry: () =
   )
 }
 
-export function RunStatus({ state }: { state: RunState }) {
+export function RunStatus({ state, reason }: { state: RunState; reason?: ReviewReason }) {
   const t = useT()
   const icon = state === 'finished' ? <IconTickCircle /> :
     state === 'approval' ? <IconShieldStroked /> :
     state === 'running' ? <IconPlay /> :
     state === 'cancelled' ? <IconStop /> :
     state === 'failed' || state === 'review' ? <IconAlertCircle /> : <IconClock />
-  return <span className={`run-status is-${state}`}>{icon}{t(`run.${state}`)}</span>
+  const label = state === 'review' && reason ? reason : state
+  return <span className={`run-status is-${state}`}>{icon}{t(`run.${label}`)}</span>
 }
 
 export function RunTime({ iso }: { iso: string }) {
@@ -64,10 +65,16 @@ export function RunTime({ iso }: { iso: string }) {
   )
 }
 
-export function RunRow({ state, to, review, children, className = 'run-row' }: {
-  state: RunState; to: string; review?: () => void; children: ReactNode; className?: string
+export function RunRow({ state, reason, to, review, children, className = 'run-row' }: {
+  state: RunState; reason?: ReviewReason; to: string; review?: () => void; children: ReactNode; className?: string
 }) {
   const t = useT()
+  if (state === 'review' && reason) {
+    return <div className={className + ' has-issue'}>
+      <Link className="rp-link run-review" to={to + '#issue'}><RunStatus state={state} reason={reason} /><IconChevronRight /></Link>
+      <Link className="run-row-target" to={to}>{children}<IconChevronRight /></Link>
+    </div>
+  }
   if (state === 'approval' && review) {
     return <div className={className + ' has-approval'}>
       <button type="button" className="rp-link run-review" aria-label={t('run.approval')} aria-haspopup="dialog" onClick={review}>
@@ -102,7 +109,7 @@ function RunHistory({ runs, reviewApproval }: { runs: Run[]; reviewApproval?: ()
       ) : results.length === 0 ? <p className="rp-muted">{t('run.noMatch')}</p> : (
         <div className="run-list">
           {results.slice(0, limit).map(run => (
-            <RunRow key={run.request.id} to={`?run=${run.number}`} state={run.state}
+            <RunRow key={run.request.id} to={`?run=${run.number}`} state={run.state} reason={run.issue?.reason}
               review={run === runs.at(-1) ? reviewApproval : undefined}>
               <span className="rp-truncate">{runPrompt(run.request).split('\n')[0]}</span>
               <span className="run-counts">
@@ -146,6 +153,7 @@ type ComposerProps = {
   setRepository: (repo: string | null) => void
   runs?: Run[]
   followUpNumber?: number
+  resume?: boolean
   startsNewRun?: boolean
   reviewApproval?: () => void
   shell?: boolean
@@ -191,7 +199,8 @@ export function RunComposer(props: ComposerProps) {
     /^[\p{L}\p{N}_./ -]{1,240}$/u.test(repository.trim()) &&
     (repository.trim() === '.' || !repository.trim().split('/').some(part => ['', '.', '..', '.git', '.roundpen'].includes(part.toLowerCase())))
   )
-  const submitLabel = props.followUpNumber ? t('run.continueRun', { n: props.followUpNumber })
+  const resume = props.resume && props.followUpNumber && !draft.trim()
+  const submitLabel = resume ? t('run.resume') : props.followUpNumber ? t('run.continueRun', { n: props.followUpNumber })
     : t(runs ? 'run.start' : props.startsNewRun ? 'run.create' : 'run.send')
   const ready = (!props.followUpNumber || connected) && !preparing && valid && !!draft.trim() && props.openCode !== 'opencode-go/'
     && (!system || services.some(service => service.executor === props.openCode))
@@ -245,6 +254,9 @@ export function RunComposer(props: ComposerProps) {
             <button className="rp-primary run-stop" onClick={cancel} disabled={!queued && !connected}>
               <IconStop />{t(queued ? 'run.dequeued' : 'run.pause')}
             </button>
+          ) : resume ? (
+            <button type="button" className="rp-primary" disabled={!connected || preparing}
+              onClick={() => submit(t('run.resumePrompt'))}><IconPlay />{submitLabel}</button>
           ) : (
             <button className="rp-primary" aria-label={submitLabel} title={t('run.shortcut')} disabled={!ready}
               aria-keyshortcuts="Control+Enter Meta+Enter" onClick={send}>

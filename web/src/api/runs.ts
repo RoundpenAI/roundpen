@@ -10,6 +10,10 @@ export type StoredRunStatus =
   | 'failed'
   | 'interrupted'
 
+export type ReviewReason =
+  | 'questionCancelled' | 'approvalCancelled' | 'approvalRejected'
+  | 'commandFailed' | 'toolFailed' | 'toolIncomplete' | 'answerIncomplete'
+
 export type StoredRun = {
   projectKey?: string
   projectName?: string
@@ -22,6 +26,7 @@ export type StoredRun = {
   prompt: string
   display?: string
   status: StoredRunStatus
+  reviewReason?: ReviewReason
   startedAt: string
   finishedAt?: string
   retryOf?: string

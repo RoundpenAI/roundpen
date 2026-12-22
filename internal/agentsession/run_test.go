@@ -88,7 +88,7 @@ func TestRunLifecycle(t *testing.T) {
 	}
 	list, err = store.Runs(ctx, name, "/fix", "", retry.ID)
 	check(err)
-	if len(list) != 1 || list[0].Display != "/fix bug" || list[0].Git.Commit != "abc" || list[0].PatchBytes != 5 {
+	if len(list) != 1 || list[0].Display != "/fix bug" || list[0].Git.Commit != "abc" || list[0].PatchBytes != 5 || list[0].ReviewReason != "commandFailed" {
 		t.Fatal(list)
 	}
 	if _, err = store.GetRun(ctx, "another", run.ID); !errors.Is(err, sql.ErrNoRows) {
@@ -154,6 +154,30 @@ func TestRunLifecycle(t *testing.T) {
 	check(err)
 	if status != "finished" || len(rows) != 4 || rows[1].ID == rows[3].ID {
 		t.Fatalf("turn boundaries lost: %s, %d rows", status, len(rows))
+	}
+	// Each list entry reflects the latest exceptional step, even when a
+	// cancellation and an explicit refusal produce identical tool output.
+	for _, tc := range []struct{ title, output, outcome, option, reason string }{
+		{"Bash", "Permission rejected by user.", "cancelled", "", "approvalCancelled"},
+		{"Bash", "Permission rejected by user.", "selected", "reject", "approvalRejected"},
+		{"AskUserQuestion", "error: user cancelled the question", "cancelled", "", "questionCancelled"},
+		{"Read", "unavailable", "", "", "toolFailed"},
+	} {
+		_, err = store.ContinueRun(ctx, session, chat.ID, "continue")
+		check(err)
+		_, err = store.UpsertRunTool(ctx, session.ID, chat.ID, ToolMeta{ToolID: "same", Title: tc.title, Status: "failed", Output: tc.output})
+		check(err)
+		if tc.outcome != "" {
+			_, err = store.AddRunMessage(ctx, session.ID, chat.ID, RolePermission, "", PermissionMeta{ToolID: "same", Outcome: tc.outcome, OptionID: tc.option})
+			check(err)
+		}
+		_, err = store.FinishRun(ctx, chat.ID, "finished", GitResult{}, nil)
+		check(err)
+		list, err = store.Runs(ctx, name, "question", "review", "")
+		check(err)
+		if len(list) != 1 || list[0].ReviewReason != tc.reason {
+			t.Fatalf("expected %s for %s, got %+v", tc.reason, tc.title, list)
+		}
 	}
 	check(store.Delete(ctx, session.ID))
 	if _, err = store.GetRun(ctx, name, retry.ID); !errors.Is(err, sql.ErrNoRows) {

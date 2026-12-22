@@ -113,7 +113,7 @@ function History() {
       </div> :
       <div className="run-list history-list">
         {data.runs.map(r => (
-          <RunRow key={r.id} to={`/runs/${r.id}?${params}`} state={r.status} review={() => approval.review(r)}>
+          <RunRow key={r.id} to={`/runs/${r.id}?${params}`} state={r.status} reason={r.reviewReason} review={() => approval.review(r)}>
             <span className="rp-truncate">{(r.display || r.prompt).split('\n')[0]}
               <small className="rp-truncate">{r.assistantName || t('nav.agents')} · #{r.number}
                 {r.projectName && <> · {r.projectName}</>}

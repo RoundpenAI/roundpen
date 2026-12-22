@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { MarkdownRender, Spin, Toast } from '@douyinfe/semi-ui-19'
 import {
   IconArrowLeft, IconCheckList, IconChevronDown, IconChevronRight, IconCopy,
@@ -45,7 +45,7 @@ function MoreActions({ run, fill, retry, active }: Pick<DetailProps, 'run' | 'fi
   if (!fill && active) return null
   const copySummary = async () => {
     const summary = [
-      `Run #${run.number} · ${t(`run.${run.state}`)}`,
+      `Run #${run.number} · ${t(`run.${run.issue?.reason ?? run.state}`)}`,
       runPrompt(run.request), run.reply, activityCounts(run, t),
       run.failures ? t('run.toolFailures', { n: run.failures }) : '',
     ]
@@ -82,7 +82,16 @@ export function RunDetail({ run, latest, assistantName, fill, shell, retry, stor
   const [version, refresh] = useState(0)
   const record = stored ?? (metadata?.id === id ? metadata : undefined)
   const sessionUrl = stored?.assistantId && runSessionUrl(stored)
-  const status = <RunStatus state={run.state} />
+  const { hash } = useLocation()
+  const [focusIssue, revealIssue] = useState(hash === '#issue' ? 1 : 0)
+  const warning = useRef<HTMLParagraphElement>(null)
+  const status = <RunStatus state={run.state} reason={run.issue?.reason} />
+  const issue = run.issue && <button type="button" className="rp-link run-review" onClick={() => revealIssue(n => n + 1)}>
+    {status}<IconChevronRight />
+  </button>
+  useEffect(() => {
+    if (focusIssue && !run.issue?.target) warning.current?.scrollIntoView({ block: 'center' })
+  }, [focusIssue, run.issue?.target])
   const latestPromptId = run.followUps.at(-1)?.request.id
   const lastPrompt = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -148,7 +157,7 @@ export function RunDetail({ run, latest, assistantName, fill, shell, retry, stor
           <span role="status">
             {run.state === 'running' ? <span className="run-progress"><Spin size="small" />
               {run.pending ? t(`run.phase.${run.pending}`) : t(run.reply ? 'run.writing' : 'run.working')}
-            </span> : approval || status}
+            </span> : approval || issue || status}
           </span>
           <RunTime iso={stored?.startedAt || run.request.createdAt} />
           <MoreActions run={run} fill={fill} retry={retry} active={active} />
@@ -158,7 +167,9 @@ export function RunDetail({ run, latest, assistantName, fill, shell, retry, stor
           <summary>{t('run.errorDetail')}</summary>
           <pre>{run.error}</pre>
         </details>}
-        {run.state === 'review' && !run.failures && <p className="run-warning">{t('run.incomplete')}</p>}
+        {run.issue && !run.issue.target && <p ref={warning} className="run-warning">{t('run.incomplete')}</p>}
+        {run.issue && sessionUrl && !run.request.repository && !run.request.meta?.executor &&
+          <Link className="rp-link" to={sessionUrl + '#issue'}>{t('run.resumeInSession')}<IconChevronRight /></Link>}
         {!active && (run.reply || canCheck) && <div className="run-followups">
           {run.reply && <button className="rp-icon" title={t('run.copyReply')} aria-label={t('run.copyReply')}
             onClick={copyReply}><IconCopy /></button>}
@@ -171,7 +182,7 @@ export function RunDetail({ run, latest, assistantName, fill, shell, retry, stor
             {t('run.retry')} · Git Diff
           </button> : <Spin size="small" />
       )}
-      <RunActivity run={run} active={active} reviewApproval={reviewApproval} />
+      <RunActivity focusIssue={focusIssue} run={run} active={active} reviewApproval={reviewApproval} />
     </>
   )
 }

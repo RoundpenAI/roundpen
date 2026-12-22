@@ -132,3 +132,30 @@ test('replying to an older Run keeps its prompt, previous answer and audit trail
   assert.equal(saved[1].reply, 'done')
   assert.equal(saved[1].failures, 1)
 })
+
+test('cancelled questions and approvals point to the corresponding decision, even when a tool was recorded first', () => {
+  const question = row('tool', { title: 'AskUserQuestion', toolId: 'q', status: 'failed', output: 'error: user cancelled the question' })
+  const [asked] = collectRuns([row('user'), question,
+    { ...row('permission', { outcome: 'cancelled', requestId: 'ask-123' }), id: 'answer' }, row('assistant')])
+  assert.deepEqual(asked.issue, { reason: 'questionCancelled', target: 'answer', step: 'tool' })
+
+  const bash = row('tool', { title: 'Bash', toolId: 'b', status: 'failed', output: 'Permission rejected by user.' })
+  const cancelled = { ...row('permission', { outcome: 'cancelled', toolId: 'b' }), id: 'cancelled' }
+  const denied = { ...row('permission', { outcome: 'selected', toolId: 'c', optionId: 'reject' }), id: 'denied' }
+  const [run] = collectRuns([row('user'), bash, cancelled, denied, row('assistant')])
+  assert.deepEqual(run.issue, { reason: 'approvalCancelled', target: 'cancelled', step: 'tool' })
+  const [rejected] = collectRuns([row('user'), { ...bash, meta: { ...bash.meta, toolId: 'c' } }, cancelled, denied, row('assistant')])
+  assert.deepEqual(rejected.issue, { reason: 'approvalRejected', target: 'denied', step: 'tool' })
+})
+
+test('only the latest turn determines the reason, even when it repeats a tool id', () => {
+  const original = { ...row('user'), runId: 'r2', runStatus: 'review' as const }
+  const bash = row('tool', { title: 'Bash', toolId: 'b', status: 'failed' })
+  const previous = [original, bash, row('permission', { outcome: 'cancelled', toolId: 'b' }), row('assistant')]
+  const next = { ...original, id: 'new', meta: { type: 'follow_up' } }
+  const [run] = collectRuns([...previous, next, { ...bash, id: 'last' }, row('assistant')])
+  assert.deepEqual(run.issue, { reason: 'commandFailed', target: 'last', step: 'last' })
+  assert.equal(collectRuns([...previous, next, row('assistant')])[0].issue?.reason, 'answerIncomplete')
+  assert.equal(collectRuns([...previous, { ...next, runStatus: 'finished' }, row('assistant')])[0].issue, undefined)
+  assert.equal(collectRuns([...previous, next, row('tool', { status: 'pending' })])[0].issue?.reason, 'toolIncomplete')
+})

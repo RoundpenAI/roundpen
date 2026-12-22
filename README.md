@@ -35,6 +35,8 @@ Open a previous Run in the default assistant’s session, enter a follow-up and 
 
 Select **Awaiting approval** to inspect the proposed action and choose **Allow once** or **Reject**. Typing “continue” does not authorize a command. If a request was cancelled, ask the assistant to continue in the same Run. It will request any permissions it needs again.
 
+Select **Approval cancelled**, **Question cancelled** or **Command failed** in the list or detail view to jump to the corresponding entry. With the default assistant, leave the input blank and choose **Continue task** to send “Continue” in the same Run. The label shows the last issue in the latest turn. Earlier entries remain in the activity log.
+
 ## From a repository to a reviewed change
 
 1. **Describe the outcome.** Create or select an assistant with coding enabled. Write the task and acceptance criteria in the Run composer.

@@ -36,6 +36,7 @@ type Run struct {
 	Executor      string     `json:"executor,omitempty"`
 	Display       string     `json:"display,omitempty"`
 	Status        string     `json:"status"`
+	ReviewReason  string     `json:"reviewReason,omitempty"`
 	RetryOf       string     `json:"retryOf,omitempty"`
 	Repository    string     `json:"repository,omitempty"`
 	Git           GitResult  `json:"git"`
@@ -235,9 +236,40 @@ $backfill$`)
 	return err
 }
 
+// Project only a reason code for history and project lists. Old Runs have
+// the same tool and decision records, so they need no backfill. Match the
+// decision within the last turn because tool IDs can be reused on follow-up.
+const reviewReasonSQL = `CASE WHEN r.status='review' THEN coalesce((
+ WITH turn AS (
+   SELECT max(created_at) AS start_at FROM agent_messages
+   WHERE run_id=r.id AND role='user' AND (id=r.id OR meta->>'type'='follow_up')
+ ), step AS (
+   SELECT t.meta FROM agent_messages t,turn
+   WHERE t.run_id=r.id AND t.role='tool' AND t.created_at>=turn.start_at
+     AND (t.meta->>'status' IN ('failed','error','pending','in_progress','running')
+       OR (t.meta->>'title'='Bash' AND t.meta->'output'->>'exitCode'<>'0'))
+   ORDER BY t.created_at DESC,t.id DESC LIMIT 1
+ )
+ SELECT CASE
+   WHEN step.meta->>'title'='AskUserQuestion' AND step.meta->>'output'='error: user cancelled the question' THEN 'questionCancelled'
+   WHEN d.meta->>'outcome'='cancelled' THEN 'approvalCancelled'
+   WHEN d.meta->>'outcome'='auto_deny' OR d.meta->>'optionId' IN ('reject','reject_tool')
+     OR step.meta->>'output'='Permission rejected by user.' THEN 'approvalRejected'
+   WHEN step.meta->>'status' IN ('pending','in_progress','running') THEN 'toolIncomplete'
+   WHEN step.meta->>'kind'='execute' OR lower(step.meta->>'title') IN ('bash','shell','command','exec','terminal','run','sh') THEN 'commandFailed'
+   ELSE 'toolFailed' END
+ FROM step CROSS JOIN turn LEFT JOIN LATERAL (
+   SELECT p.meta FROM agent_messages p
+   WHERE p.run_id=r.id AND p.role='permission' AND p.created_at>=turn.start_at
+     AND coalesce(p.meta->>'toolId',p.meta->>'requestId')=step.meta->>'toolId'
+     AND p.meta->>'outcome'<>'requested'
+   ORDER BY p.created_at DESC,p.id DESC LIMIT 1
+ ) d ON true
+), 'answerIncomplete') ELSE '' END`
+
 const runQuery = `SELECT r.id,r.session_id,COALESCE(s.assistant_id,''),COALESCE(a.name,''),r.ordinal,m.content,COALESCE(m.meta->>'display',''),COALESCE(m.meta->>'executor',''),
  r.status,COALESCE(r.retry_of,''),r.repository,r.git,COALESCE(octet_length(r.patch),0),r.started_at,r.finished_at,
- coalesce(parent.key,p.key,''),coalesce(parent.name,p.name,''),r.project_detached
+ coalesce(parent.key,p.key,''),coalesce(parent.name,p.name,''),r.project_detached, ` + reviewReasonSQL + `
  FROM agent_runs r JOIN agent_sessions s ON s.id=r.session_id
  LEFT JOIN projects p ON p.id=r.project_id AND p.user_id=s.user_id
  LEFT JOIN projects parent ON parent.id=p.parent_id AND parent.user_id=s.user_id
@@ -247,7 +279,7 @@ const runQuery = `SELECT r.id,r.session_id,COALESCE(s.assistant_id,''),COALESCE(
 func scanRun(row interface{ Scan(...any) error }) (*Run, error) {
 	var r Run
 	var raw []byte
-	if err := row.Scan(&r.ID, &r.SessionID, &r.AssistantID, &r.AssistantName, &r.Number, &r.Prompt, &r.Display, &r.Executor, &r.Status, &r.RetryOf, &r.Repository, &raw, &r.PatchBytes, &r.StartedAt, &r.FinishedAt, &r.ProjectKey, &r.ProjectName, &r.ProjectDetached); err != nil {
+	if err := row.Scan(&r.ID, &r.SessionID, &r.AssistantID, &r.AssistantName, &r.Number, &r.Prompt, &r.Display, &r.Executor, &r.Status, &r.RetryOf, &r.Repository, &raw, &r.PatchBytes, &r.StartedAt, &r.FinishedAt, &r.ProjectKey, &r.ProjectName, &r.ProjectDetached, &r.ReviewReason); err != nil {
 		return nil, err
 	}
 	return &r, json.Unmarshal(raw, &r.Git)
