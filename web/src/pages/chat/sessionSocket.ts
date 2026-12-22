@@ -1,5 +1,6 @@
 import type { Dispatch, SetStateAction } from 'react'
-import { agents, type AgentMessage } from '../../api'
+import { agents, auth, noteIfStreamUnauthorized, ApiError, type AgentMessage } from '../../api'
+import { responseLooksUnauthorized } from '../../lib/sessionAuth'
 import { drainOutbox, outboxWaitingHint } from '../../lib/sessionOutbox'
 import {
   detachStream,
@@ -166,18 +167,48 @@ export function connectChatSocket(
     return true
   }
 
-  const scheduleReconnect = (detail: string) => {
-    setWsStatus('error')
-    setWsDetail(detail)
-    if (!busyRef.current) {
-      setStatusHint(outboxWaitingHint(outboxRef.current.length))
-    }
-    const delay = wsReconnectDelayMs(attempt)
-    attempt += 1
+  const abandonUnauthorized = () => {
+    disposed = true
+    clearOpenTimer()
     if (retryTimer != null) {
       window.clearTimeout(retryTimer)
+      retryTimer = null
     }
-    retryTimer = window.setTimeout(connect, delay)
+    if (abort) {
+      abort.abort()
+      abort = null
+    }
+  }
+
+  const loginStillValid = async () => {
+    try {
+      await auth.me()
+      return true
+    } catch (e) {
+      return !(e instanceof ApiError && e.status === 401)
+    }
+  }
+
+  const scheduleReconnect = (detail: string) => {
+    void (async () => {
+      if (disposed) return
+      if (!(await loginStillValid())) {
+        abandonUnauthorized()
+        return
+      }
+      if (disposed) return
+      setWsStatus('error')
+      setWsDetail(detail)
+      if (!busyRef.current) {
+        setStatusHint(outboxWaitingHint(outboxRef.current.length))
+      }
+      const delay = wsReconnectDelayMs(attempt)
+      attempt += 1
+      if (retryTimer != null) {
+        window.clearTimeout(retryTimer)
+      }
+      retryTimer = window.setTimeout(connect, delay)
+    })()
   }
 
   const flushOutbox = () => {
@@ -548,11 +579,17 @@ export function connectChatSocket(
 
     void (async () => {
       try {
-        const res = await fetch(agents.sessionEventsUrl(id), {
+        const eventsUrl = agents.sessionEventsUrl(id)
+        const res = await fetch(eventsUrl, {
           credentials: 'include',
           headers: { Accept: 'text/event-stream' },
           signal: ac.signal,
         })
+        noteIfStreamUnauthorized(res)
+        if (responseLooksUnauthorized(res)) {
+          abandonUnauthorized()
+          return
+        }
         if (!res.ok || !res.body) {
           throw new Error(`events HTTP ${res.status}`)
         }

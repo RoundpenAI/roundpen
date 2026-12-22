@@ -1,4 +1,4 @@
-import { api, apiErrorMessage, apiUrl, ApiError } from './client'
+import { api, apiErrorMessage, apiUrl, ApiError, noteIfUnauthorized } from './client'
 
 export type AgentProvider = {
   id: string
@@ -179,12 +179,11 @@ export const agents = {
       body: JSON.stringify({ enabled }),
     }),
   browserScreenshotBlob: async (id: string): Promise<Blob> => {
-    const res = await fetch(
-      apiUrl(`/v1/agent-sessions/${id}/browser/screenshot?t=${Date.now()}`),
-      {
-        credentials: 'include',
-      },
-    )
+    const shotPath = `/v1/agent-sessions/${id}/browser/screenshot?t=${Date.now()}`
+    const res = await fetch(apiUrl(shotPath), {
+      credentials: 'include',
+    })
+    noteIfUnauthorized(shotPath, res)
     if (!res.ok) {
       let message = res.statusText
       try {

@@ -1332,3 +1332,19 @@ test('Codex imports a private login, disconnects, and sends only the executor', 
   expect(uploads).toEqual([auth, auth])
   expect(JSON.stringify(sent)).not.toContain('private-fixture')
 })
+
+test('a dropped stream retries while the login is still valid', async ({ page }) => {
+  await openRuns(page)
+  await page.evaluate(() => window.__rpSseClose?.())
+  await expect(page.locator('.run-connection.open')).toBeAttached({ timeout: 10_000 })
+  await expect(page).toHaveURL(/\/a\/as-seed\/s\/sess-seed/)
+  await expect(page.getByRole('button', { name: '登录', exact: true })).toHaveCount(0)
+})
+
+test('an expired login leaves the session page instead of retrying', async ({ page }) => {
+  await openRuns(page)
+  await page.evaluate(() => window.__rpSseExpire?.())
+  await expect(page).toHaveURL(/\/login/)
+  await expect(page.getByRole('button', { name: '登录', exact: true })).toBeVisible()
+  await expect(page.getByText('连接中断，正在重试')).toHaveCount(0)
+})

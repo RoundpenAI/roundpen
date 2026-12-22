@@ -2,6 +2,8 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import {
   agents,
   assistantsApi,
+  auth,
+  noteIfStreamUnauthorized,
   type AgentMessage,
   type AgentMessageMeta,
   type AgentSession,
@@ -29,6 +31,7 @@ import {
   type ChatStreamHandle,
 } from '../lib/sessionStreamConnect'
 import { readPermMode } from '../pages/chat/sessionChatHelpers'
+import { responseLooksUnauthorized } from './sessionAuth'
 
 type PermReq = {
   runId?: string
@@ -284,14 +287,44 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, c
       return true
     }
 
+    const abandonUnauthorized = () => {
+      disposed = true
+      clearOpenTimer()
+      if (retryTimer != null) {
+        window.clearTimeout(retryTimer)
+        retryTimer = null
+      }
+      if (abort) {
+        abort.abort()
+        abort = null
+      }
+    }
+
+    const loginStillValid = async () => {
+      try {
+        await auth.me()
+        return true
+      } catch (e) {
+        return !(e instanceof ApiError && e.status === 401)
+      }
+    }
+
     const scheduleReconnect = (detail: string) => {
-      setWsStatus('error')
-      setWsDetail(detail)
-      setBusy(false)
-      const delay = wsReconnectDelayMs(attempt)
-      attempt += 1
-      if (retryTimer != null) window.clearTimeout(retryTimer)
-      retryTimer = window.setTimeout(connect, delay)
+      void (async () => {
+        if (disposed) return
+        if (!(await loginStillValid())) {
+          abandonUnauthorized()
+          return
+        }
+        if (disposed) return
+        setWsStatus('error')
+        setWsDetail(detail)
+        setBusy(false)
+        const delay = wsReconnectDelayMs(attempt)
+        attempt += 1
+        if (retryTimer != null) window.clearTimeout(retryTimer)
+        retryTimer = window.setTimeout(connect, delay)
+      })()
     }
 
     const flushOutbox = () => {
@@ -639,11 +672,17 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, c
 
       void (async () => {
         try {
-          const res = await fetch(agents.sessionEventsUrl(id), {
+          const eventsUrl = agents.sessionEventsUrl(id)
+          const res = await fetch(eventsUrl, {
             credentials: 'include',
             headers: { Accept: 'text/event-stream' },
             signal: ac.signal,
           })
+          noteIfStreamUnauthorized(res)
+          if (responseLooksUnauthorized(res)) {
+            abandonUnauthorized()
+            return
+          }
           if (!res.ok || !res.body) throw new Error(`events HTTP ${res.status}`)
           handle.readyState = STREAM_OPEN
           if (markOpen(handle)) {

@@ -1,3 +1,5 @@
+import { responseLooksUnauthorized, shouldExpireSession } from '../lib/sessionAuth'
+
 export type User = {
   username: string
   email: string
@@ -66,6 +68,23 @@ export function apiErrorMessage(body: unknown, fallback: string): string {
     if (typeof o.message === 'string' && o.message.trim()) return o.message
   }
   return fallback
+}
+
+let unauthorizedHandler: (() => void) | null = null
+
+/** Register the SPA reaction to a lost login session (clear auth, leave the page). */
+export function setUnauthorizedHandler(handler: (() => void) | null) {
+  unauthorizedHandler = handler
+}
+
+/** If this response means the login session is gone, notify the SPA. */
+export function noteIfUnauthorized(pathOrUrl: string, res: Response) {
+  if (shouldExpireSession(pathOrUrl, res)) unauthorizedHandler?.()
+}
+
+/** SSE / gateway responses: 401, redirect, or an HTML login page. */
+export function noteIfStreamUnauthorized(res: Response) {
+  if (responseLooksUnauthorized(res)) unauthorizedHandler?.()
 }
 
 export async function parseError(res: Response): Promise<ApiError> {
@@ -150,6 +169,7 @@ export async function api<T>(
     headers,
     credentials: 'include',
   })
+  noteIfUnauthorized(path, res)
   if (!res.ok) throw await parseError(res)
   if (res.status === 204) return undefined as T
   const ct = res.headers.get('Content-Type') ?? ''
