@@ -6,7 +6,7 @@ import { api, environments, runsApi, type StoredRun } from '../api'
 import { useT } from '../i18n'
 import { compareLink, patchPreview, pushCommand, type Forge } from '../lib/runPatch'
 
-function Patch({ text }: { text: string }) {
+export function Patch({ text }: { text: string }) {
   const t = useT()
   const { files, clipped } = useMemo(() => patchPreview(text), [text])
   return <div className="git-diff">
@@ -114,7 +114,7 @@ export function RunDelivery({ run }: { run: StoredRun }) {
   return <details className="run-report git-report" onToggle={e => { if (e.currentTarget.open) setRequested(true) }}>
     <summary className="run-report-bar">
       <IconBranch /><span>Git Diff</span>
-      {error || issue ? <span className="exit-fail">{t('run.review')}</span> :
+      {error || issue ? <span className="exit-fail">{t('run.diffUnavailable')}</span> :
         <span className="run-tally">{t(run.patchBytes ? 'run.gitChanged' : 'run.gitClean')}</span>}
       <IconChevronRight />
     </summary>

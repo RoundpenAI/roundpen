@@ -16,6 +16,10 @@ import (
 
 const (
 	defaultExecTimeout = 3 * time.Minute
+	defaultBashYield   = 10 * time.Second
+	maxBashYield       = 30 * time.Second
+	minBashYield       = time.Second
+	bashPollInterval   = 250 * time.Millisecond
 	maxExecOutput      = 32 << 10
 )
 
@@ -133,7 +137,11 @@ func (b *AgentBinder) execRequest(ctx context.Context, sbID string, cmd []string
 	for k, v := range env {
 		merged[k] = v
 	}
-	return b.Exec.Exec(ctx, sbID, sandbox.ExecRequest{
+	var preview io.Writer
+	if si := SessionInteractor(ctx); si != nil {
+		preview = si.Preview
+	}
+	return b.Exec.Exec(ctx, sbID, sandbox.ExecRequest{Preview: preview,
 		Cmd:     cmd,
 		WorkDir: workDir,
 		Env:     merged,
@@ -147,14 +155,28 @@ func formatExecResult(res *sandbox.ExecResult) string {
 	}
 	payload := map[string]any{
 		"exitCode": res.ExitCode,
-		"stdout":   truncateRunes(string(res.Stdout), maxExecOutput),
-		"stderr":   truncateRunes(string(res.Stderr), maxExecOutput),
+		"stdout":   commandOutput(string(res.Stdout), maxExecOutput),
+		"stderr":   commandOutput(string(res.Stderr), maxExecOutput),
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Sprintf(`{"exitCode":%d}`, res.ExitCode)
 	}
 	return string(raw)
+}
+
+func commandOutput(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	left, right := maxBytes/2, len(s)-maxBytes/2
+	for left > 0 && !utf8.RuneStart(s[left]) {
+		left--
+	}
+	for right < len(s) && !utf8.RuneStart(s[right]) {
+		right++
+	}
+	return fmt.Sprintf("%s\n[… %d bytes omitted …]\n%s", s[:left], right-left, s[right:])
 }
 
 func truncateRunes(s string, max int) string {
@@ -184,13 +206,14 @@ func RegisterShell(r *Registry, binder *AgentBinder) {
 		Name: "Bash",
 		Description: "Run a shell command in the selected Git Run repository or the session working directory. " +
 			"Use for git, builds, tests, and other command-line work. " +
-			"Set run_in_background to start a long command without blocking and get a job id back. " +
-			"The Browser cannot run shell commands.",
+			"The call waits briefly for the command to finish. If it is still running, Bash returns a job id and the command keeps going; " +
+			"read it with BashOutput and stop it with KillShell. A new user message also ends the wait early. " +
+			"Set run_in_background to return the job id immediately. The Browser cannot run shell commands.",
 		Mutating: true,
 		Parameters: objectSchema(map[string]any{
 			"command":           map[string]any{"type": "string", "description": "Shell command (passed to /bin/sh -c)"},
 			"workdir":           map[string]any{"type": "string", "description": "Absolute path or path relative to the selected Git Run repository, otherwise the session cwd"},
-			"timeout":           map[string]any{"type": "integer", "description": "Timeout in seconds (default 180; ignored when run_in_background is true)"},
+			"timeout":           map[string]any{"type": "integer", "description": "Seconds to wait before returning a job id for a still-running command (default 10, max 30). Ignored when run_in_background is true."},
 			"run_in_background": map[string]any{"type": "boolean", "description": "Start the command in the background and return a job id immediately (default false)"},
 		}, "command"),
 		Call: func(ctx context.Context, actor Actor, args json.RawMessage) (string, error) {
@@ -206,22 +229,7 @@ func RegisterShell(r *Registry, binder *AgentBinder) {
 			if in.RunInBackground {
 				return binder.startBackground(ctx, actor, in.Command, in.WorkDir)
 			}
-			id, err := binder.ensureID(ctx, actor)
-			if err != nil {
-				return "", err
-			}
-			timeout := defaultExecTimeout
-			if in.Timeout > 0 {
-				timeout = time.Duration(in.Timeout) * time.Second
-			}
-			out, err := binder.exec(ctx, id, []string{"/bin/sh", "-c", binder.shellCommand(in.Command)}, strings.TrimSpace(in.WorkDir), timeout)
-			if err != nil {
-				if out != "" {
-					return out, err
-				}
-				return "", err
-			}
-			return out, nil
+			return binder.runYielding(ctx, actor, in.Command, in.WorkDir, bashYield(in.Timeout))
 		},
 	})
 	registerBackground(r, binder)

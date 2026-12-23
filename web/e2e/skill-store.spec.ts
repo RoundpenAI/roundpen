@@ -211,10 +211,39 @@ test('store records visible cards once and only explicit template actions', asyn
   await expect.poll(() => events.length).toBe(5)
   expect(events).toContainEqual({ kind: 'click', sku: 'event', version: 9, index: 1 })
   expect(JSON.stringify(events)).not.toContain('private-text')
-  await page.getByLabel('参与技能使用统计').click()
-  await expect(page.getByLabel('参与技能使用统计')).not.toBeChecked()
+  await page.getByLabel('参与 Roundpen 使用统计').click()
+  await expect(page.getByLabel('参与 Roundpen 使用统计')).not.toBeChecked()
   await page.getByRole('button', { name: '方案', exact: true }).click()
   await page.goto('/store')
-  await expect(page.getByLabel('参与技能使用统计')).not.toBeChecked()
+  await expect(page.getByLabel('参与 Roundpen 使用统计')).not.toBeChecked()
   expect(events).toHaveLength(5)
+})
+
+test('product visits send only module names and share the existing opt-out with profile settings', async ({ page }) => {
+  skipIfNoLivePassword()
+  await loginViaApi(page)
+  let enabled = true
+  const events: unknown[] = []
+  await page.route('**/v1/me/product-metrics', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { analyticsAvailable: true, analytics: enabled } })
+    expect(route.request().headers()['x-product-metrics']).toBe('1')
+    events.push(route.request().postDataJSON())
+    return route.fulfill({ status: 204 })
+  })
+  await page.route('**/v1/me/skill-metrics', route => {
+    enabled = route.request().postDataJSON().enabled
+    return route.fulfill({ status: 204 })
+  })
+  await page.goto('/runs?q=private-search')
+  await expect.poll(() => events).toEqual([{ module: 'history' }])
+  await page.getByRole('button', { name: '待处理', exact: true }).first().click()
+  await expect.poll(() => events.length).toBe(2)
+  await page.goto('/settings/profile')
+  const option = page.getByLabel('参与 Roundpen 使用统计')
+  await expect(option).toBeChecked()
+  await option.click()
+  await expect(option).not.toBeChecked()
+  await page.goto('/settings/profile')
+  await expect(option).not.toBeChecked()
+  expect(events).toEqual([{ module: 'history' }, { module: 'approvals' }, { module: 'settings' }])
 })

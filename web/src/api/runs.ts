@@ -10,6 +10,10 @@ export type StoredRunStatus =
   | 'failed'
   | 'interrupted'
 
+export type ReviewReason =
+  | 'questionCancelled' | 'approvalCancelled' | 'approvalRejected'
+  | 'commandFailed' | 'toolFailed' | 'toolIncomplete' | 'answerIncomplete'
+
 export type StoredRun = {
   projectKey?: string
   projectName?: string
@@ -22,6 +26,7 @@ export type StoredRun = {
   prompt: string
   display?: string
   status: StoredRunStatus
+  reviewReason?: ReviewReason
   startedAt: string
   finishedAt?: string
   retryOf?: string
@@ -70,6 +75,11 @@ const developmentUrl = (session: string) =>
   '/v1/agent-sessions/' + encodeURIComponent(session) + '/development'
 
 export const runsApi = {
+  checkout: (session: string, repository: string) => api<{ path: string }>(
+    '/v1/agent-sessions/' + encodeURIComponent(session) + '/worktrees',
+    { method: 'POST', body: JSON.stringify({ repository }) }),
+  files: (session: string, repository: string, q: string, signal: AbortSignal) => api<{files: string[]}>(
+    '/v1/agent-sessions/' + encodeURIComponent(session) + '/repository-files?' + new URLSearchParams({ repository, q }), { signal }),
   inspect: (session: string, repository: string, template: string, signal: AbortSignal) =>
     api<DevReport>(developmentUrl(session) + '?' + new URLSearchParams({ repository, template }), { signal }),
   prepare: (session: string, body: {

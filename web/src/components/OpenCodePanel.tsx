@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { agents, type OpenCodeAccount, type OpenCodePreferences, type OpenCodeService } from '../api'
-import { systemOpenCode } from '../lib/openCode'
+import { configuredModel, serviceOption, systemService } from '../lib/openCode'
 import { useT } from '../i18n'
 
 type Props = { executor: string; change: (value: string) => void }
@@ -10,20 +10,22 @@ type ServiceProps = Props & { services: OpenCodeService[] }
 export function SystemServices({ services, executor, change, disabled }: ServiceProps & { disabled?: boolean }) {
   const t = useT()
   const selected = services.find(s => s.executor === executor)
-  if (!services.length && !systemOpenCode(executor)) return null
+  if (!services.length && !systemService(executor)) return null
   return <>
     <div className="run-oc-options" role="group" aria-label={t('run.ocServices')}>
       <strong>{t('run.ocServices')}</strong>
       {services.map(service => (
         <button key={service.executor} type="button" className="rp-link" disabled={disabled}
           aria-pressed={executor === service.executor} onClick={() => change(service.executor)}>
-          {service.name} · {service.model} · {t(service.vendor === 'opencode-go' ? 'settings.ocShared' : 'settings.ocMetered')}
+          {serviceOption(t, service)}
+          {!configuredModel(service.executor) && ' · ' + t(service.vendor === 'opencode-go' ? 'settings.ocShared' : 'settings.ocMetered')}
           {service.effective && ' · ' + t('run.ocDefault')}
         </button>
       ))}
     </div>
-    {selected && <span>{t('run.ocSystemHint')} {t(selected.vendor === 'opencode-go' ? 'run.ocSharedHint' : 'run.ocMeteredHint')}</span>}
-    {systemOpenCode(executor) && !selected && <span role="alert">{t('run.ocUnavailable')}</span>}
+    {selected && configuredModel(executor) && <span>{t('run.modelHint')}</span>}
+    {selected && !configuredModel(executor) && <span>{t('run.ocSystemHint')} {t(selected.vendor === 'opencode-go' ? 'run.ocSharedHint' : 'run.ocMeteredHint')}</span>}
+    {systemService(executor) && !selected && <span role="alert">{t('run.ocUnavailable')}</span>}
   </>
 }
 
@@ -35,7 +37,7 @@ export function OpenCodePanel({ executor, change, continueChat, setContinueChat,
 }) {
   const t = useT()
   const [expanded, setExpanded] = useState(false)
-  const system = systemOpenCode(executor)
+  const system = systemService(executor)
   const go = executor.startsWith('opencode-go/')
   return (
     <div className="run-external-note">

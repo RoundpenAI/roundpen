@@ -1,6 +1,6 @@
 /** Browser helpers for Web Push subscription against /v1/me/push/*. */
 
-import { apiUrl } from '../api/client'
+import { apiUrl, noteIfUnauthorized } from '../api/client'
 import { isPushSupported, urlBase64ToUint8Array } from './pushSupport'
 
 export type { PushSupport } from './pushSupport'
@@ -15,6 +15,7 @@ export async function fetchPushStatus(): Promise<PushStatus> {
   const res = await fetch(apiUrl('/v1/me/push/status'), {
     credentials: 'include',
   })
+  noteIfUnauthorized('/v1/me/push/status', res)
   if (!res.ok) {
     throw new Error(`push status ${res.status}`)
   }
@@ -25,6 +26,7 @@ export async function fetchVapidPublicKey(): Promise<string> {
   const res = await fetch(apiUrl('/v1/me/push/vapid-key'), {
     credentials: 'include',
   })
+  noteIfUnauthorized('/v1/me/push/vapid-key', res)
   if (!res.ok) {
     throw new Error(`vapid key ${res.status}`)
   }
@@ -66,6 +68,7 @@ export async function enablePushNotifications(): Promise<void> {
       keys: { p256dh: json.keys?.p256dh, auth: json.keys?.auth },
     }),
   })
+  noteIfUnauthorized('/v1/me/push/subscriptions', res)
   if (!res.ok) {
     throw new Error(`订阅失败 ${res.status}`)
   }

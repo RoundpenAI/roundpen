@@ -80,6 +80,40 @@ func TestSnapshotAndCommit(t *testing.T) {
 	write("private", "untracked before\n")
 	p := &policy.Profile{Capabilities: policy.Caps{Shell: true}, NetworkTier: policy.NetworkAll}
 	svc := &Service{Slots: w, Exec: w, Policy: func(context.Context, string, string) (*policy.Profile, error) { return p, nil }}
+	t.Run("isolated worktree", func(t *testing.T) {
+		repo, err := svc.NewWorktree(ctx, "user", "", "my repo")
+		if err != nil {
+			t.Fatal(err)
+		}
+		sub := filepath.Join(w.dir, repo)
+		if b, err := os.ReadFile(filepath.Join(sub, "other")); err != nil || string(b) != "old\n" {
+			t.Fatal(string(b), err)
+		}
+		fs, err := svc.Files(ctx, "user", "", repo, "OTH")
+		if err != nil || len(fs) != 1 || fs[0] != "other" {
+			t.Fatal(fs, err)
+		}
+		run := &agentsession.Run{ID: "isolated", Repository: repo}
+		if err := os.WriteFile(filepath.Join(sub, "AGENTS.md"), []byte("run tests"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if rules, err := svc.Instructions(ctx, "user", run); err != nil || rules != "AGENTS.md\nrun tests" {
+			t.Fatal(rules, err)
+		}
+		if err := svc.Before(ctx, "user", run); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(sub, "file"), []byte("changed in checkout\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		delta := svc.After(ctx, "user", run)
+		if err := svc.Commit(ctx, "user", run, delta, "checkout"); err != nil {
+			t.Fatal(err)
+		}
+		if git("show", run.Git.Commit+":file") != "changed in checkout" || git("show", ":other") != "staged" || git("show", "HEAD:file") != "base" {
+			t.Fatal("original disturbed")
+		}
+	})
 	r := &agentsession.Run{ID: "abc", Repository: "my repo"}
 	if err := svc.Before(ctx, "user", r); err != nil {
 		t.Fatal(err)

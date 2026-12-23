@@ -45,7 +45,8 @@ test('search and review a single run, including failed commands and file edits',
   await openRuns(page)
   await page.getByRole('searchbox').fill('计数')
   await expect(page.getByText('查找最新文档')).toHaveCount(0)
-  await page.getByRole('link', { name: /需检查.*修复计数器/ }).click()
+  await expect(page.getByRole('link', { name: '部分命令失败' })).toBeVisible()
+  await page.getByRole('link', { name: /修复计数器/ }).click()
   await expect(page).toHaveURL(session + '?run=1')
   await expect(page.getByText('见 README')).toHaveCount(0)
   await expect(page.getByText('请核对计数器测试')).toBeVisible()
@@ -115,7 +116,8 @@ test('start, inspect and approve, check delivery, then draft a verification run'
   await expect(page.getByText('new.ts')).toHaveCount(0)
   await pushChatFrame(page, { type: 'permission_request', ticketId: 'ticket-1', requestId: 'write-1', title: 'Write',
     options: [{ optionId: 'allow', name: 'Allow once', kind: 'allow_once' }] })
-  await expect(page.getByText('待审批', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '待审批' }).click()
+  await expect(page.getByRole('dialog').getByRole('region', { name: 'Run #3 · 请确认工具请求' })).toBeVisible()
   await expect(page.getByText('new.ts', { exact: true })).toBeVisible()
   await expect(page.getByText(/"file_path": "new.ts"/)).toBeHidden()
   await page.getByText('查看完整参数').click()
@@ -131,6 +133,23 @@ test('start, inspect and approve, check delivery, then draft a verification run'
   await page.getByRole('button', { name: '验证改动' }).click()
   await expect(page.getByLabel('任务描述')).toHaveValue(/只做验证/)
   expect(sent).toEqual(['写一个文件'])
+})
+
+test('Enter sends a message, Shift+Enter inserts a line and IME confirmation keeps the draft', async ({ page }) => {
+  const sent: string[] = []
+  await openRuns(page, frame => { if (frame.type === 'prompt') sent.push(frame.text!) })
+  await page.goto(session + '?run=2')
+  const input = page.getByLabel('任务描述')
+  await input.fill('查看文档')
+  await expect(page.getByRole('button', { name: '发送', exact: true })).toBeEnabled()
+  await input.dispatchEvent('keydown', { key: 'Enter', isComposing: true })
+  await input.dispatchEvent('keydown', { key: 'Enter', keyCode: 229 })
+  await input.press('Shift+Enter')
+  await input.pressSequentially('README')
+  await expect(input).toHaveValue('查看文档\nREADME')
+  expect(sent).toEqual([])
+  await input.press('Enter')
+  await expect.poll(() => sent).toEqual(['查看文档\nREADME'])
 })
 
 test('narrow view supports menu, keyboard submission and cancellation', async ({ page }) => {
@@ -181,6 +200,84 @@ test('reconnect recovers the final response without replaying a prompt', async (
   expect(prompts).toBe(1)
 })
 
+test('replying from Run 2 keeps its number, approval and transcript even after Run 3', async ({ page }) => {
+  const sent: ChatActionFrame[] = []
+  const request = { ...rows[4], id: 'second', runId: 'second', runNumber: 2, runStatus: 'review' }
+  const reply = { ...rows[4], id: 'follow', runId: 'second', runNumber: 2, runStatus: 'finished',
+    content: '继续', meta: { type: 'follow_up' } }
+  const history = [request, rows[5], { ...rows[0], id: 'third', runId: 'third', runNumber: 3, runStatus: 'finished' }, rows[3]]
+  let answered = false
+  await openRuns(page, frame => { if (frame.type !== 'auto') sent.push(frame) })
+  await page.route('**/v1/agent-sessions/sess-seed/messages', r => r.fulfill({ json: {
+    messages: answered ? [...history, reply, { ...rows[5], id: 'answer', content: '继续完成' }] : history,
+  } }))
+  await page.route('**/v1/assist-tickets/decision/resolve', async r => {
+    answered = true
+    await r.fulfill({ json: {} })
+    await pushChatFrame(page, { type: 'permission_resolved', ticketId: 'decision', message: 'allow' })
+    await pushChatFrame(page, { type: 'event', runId: 'second', event: { type: 'agent_message', text: '继续完成' } })
+    await pushChatFrame(page, { type: 'done', runId: 'second', runStatus: 'finished', stopReason: 'end_turn' })
+  })
+  await page.setViewportSize({ width: 390, height: 740 })
+  await page.goto(session + '?run=2')
+  await page.getByLabel('任务描述').fill('继续')
+  await expect(page.getByRole('button', { name: '继续 Run #2' })).toBeEnabled()
+  await page.getByLabel('任务描述').press('Enter')
+  await expect.poll(() => sent).toEqual([{ type: 'follow_up', runId: 'second', text: '继续' }])
+  await pushChatFrame(page, { type: 'event', runId: 'second', event: { type: 'run_follow_up', id: 'follow', number: 2, text: '继续' } })
+  await pushChatFrame(page, { type: 'permission_request', runId: 'second', ticketId: 'decision', requestId: 'tool', title: 'Bash',
+    options: [{ optionId: 'allow', name: 'Allow once', kind: 'allow_once' }] })
+  await expect(page).toHaveURL(session + '?run=2')
+  await expect(page.getByText('见 README', { exact: true })).toBeVisible()
+  await expect(page.getByText('请核对计数器测试')).toHaveCount(0)
+  await page.getByRole('button', { name: '待审批' }).click()
+  expect(sent).toHaveLength(1)
+  await page.getByRole('dialog').getByRole('button', { name: '允许一次' }).click()
+  await expect(page.getByText('继续完成')).toBeVisible()
+  expect(sent[1]).toMatchObject({ type: 'permission', requestId: 'tool', optionId: 'allow' })
+  await page.reload()
+  await expect(page.getByText('见 README', { exact: true })).toBeVisible()
+  await expect(page.getByText('继续完成')).toBeVisible()
+  // Session pagination can cut off the opening question on a later visit.
+  const answer = { ...rows[5], id: 'answer', content: '继续完成' }
+  await page.route('**/v1/agent-sessions/sess-seed/messages', r => r.fulfill({
+    json: { messages: [...history.slice(2), reply, answer], hasMore: true },
+  }))
+  await page.route('**/v1/runs/second', r => r.fulfill({
+    json: { run: { ...stored, id: 'second', number: 2 }, messages: [request, rows[5], reply, answer] },
+  }))
+  await page.reload()
+  await expect(page.getByText('见 README', { exact: true })).toBeVisible()
+  await expect(page.getByText('继续完成')).toHaveCount(1)
+  await expect(page.getByRole('link', { name: 'Run #2' })).toHaveAttribute('href', '/runs/second')
+  await page.getByRole('link', { name: '返回 Runs' }).click()
+  await expect(page.locator('.run-row')).toHaveCount(2)
+  await page.getByLabel('任务描述').fill('另一个任务')
+  await page.getByRole('button', { name: '开始 Run' }).click()
+  await expect(page).toHaveURL(session + '?run=4')
+})
+
+test('a rejected reply stays in the draft and never queues a new prompt', async ({ page }) => {
+  const sent: ChatActionFrame[] = []
+  await openRuns(page)
+  await page.route('**/v1/agent-sessions/sess-seed/messages', r => r.fulfill({ json: { messages: [
+    { ...rows[4], id: 'second', runId: 'second', runNumber: 2, runStatus: 'review' }, rows[5],
+  ] } }))
+  await page.route('**/v1/agent-sessions/*/actions', r => {
+    const frame = r.request().postDataJSON()
+    if (frame.type === 'auto') return r.fulfill({ json: {} })
+    sent.push(frame)
+    return r.fulfill({ status: 409, json: { error: '正在等待审批' } })
+  })
+  await page.goto(session + '?run=2')
+  await page.getByLabel('任务描述').fill('继续')
+  await page.getByRole('button', { name: '继续 Run #2' }).click()
+  await expect(page.getByText('正在等待审批')).toBeVisible()
+  await expect(page.getByLabel('任务描述')).toHaveValue('继续')
+  await expect(page).toHaveURL(session + '?run=2')
+  expect(sent).toEqual([{ type: 'follow_up', runId: 'second', text: '继续' }])
+})
+
 test('a browser task hands off one prompt without replay on refresh', async ({ page }) => {
   const sent: string[] = []
   await openRuns(page, frame => {
@@ -205,6 +302,160 @@ const stored = {
   git: { target: 'main', base: '1'.repeat(40), origin: 'https://github.com/example/app' },
 }
 const delta = 'diff --git a/app.ts b/app.ts\n--- a/app.ts\n+++ b/app.ts\n@@ -1 +1 @@\n-old\n+new\n'
+
+const bashTitle = 'Bash · high_side_effect — this tool can change the system or an authenticated browser session; confirm before running'
+
+test('a problem link opens the exact failed command, including after collapsing the log', async ({ page }) => {
+  await openRuns(page)
+  await page.getByRole('link', { name: '部分命令失败' }).click()
+  await expect(page.getByText('assertion failed')).toBeInViewport()
+  await expect(page.getByText('let n = 0')).toHaveCount(0)
+  await page.getByText('执行记录', { exact: true }).click()
+  await expect(page.getByText('assertion failed')).toHaveCount(0)
+  await page.getByRole('button', { name: '部分命令失败' }).click()
+  await expect(page.getByText('npm test')).toBeInViewport()
+})
+
+test('a cancelled question highlights the unanswered question, not a permission action', async ({ page }) => {
+  await openRuns(page)
+  await page.route('**/v1/agent-sessions/sess-seed/messages', r => r.fulfill({ json: { messages: [
+    { ...rows[0], runNumber: 1, runStatus: 'review', runId: 'one' },
+    { ...rows[1], meta: { title: 'AskUserQuestion', status: 'failed', output: 'error: user cancelled the question' } },
+    { ...rows[2], role: 'permission', meta: { title: '选择哪个目录？', requestId: 'ask-1', outcome: 'cancelled' } },
+    rows[3],
+  ] } }))
+  await page.goto(session)
+  await page.getByRole('link', { name: '提问已取消' }).click()
+  await expect(page.locator('.run-decision[data-issue]')).toContainText('选择哪个目录？')
+  await expect(page.getByText('提问已取消，助手没有收到回答。')).toBeInViewport()
+  await expect(page.getByRole('button', { name: '继续执行' })).toBeEnabled()
+  await expect(page.locator('.run-evidence').getByRole('button', { name: '审批' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '待审批', exact: true })).toHaveCount(0)
+})
+
+test('mobile history and session link to the cancelled approval and continue only its original Run', async ({ page }) => {
+  const sent: ChatActionFrame[] = []
+  const run = { ...stored, number: 2, status: 'review', reviewReason: 'approvalCancelled', repository: '' }
+  const messages = [
+    { ...rows[4], id: run.id, runNumber: 2, runStatus: run.status, runId: run.id, content: run.prompt },
+    { ...rows[2], meta: { title: 'Bash', toolId: 'b', status: 'failed', output: 'Permission rejected by user.' } },
+    { ...rows[1], role: 'permission', meta: { title: bashTitle, toolId: 'b', outcome: 'cancelled' } },
+    { ...rows[3], content: '还有一条命令未执行。'.repeat(80) },
+  ]
+  await page.setViewportSize({ width: 375, height: 680 })
+  await openRuns(page, frame => { if (frame.type !== 'auto') sent.push(frame) })
+  await page.route('**/v1/runs?*', r => r.fulfill({ json: { runs: [run] } }))
+  await page.route('**/v1/runs/run-abc', r => r.fulfill({ json: { run, messages } }))
+  await page.route('**/v1/agent-sessions/sess-seed/messages', r => r.fulfill({ json: { messages } }))
+  const decision = page.locator('.run-decision[data-issue]')
+  for (const path of ['/runs', session]) {
+    await page.goto(path)
+    await page.getByRole('link', { name: '审批已取消' }).click()
+    await expect(decision).toBeInViewport()
+    await expect(decision).toContainText('已取消')
+    await expect(decision).toContainText('此工具可能改动系统')
+    await expect(decision).toContainText('操作未执行')
+    await expect(page.getByRole('button', { name: '允许一次' })).toHaveCount(0)
+    expect(await page.locator('.run-detail').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  }
+  await expect(page.getByRole('button', { name: '继续执行' })).toBeInViewport()
+  expect(sent).toEqual([])
+  await page.getByRole('button', { name: '继续执行' }).click()
+  await expect.poll(() => sent).toEqual([{ type: 'follow_up', runId: run.id, text: '继续' }])
+})
+
+test('review a long command in place from history, saved Run and the session list', async ({ page }) => {
+  const run = { ...stored, number: 2, status: 'approval', finishedAt: undefined, repository: '' }
+  const request = { ...rows[4], runNumber: 2, runStatus: run.status, runId: run.id, content: run.prompt }
+  const sent: ChatActionFrame[] = []
+  let resolved = false
+  await loginViaApi(page)
+  await page.setViewportSize({ width: 375, height: 560 })
+  await page.route('**/v1/runs?*', r => r.fulfill({ json: { runs: [resolved ? stored : run] } }))
+  await page.route('**/v1/runs/run-abc', r => r.fulfill({ json: { run, messages: [request] } }))
+  await page.route('**/v1/agent-sessions/sess-seed/messages', r => r.fulfill({ json: { messages: [request] } }))
+  await page.route('**/v1/assist-tickets/ticket-2/resolve', async r => {
+    resolved = true
+    await r.fulfill({ json: {} })
+    await pushChatFrame(page, { type: 'permission_resolved', ticketId: 'ticket-2', message: 'allow' })
+  })
+  await installChatStreamMock(page, {
+    initialFrames: [{ type: 'status', busy: true, perm: {
+      runId: run.id, ticketId: 'ticket-2', requestId: 'bash-2', title: bashTitle,
+      input: { command: 'echo example\n'.repeat(30) },
+      options: ['allow', 'allow_tool', 'allow_all', 'reject', 'reject_tool'].map(optionId => ({
+        optionId, name: optionId, kind: optionId === 'allow' ? 'allow_once' : 'reject_once',
+      })),
+    } }],
+    onAction: frame => sent.push(frame),
+  })
+  const dialog = page.getByRole('dialog', { name: '请确认工具请求' })
+  await page.goto(session)
+  await page.locator('.run-row').getByRole('button', { name: '审批', exact: true }).click()
+  await expect(dialog).toBeVisible()
+  await expect(page).toHaveURL(session)
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '允许一次', exact: true })).toBeInViewport({ ratio: 1 })
+  sent.length = 0
+  await page.goto('/runs/run-abc')
+  await page.getByRole('button', { name: '待审批' }).click()
+  await expect(dialog.getByText(/此工具可能改动系统/)).toBeVisible()
+  await expect(page).toHaveURL('/runs/run-abc')
+  await dialog.getByRole('button', { name: '关闭' }).click()
+  await page.getByText('执行记录', { exact: true }).click()
+  await page.getByRole('button', { name: '审批', exact: true }).click()
+  await expect(dialog).toBeVisible()
+  await page.goto('/runs')
+  await page.getByRole('button', { name: '审批', exact: true }).click()
+  await expect(dialog.getByText(/echo example/).first()).toBeVisible()
+  await expect(dialog.getByRole('button', { name: '拒绝', exact: true })).toBeInViewport({ ratio: 1 })
+  await expect(page).toHaveURL('/runs')
+  expect(sent).toEqual([])
+  await dialog.getByRole('button', { name: '允许一次', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '待审批' })).toHaveCount(0)
+  expect(sent).toEqual([{ type: 'permission', requestId: 'bash-2', optionId: 'allow' }])
+})
+
+test('an old history row cannot approve a different Run in the same session', async ({ page }) => {
+  await loginViaApi(page)
+  await page.route('**/v1/runs?*', r => r.fulfill({ json: { runs: [{ ...stored, status: 'approval' }] } }))
+  await page.route('**/v1/agent-sessions/sess-seed/messages', r => r.fulfill({
+    json: { messages: [{ ...rows[0], runId: stored.id, runNumber: stored.number }] },
+  }))
+  await installChatStreamMock(page, {
+    initialFrames: [{ type: 'status', busy: true, perm: {
+      runId: 'different', ticketId: 'new', requestId: 'bash-new', title: 'Bash',
+      options: [{ optionId: 'allow', name: 'Allow once', kind: 'allow_once' }],
+    } }],
+    onAction: () => {},
+  })
+  await page.goto('/runs')
+  await page.getByRole('button', { name: '待审批', exact: true }).click()
+  await expect(page.getByRole('dialog')).toContainText('这次运行已没有待审批的请求')
+  await expect(page.getByRole('button', { name: '允许一次' })).toHaveCount(0)
+})
+
+test('phone approval history localizes a cancelled request and a later decision', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 740 })
+  await openRuns(page)
+  await page.route('**/v1/agent-sessions/sess-seed/messages', r => r.fulfill({ json: { messages: [
+    rows[4],
+    { ...rows[1], role: 'permission', meta: { title: bashTitle, outcome: 'cancelled' } },
+    { ...rows[2], role: 'permission', meta: { title: bashTitle, outcome: 'selected', optionId: 'allow' } },
+    rows[5],
+  ] } }))
+  await page.goto(session + '?run=1')
+  await page.getByText('执行记录', { exact: true }).click()
+  const log = page.locator('.run-evidence')
+  await expect(log.getByText('已取消', { exact: true })).toBeVisible()
+  await expect(log.getByText('允许一次', { exact: true })).toBeVisible()
+  await expect(log).toContainText('此工具可能改动系统')
+  await expect(log).not.toContainText('high_side_effect')
+  await expect(log.getByRole('button', { name: '审批' })).toHaveCount(0)
+  expect(await log.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+})
 
 async function mockRecord(page: Page) {
   await page.route(/\/v1\/runs\/run-abc(?:\?messages=false)?$/, r => r.fulfill({ json: { run: stored, messages: [
@@ -624,6 +875,87 @@ async function mockChatDefault(page: Page, services: typeof goService[] = []) {
   return writes
 }
 
+const deepSeek = {
+  executor: 'model-system/deepseek/ds/deepseek-flash', vendor: 'deepseek', name: '工作区 DeepSeek',
+  label: 'DeepSeek Flash', model: 'deepseek-flash', effective: true,
+}
+const freeModel = {
+  executor: 'model-system/roundpen/roundpen-free/roundpen-free', vendor: 'roundpen', name: 'Roundpen FREE',
+  label: 'Roundpen FREE', model: 'roundpen-free', effective: false,
+}
+
+test('new Run shows DeepSeek on mobile and pins the selected model without changing preferences', async ({ page }) => {
+  const sent: ChatActionFrame[] = []
+  const writes = await mockChatDefault(page, [freeModel, deepSeek, meteredService])
+  await page.setViewportSize({ width: 375, height: 740 })
+  await openRuns(page, frame => { if (frame.type === 'prompt') sent.push(frame) })
+  const picker = page.getByRole('combobox', { name: '选择模型' })
+  await expect(picker).toHaveValue(deepSeek.executor)
+  await expect(picker.locator('option')).toHaveCount(3)
+  await expect(page.locator('.run-model > span').first()).toHaveText('DeepSeek Flash')
+  await expect(page.locator('.run-model > span').first().evaluate(el => el.scrollWidth <= el.clientWidth)).resolves.toBe(true)
+  await page.getByRole('button', { name: 'OpenCode', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'OpenCode 免费', exact: true })).toBeVisible()
+  await picker.selectOption(freeModel.executor)
+  await picker.selectOption(deepSeek.executor)
+  await expect(page.getByLabel('OpenCode 个人 API Key')).toHaveCount(0)
+  await expect(page.locator('.run-policy')).toBeVisible()
+  await page.getByLabel('任务描述').fill('查看文件')
+  await page.getByRole('button', { name: '开始 Run' }).click()
+  await expect.poll(() => sent[0]?.executor).toBe(deepSeek.executor)
+  expect(writes).toEqual([])
+})
+
+test('model settings opens in place and refreshes configured choices without losing the task', async ({ page }) => {
+  const sent: ChatActionFrame[] = []
+  await page.setViewportSize({ width: 390, height: 780 })
+  await openRuns(page, frame => { if (frame.type === 'prompt') sent.push(frame) })
+  const task = page.getByLabel('任务描述')
+  await task.fill('待发送的任务')
+  const url = page.url()
+  await page.getByRole('button', { name: '模型配置' }).click()
+  const modal = page.getByRole('dialog').first()
+  await modal.getByRole('button', { name: '添加模型服务' }).click()
+  await page.getByText('DeepSeek', { exact: true }).last().click()
+  const editor = page.getByRole('dialog').last()
+  await editor.locator('input').first().fill('临时模型')
+  await editor.locator('input[type=password]').fill('test-key')
+  await editor.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(modal.getByRole('group', { name: '临时模型' })).toBeVisible()
+  await modal.getByRole('button', { name: '完成', exact: true }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  const picker = page.getByRole('combobox', { name: '选择模型' })
+  const choice = picker.locator('option').filter({ hasText: '临时模型' })
+  await expect(choice).toContainText('deepseek-flash')
+  const executor = (await choice.getAttribute('value'))!
+  await picker.selectOption(executor)
+  await expect(task).toHaveValue('待发送的任务')
+  await expect(page).toHaveURL(url)
+  await page.getByRole('button', { name: '开始 Run' }).click()
+  await expect.poll(() => sent[0]?.executor).toBe(executor)
+  const removed = await page.request.delete('/v1/admin/setting-items/llm/' + executor.split('/')[2])
+  expect(removed.ok()).toBe(true)
+})
+
+test('a saved DeepSeek Run follows up in place and refuses to silently switch a disabled service', async ({ page }) => {
+  const services = [freeModel, deepSeek]
+  const sent: ChatActionFrame[] = []
+  await mockChatDefault(page, services)
+  await openRuns(page, frame => { if (frame.type !== 'auto') sent.push(frame) })
+  const request = { ...rows[4], id: 'second', runId: 'second', runNumber: 2, runStatus: 'finished', meta: { executor: deepSeek.executor } }
+  await page.route('**/v1/agent-sessions/sess-seed/messages', r => r.fulfill({ json: { messages: [request, rows[5]] } }))
+  await page.goto(session + '?run=2')
+  await expect(page.getByRole('combobox', { name: '选择模型' })).toHaveValue(deepSeek.executor)
+  await page.getByLabel('任务描述').fill('继续')
+  await page.getByRole('button', { name: '继续 Run #2' }).click()
+  await expect.poll(() => sent).toEqual([{ type: 'follow_up', runId: 'second', text: '继续' }])
+  services.pop()
+  await page.reload()
+  await expect(page.locator('.run-external-note [role=alert]')).toBeVisible()
+  await page.getByLabel('任务描述').fill('重试')
+  await expect(page.getByRole('button', { name: '继续 Run #2' })).toBeDisabled()
+})
+
 test('OpenCode uses configured Go and metered services without connecting a personal account', async ({ page }) => {
   const sent: ChatActionFrame[] = []
   const personal: string[] = []
@@ -631,9 +963,10 @@ test('OpenCode uses configured Go and metered services without connecting a pers
   const writes = await mockChatDefault(page, [goService, meteredService])
   await page.setViewportSize({ width: 375, height: 740 })
   await openRuns(page, frame => { if (frame.type === 'prompt') sent.push(frame) })
-  const toggle = page.getByRole('button', { name: 'OpenCode', exact: true })
-  await expect(toggle).toContainText('OpenCode Go · 系统')
-  await toggle.click()
+  const picker = page.getByRole('combobox', { name: '选择模型' })
+  await expect(picker).toHaveValue(goService.executor)
+  await picker.selectOption(meteredService.executor)
+  await picker.selectOption(goService.executor)
   const shared = page.getByRole('button', { name: /团队 Go · glm-5.4 · 共享订阅/ })
   await expect(shared).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByLabel('OpenCode 个人 API Key')).toHaveCount(0)
@@ -832,8 +1165,10 @@ test('OpenCode continues a conversation only while selected', async ({ page }) =
     event: { type: 'run_started', number: 3, text: '我准备去苏州', executor: 'opencode' } })
   await pushChatFrame(page, { type: 'event', event: { type: 'agent_message', text: '可以逛园林。' } })
   await pushChatFrame(page, { type: 'done', runId: 'oc2', runStatus: 'finished', stopReason: 'end_turn' })
+  await expect(page.getByRole('status')).toContainText('已结束')
   await expect(page.getByLabel('连续对话')).toBeChecked()
   await page.getByLabel('任务描述').fill('推荐哪家？')
+  await expect(page.getByRole('button', { name: '新建 Run' })).toBeEnabled()
   await page.getByLabel('任务描述').press('Control+Enter')
   await expect.poll(() => sent[1]).toMatchObject({ executor: 'opencode', continueChat: true })
   await pushChatFrame(page, { type: 'done', runId: 'oc3', runStatus: 'finished', stopReason: 'end_turn' })
@@ -884,4 +1219,132 @@ test('a writing assistant can chat with OpenCode without a project workspace', a
   await expect(page.getByText(/无法读取或修改项目工作区/)).toBeVisible()
   await page.getByLabel('连续对话').check()
   await expect(page.locator('.run-track')).toHaveCount(0)
+})
+
+test('coding Run keeps mentions, steering, queue and live diff on the selected checkout', async ({ page }) => {
+  const actions: ChatActionFrame[] = []
+  const runId = 'coding-run'
+  await page.route('**/v1/me/git-hosts', r => r.fulfill({ json: { hosts: [] } }))
+  await page.route(localRepos, r => r.fulfill({ json: { repos: [{ path: 'demo' }] } }))
+  await page.route('**/repository-files?*', r => r.fulfill({ json: { files: ['src/count.ts'] } }))
+  await page.route('**/v1/runs/coding-run/patch?preview=1', r => r.fulfill({
+    contentType: 'text/plain', body: 'diff --git a/count.ts b/count.ts\n@@ -1 +1 @@\n-old\n+verified\n',
+  }))
+  await openRuns(page, frame => actions.push(frame))
+  await page.getByRole('button', { name: /跟踪本次/ }).click()
+  await page.getByRole('button', { name: 'demo' }).click()
+  const box = page.getByLabel('任务描述')
+  await box.fill('修改 @count')
+  await page.getByRole('button', { name: 'src/count.ts' }).click()
+  await expect(box).toHaveValue('修改 @"src/count.ts" ')
+  await page.getByRole('checkbox', { name: /AGENTS.md/ }).check()
+  await box.press('Control+Enter')
+  await expect.poll(() => actions.find(f => f.type === 'prompt')).toMatchObject({ repository: 'demo', useRules: true })
+  await pushChatFrame(page, { type: 'event', runId, event: { type: 'run_started', number: 3, repository: 'demo', text: '修改计数器' } })
+  await pushChatFrame(page, { type: 'status', busy: true, steer: true })
+  await pushChatFrame(page, { type: 'event', runId, event: { type: 'plan', steps: [{ content: '检查旧逻辑', status: 'in_progress' }] } })
+  await expect(page.getByText(/检查旧逻辑/)).toBeVisible()
+  await box.fill('保留接口')
+  await box.press('Enter')
+  await expect.poll(() => actions.find(f => f.type === 'steer')).toMatchObject({ runId, text: '保留接口' })
+  await pushChatFrame(page, { type: 'event', runId, event: { type: 'steer', id: 's', text: '保留接口' } })
+  await expect(page.getByText(/本轮补充 · 保留接口/)).toBeVisible()
+  await box.fill('更新文档')
+  await page.getByRole('button', { name: '排到下一轮' }).click()
+  await expect.poll(() => actions.find(f => f.type === 'enqueue')).toMatchObject({ runId, text: '更新文档' })
+  await pushChatFrame(page, { type: 'queue', version: 2, items: [{ id: 'q-test', text: '更新文档' }] })
+  await pushChatFrame(page, { type: 'queue', version: 1, items: [] })
+  await page.getByRole('button', { name: '撤回' }).click()
+  await expect.poll(() => actions.find(f => f.type === 'unqueue')).toMatchObject({ id: 'q-test' })
+  await page.getByText('查看当前 Git 差异').click()
+  await expect(page.getByText('+verified')).toBeAttached()
+  await expect(page).toHaveURL(session + '?run=3')
+})
+
+test('saved patch review submits only selected findings for a separate fix Run', async ({ page }) => {
+  await mockRecord(page)
+  const sent: ChatActionFrame[] = []
+  await openRuns(page, async frame => {
+    if (frame.type !== 'prompt') return
+    sent.push(frame)
+    const review = sent.length === 2
+    const runId = [stored.id, 'review', 'fix'][sent.length - 1]
+    await pushChatFrame(page, { type: 'event', runId, event: { type: 'run_started', number: sent.length + 2,
+      text: frame.text, repository: frame.repository, reviewOf: review ? stored.id : undefined } })
+    const text = review ? JSON.stringify({ summary: '有两处需核对', findings: [
+      { path: 'app.ts', line: 12, severity: 'error', note: '处理空值' },
+      { path: 'app.ts', line: 20, severity: 'warning', note: '提取常量' },
+    ] }) : '完成校验和测试'
+    await pushChatFrame(page, { type: 'event', runId, event: { type: 'agent_message', text } })
+    await pushChatFrame(page, { type: 'done', runId, runStatus: 'finished', stopReason: 'end_turn' })
+  })
+  await page.getByLabel('任务描述').fill(stored.prompt)
+  await page.getByRole('button', { name: /跟踪本次/ }).click()
+  await page.getByRole('button', { name: '手动输入路径' }).click()
+  await page.getByLabel('Git 仓库相对路径').fill('app')
+  await page.getByRole('button', { name: '开始 Run' }).click()
+  await page.getByRole('button', { name: '仅审查本轮差异' }).click()
+  await expect(page.getByText('有两处需核对')).toBeVisible()
+  expect(sent[1]).toMatchObject({ reviewOf: stored.id, repository: 'app' })
+  const fix = page.getByRole('button', { name: '修复所选问题并复验' })
+  await expect(fix).toBeDisabled()
+  await page.getByRole('checkbox', { name: /处理空值/ }).check()
+  await fix.click()
+  await expect(page).toHaveURL(session + '?run=5')
+  await expect.poll(() => sent[2]?.text).toContain('app.ts:12')
+  expect(sent[2].text).not.toContain('提取常量')
+  expect(sent[2]).not.toHaveProperty('reviewOf')
+})
+
+test('Codex imports a private login, disconnects, and sends only the executor', async ({ page }) => {
+  const sent: ChatActionFrame[] = []
+  const uploads: string[] = []
+  let connected = false
+  await page.route('**/v1/me/codex', async route => {
+    const request = route.request()
+    if (request.method() === 'PUT') {
+      uploads.push(request.postDataJSON().auth)
+      connected = true
+    }
+    if (request.method() === 'DELETE') connected = false
+    await route.fulfill({ json: { connected } })
+  })
+  await openRuns(page, frame => { if (frame.type === 'prompt') sent.push(frame) })
+  const input = page.getByLabel('任务描述')
+  await input.fill('检查说明')
+  await page.getByRole('button', { name: 'Codex', exact: true }).click()
+  const submit = page.getByRole('button', { name: '开始 Run' })
+  await expect(submit).toBeDisabled()
+  const auth = '{"tokens":{"access_token":"private-fixture"}}'
+  await page.getByLabel('粘贴 auth.json 内容').fill(auth)
+  await page.getByRole('button', { name: '导入并加密保存' }).click()
+  await expect(submit).toBeEnabled()
+  page.once('dialog', dialog => dialog.accept())
+  await page.getByRole('button', { name: /断开/ }).click()
+  await expect(submit).toBeDisabled()
+  await page.locator('.codex-account input[type=file]').setInputFiles({
+    name: 'auth.json', mimeType: 'application/json', buffer: Buffer.from(auth),
+  })
+  await page.getByRole('button', { name: '导入并加密保存' }).click()
+  await expect(submit).toBeEnabled()
+  await input.press('Enter')
+  await expect.poll(() => sent[0]).toMatchObject({ text: '检查说明', executor: 'codex' })
+  expect(uploads).toEqual([auth, auth])
+  expect(JSON.stringify(sent)).not.toContain('private-fixture')
+})
+
+test('a dropped stream retries while the login is still valid', async ({ page }) => {
+  await openRuns(page)
+  await page.evaluate(() => window.__rpSseClose?.())
+  await expect(page.locator('.run-connection.open')).toBeAttached({ timeout: 10_000 })
+  await expect(page).toHaveURL(/\/a\/as-seed\/s\/sess-seed/)
+  await expect(page.getByRole('button', { name: '登录', exact: true })).toHaveCount(0)
+})
+
+test('an expired login leaves the session page instead of retrying', async ({ page }) => {
+  await openRuns(page)
+  await page.evaluate(() => window.__rpSseExpire?.())
+  await expect(page).toHaveURL(/\/login/)
+  await expect(page.getByRole('button', { name: '登录', exact: true })).toBeVisible()
+  await expect(page.getByText('连接中断，正在重试')).toHaveCount(0)
 })

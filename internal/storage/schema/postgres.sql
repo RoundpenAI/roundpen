@@ -842,6 +842,12 @@ CREATE TABLE IF NOT EXISTS user_opencode_go (
     api_key TEXT NOT NULL CHECK (api_key LIKE 'enc:v1:%')
 );
 
+-- Only the user's own interactive Codex Runs may access this login.
+CREATE TABLE IF NOT EXISTS user_codex (
+    user_id TEXT PRIMARY KEY REFERENCES users (username) ON DELETE CASCADE,
+    auth TEXT NOT NULL CHECK (auth LIKE 'enc:v1:%')
+);
+
 -- Per-user Google OAuth clients and connector grants (Gmail + Calendar read-only).
 CREATE TABLE IF NOT EXISTS user_google_oauth_clients (
     user_id       TEXT PRIMARY KEY REFERENCES users (username) ON DELETE CASCADE,
@@ -1345,3 +1351,12 @@ CREATE TABLE IF NOT EXISTS skill_metrics_outbox (
 );
 CREATE INDEX IF NOT EXISTS skill_metrics_pending ON skill_metrics_outbox(created_at);
 CREATE INDEX IF NOT EXISTS agent_runs_finished_idx ON agent_runs(finished_at) WHERE finished_at IS NOT NULL;
+
+-- Start expanded collection at upgrade, never from the skill collector's older cursor.
+ALTER TABLE skill_metrics_state ADD COLUMN IF NOT EXISTS product_since_at TIMESTAMPTZ NOT NULL DEFAULT now();
+ALTER TABLE skill_metrics_state ADD COLUMN IF NOT EXISTS product_cursor_at TIMESTAMPTZ NOT NULL DEFAULT now();
+CREATE INDEX IF NOT EXISTS agent_followup_time_idx ON agent_messages(created_at)
+ WHERE role='user' AND meta->>'type'='follow_up';
+CREATE INDEX IF NOT EXISTS assist_ticket_resolved_time_idx ON assist_tickets(resolved_at) WHERE resolved_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS routine_run_start_time_idx ON routine_runs(started_at) WHERE started_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS worker_session_time_idx ON agent_sessions(created_at) WHERE kind='worker';

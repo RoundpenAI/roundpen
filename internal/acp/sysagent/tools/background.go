@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"strconv"
 	"strings"
@@ -223,7 +224,7 @@ func (b *AgentBinder) runBGScript(ctx context.Context, actor Actor, id, script s
 	if err != nil {
 		return nil, err
 	}
-	res, err := b.execRequest(ctx, sbID, bgScript(script, id), WorkspaceRoot, nil, timeout)
+	res, err := b.execRequest(withoutPreview(ctx), sbID, bgScript(script, id), WorkspaceRoot, nil, timeout)
 	if err != nil {
 		return nil, err
 	}
@@ -238,12 +239,49 @@ func (b *AgentBinder) runBGScript(ctx context.Context, actor Actor, id, script s
 }
 
 func (b *AgentBinder) startBackground(ctx context.Context, actor Actor, command, workdir string) (string, error) {
+	id, err := b.launchJob(ctx, actor, command, workdir)
+	if err != nil {
+		return "", err
+	}
+	return bgJSON(map[string]any{
+		"id":     id,
+		"status": "running",
+		"log":    bgJobDirFor(id) + "/log",
+		"note":   "Running in the background. Use BashOutput with this bash_id to read new output and status; KillShell stops it.",
+	}), nil
+}
+
+func bashYield(timeoutSec int) time.Duration {
+	if timeoutSec <= 0 {
+		return defaultBashYield
+	}
+	d := time.Duration(timeoutSec) * time.Second
+	if d < minBashYield {
+		return minBashYield
+	}
+	if d > maxBashYield {
+		return maxBashYield
+	}
+	return d
+}
+
+func withoutPreview(ctx context.Context) context.Context {
+	si := SessionInteractor(ctx)
+	if si == nil || si.Preview == nil {
+		return ctx
+	}
+	clone := *si
+	clone.Preview = nil
+	return WithInteractor(ctx, &clone)
+}
+
+func (b *AgentBinder) launchJob(ctx context.Context, actor Actor, command, workdir string) (string, error) {
 	id := bgNewID()
 	sbID, err := b.ensureID(ctx, actor)
 	if err != nil {
 		return "", err
 	}
-	res, err := b.execRequest(ctx, sbID, bgScript(bgLaunchScript, id), WorkspaceRoot, map[string]string{
+	res, err := b.execRequest(withoutPreview(ctx), sbID, bgScript(bgLaunchScript, id), WorkspaceRoot, map[string]string{
 		"ROUNDPEN_BG_CMD":     b.shellCommand(command),
 		"ROUNDPEN_BG_WORKDIR": b.bgWorkdir(workdir),
 	}, bgLaunchTimeout)
@@ -257,20 +295,117 @@ func (b *AgentBinder) startBackground(ctx context.Context, actor Actor, command,
 		}
 		return "", fmt.Errorf("start background job: %s", msg)
 	}
+	return id, nil
+}
+
+func (b *AgentBinder) pollJob(ctx context.Context, actor Actor, id string) (bgStatus, error) {
+	res, err := b.runBGScript(ctx, actor, id, bgStatusScript, bgStatusTimeout)
+	if err != nil {
+		return bgStatus{}, err
+	}
+	return parseBGStatus(string(res.Stdout))
+}
+
+func (b *AgentBinder) stopJob(ctx context.Context, actor Actor, id string) {
+	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), bgKillTimeout)
+	defer cancel()
+	_, _ = b.runBGScript(stopCtx, actor, id, bgKillScript, bgKillTimeout)
+}
+
+func previewOutput(ctx context.Context, chunk string) {
+	if chunk == "" {
+		return
+	}
+	if si := SessionInteractor(ctx); si != nil && si.Preview != nil {
+		_, _ = io.WriteString(si.Preview, chunk)
+	}
+}
+
+// runYielding starts a command, waits up to yield for it to finish, and
+// otherwise returns a job id while the process keeps running. A mid-turn
+// user message ends the wait immediately.
+func (b *AgentBinder) runYielding(ctx context.Context, actor Actor, command, workdir string, yield time.Duration) (string, error) {
+	id, err := b.launchJob(ctx, actor, command, workdir)
+	if err != nil {
+		return "", err
+	}
+	watch := SteerWatchFrom(ctx)
+	deadline := time.Now().Add(yield)
+	var output strings.Builder
+	for {
+		st, err := b.pollJob(ctx, actor, id)
+		if err != nil {
+			if ctx.Err() != nil {
+				b.stopJob(ctx, actor, id)
+				return "", ctx.Err()
+			}
+			return "", err
+		}
+		if st.output != "" {
+			output.WriteString(st.output)
+			previewOutput(ctx, st.output)
+		}
+		if st.status == "exited" {
+			return finishedJobResult(st, output.String())
+		}
+		if watch.Pending() || !time.Now().Before(deadline) {
+			return runningJobResult(id, output.String()), nil
+		}
+		wait := bashPollInterval
+		if remain := time.Until(deadline); remain < wait {
+			wait = remain
+		}
+		if wait <= 0 {
+			return runningJobResult(id, output.String()), nil
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			b.stopJob(ctx, actor, id)
+			return "", ctx.Err()
+		case <-watch.C():
+			timer.Stop()
+			return runningJobResult(id, output.String()), nil
+		case <-timer.C:
+		}
+	}
+}
+
+func finishedJobResult(st bgStatus, output string) (string, error) {
+	exit := -1
+	if st.exit != nil {
+		exit = *st.exit
+	}
+	payload := map[string]any{
+		"exitCode": exit,
+		"stdout":   commandOutput(output, maxExecOutput),
+		"stderr":   "",
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Sprintf(`{"exitCode":%d}`, exit), nil
+	}
+	if exit != 0 {
+		return string(raw), fmt.Errorf("exit %d", exit)
+	}
+	return string(raw), nil
+}
+
+func runningJobResult(id, output string) string {
 	return bgJSON(map[string]any{
 		"id":     id,
 		"status": "running",
-		"log":    bgJobDirFor(id) + "/log",
-		"note":   "Running in the background. Use BashOutput with this bash_id to read new output and status; KillShell stops it.",
-	}), nil
+		"stdout": commandOutput(output, maxExecOutput),
+		"note":   "Command still running. Use BashOutput with this id to read new output; KillShell stops it. You can reply to the user or do other work meanwhile.",
+	})
 }
 
-// registerBackground adds BashOutput and KillShell for jobs started by Bash
-// with run_in_background.
+// registerBackground adds BashOutput and KillShell for jobs started by Bash.
 func registerBackground(r *Registry, binder *AgentBinder) {
 	r.Register(Tool{
 		Name: "BashOutput",
-		Description: "Read new output and status from a background job started by Bash with run_in_background. " +
+		Description: "Read new output and status from a Bash job that is still running. " +
 			"Each call returns output produced since the previous call, the job status, and the exit code once it has finished.",
 		Parameters: objectSchema(map[string]any{
 			"bash_id": map[string]any{"type": "string", "description": "Job id returned by Bash"},
@@ -325,7 +460,7 @@ func registerBackground(r *Registry, binder *AgentBinder) {
 	})
 	r.Register(Tool{
 		Name: "KillShell",
-		Description: "Stop a background job started by Bash with run_in_background. " +
+		Description: "Stop a Bash job that is still running. " +
 			"Sends SIGTERM to the job, then SIGKILL if it is still running.",
 		Mutating: true,
 		Parameters: objectSchema(map[string]any{

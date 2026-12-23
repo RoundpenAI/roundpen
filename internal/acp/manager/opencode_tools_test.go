@@ -35,7 +35,7 @@ func (s *sampleNAS) OpenHost(_ context.Context, a tools.Actor, file string) (io.
 
 func connectToolServer(t *testing.T, m *Manager, rt *Runtime, job *OpenCodeJob, ask opencode.Ask) *mcp.ClientSession {
 	t.Helper()
-	server, _ := m.toolServer(rt, rt.routine, job, ask, func() {})
+	server, _ := m.toolServer(rt, rt.routine, job, ask, toolScope{provider: "OpenCode"}, func() {})
 	a, b := mcp.NewInMemoryTransports()
 	ss, err := server.Connect(t.Context(), a, nil)
 	if err != nil {
@@ -175,5 +175,17 @@ func TestOpenCodeTerminalLimitClosesSleepingCLI(t *testing.T) {
 	}, Event: func(acpclient.Event) {}})
 	if err != opencode.ErrFreeLimit || ctx.Err() != nil || parent.stopExternal() {
 		t.Fatal("terminal refusal did not close the turn", err)
+	}
+}
+
+func TestCodexCheckoutScope(t *testing.T) {
+	scope := toolScope{provider: "Codex", checkout: "/workspace/repo"}
+	for _, file := range []string{"/workspace/repo2/test", "/workspace/repo/../file", "/workspace/repo/.git/config", "/workspace/repo/.roundpen/log", "/tmp/auth.json"} {
+		if scope.contains(file) {
+			t.Fatal(file)
+		}
+	}
+	if !scope.contains("/workspace/repo/main.go") || (toolScope{}).contains("/workspace/repo/main.go") {
+		t.Fatal("checkout not confined")
 	}
 }

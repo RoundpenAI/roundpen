@@ -48,6 +48,8 @@ func Mount(ctx context.Context, mux *http.ServeMux, id *installid.Identity, root
 }
 func (h *Handler) mount(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/me/skill-metrics", h.record)
+	mux.HandleFunc("GET /v1/me/product-metrics", h.productPreference)
+	mux.HandleFunc("POST /v1/me/product-metrics", h.productVisit)
 	mux.HandleFunc("GET /v1/me/skill-store", h.list)
 	mux.HandleFunc("POST /v1/me/skill-store/{sku}/draft/{skill}", h.draft)
 	mux.HandleFunc("POST /v1/admin/skill-store/{sku}/{action}", auth.RequireAdmin(h.payment))

@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"io"
@@ -86,17 +87,7 @@ func (b *AgentBinder) readHostFile(ctx context.Context, actor Actor, absPath str
 	if fi != nil && fi.IsDir() {
 		return "", fmt.Errorf("%s is a directory — use Glob with path=%q to list it", absPath, absPath)
 	}
-	raw, truncated, err := readCapped(rc)
-	if err != nil {
-		return "", err
-	}
-	if len(raw) == 0 {
-		return "File is empty.", nil
-	}
-	if mime := sniffImageMIME(raw, absPath); mime != "" {
-		return "", fmt.Errorf("%s looks like an image (%s) — use ReadImage with file_path=%q", absPath, mime, absPath)
-	}
-	return formatText(raw, truncated, offset, limit), nil
+	return readPage(rc, absPath, offset, limit)
 }
 
 func (b *AgentBinder) globHost(ctx context.Context, actor Actor, rootAbs, pattern string) (string, error) {
@@ -117,41 +108,66 @@ func (b *AgentBinder) globHost(ctx context.Context, actor Actor, rootAbs, patter
 	return truncateRunes(out, maxExecOutput), nil
 }
 
-// readCapped reads at most maxReadBytes and reports whether the source had more.
-func readCapped(r io.Reader) (raw []byte, truncated bool, err error) {
-	raw, err = io.ReadAll(io.LimitReader(r, maxReadBytes+1))
-	if err != nil {
-		return nil, false, err
+// Limit scanning and response size independently so a later page can reach
+// beyond the first 100 KiB. ReadSlice bounds memory even on minified input.
+func readPage(src io.Reader, name string, offset, limit int) (string, error) {
+	const scanBudget = 64 << 20
+	r := bufio.NewReaderSize(io.LimitReader(src, scanBudget+1), 32<<10)
+	head, _ := r.Peek(512)
+	if mime := sniffImageMIME(head, name); mime != "" {
+		return "", fmt.Errorf("%s looks like an image (%s) — use ReadImage with file_path=%q", name, mime, name)
 	}
-	if len(raw) > maxReadBytes {
-		raw = raw[:maxReadBytes]
-		truncated = true
+	offset = max(offset, 1)
+	var out strings.Builder
+	scanned := 0
+	for line := 1; ; line++ {
+		var part []byte
+		clipped := false
+		for {
+			chunk, err := r.ReadSlice('\n')
+			scanned += len(chunk)
+			if scanned > scanBudget {
+				return "", fmt.Errorf("scan limit reached before line %d; use Grep or a narrower file", line)
+			}
+			if err != nil && err != io.EOF && err != bufio.ErrBufferFull {
+				return "", err
+			}
+			if line >= offset {
+				if len(chunk) > maxReadBytes-len(part) {
+					chunk = chunk[:maxReadBytes-len(part)]
+					clipped = true
+				}
+				part = append(part, chunk...)
+			}
+			if err == io.EOF && len(chunk) == 0 && !clipped && len(part) == 0 {
+				if scanned == 0 {
+					return "File is empty.", nil
+				}
+				if out.Len() == 0 {
+					return fmt.Sprintf("Offset %d is past the end of the file (%d lines).", offset, line-1), nil
+				}
+				return strings.TrimSuffix(out.String(), "\n"), nil
+			}
+			if err != bufio.ErrBufferFull {
+				break
+			}
+		}
+		if line < offset {
+			continue
+		}
+		if out.Len() > 0 && out.Len()+len(part)+12 > maxReadBytes {
+			return fmt.Sprintf("%s[More lines; next offset=%d]", out.String(), line), nil
+		}
+		fmt.Fprintf(&out, "%6d|%s", line, strings.TrimSuffix(strings.ToValidUTF8(string(part), "�"), "\n"))
+		if clipped {
+			out.WriteString(" [long line clipped]")
+		}
+		out.WriteByte('\n')
+		if limit > 0 && line-offset+1 >= limit {
+			if _, err := r.Peek(1); err == nil {
+				fmt.Fprintf(&out, "[More lines; next offset=%d]", line+1)
+			}
+			return strings.TrimSuffix(out.String(), "\n"), nil
+		}
 	}
-	return raw, truncated, nil
-}
-
-// formatText renders file bytes with 1-based line numbers, honoring offset/limit.
-func formatText(raw []byte, truncated bool, offset, limit int) string {
-	lines := strings.Split(string(raw), "\n")
-	// Preserve trailing newline semantics: Split keeps a final empty element when text ends with \n.
-	start := 0
-	if offset > 0 {
-		start = offset - 1
-	}
-	if start >= len(lines) {
-		return fmt.Sprintf("Offset %d is past the end of the file (%d lines).", offset, len(lines))
-	}
-	end := len(lines)
-	if limit > 0 && start+limit < end {
-		end = start + limit
-	}
-	var bld strings.Builder
-	for i := start; i < end; i++ {
-		fmt.Fprintf(&bld, "%6d|%s\n", i+1, lines[i])
-	}
-	out := strings.TrimSuffix(bld.String(), "\n")
-	if truncated {
-		out += "\n\n[File truncated at size limit; use offset/limit to read more.]"
-	}
-	return out
 }

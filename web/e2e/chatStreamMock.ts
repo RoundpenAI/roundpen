@@ -18,6 +18,7 @@ declare global {
   interface Window {
     __rpSsePush?: (json: string) => void
     __rpSseClose?: () => void
+    __rpSseExpire?: () => void
   }
 }
 
@@ -36,6 +37,7 @@ export async function installChatStreamMock(
   await page.addInitScript((frames) => {
     const origFetch = window.fetch.bind(window)
     let controller: ReadableStreamDefaultController<Uint8Array> | null = null
+    let expired = false
     const enc = new TextEncoder()
     window.__rpSsePush = (json: string) => {
       controller?.enqueue(enc.encode(`data: ${json}\n\n`))
@@ -47,9 +49,23 @@ export async function installChatStreamMock(
         /* ignore */
       }
     }
+    window.__rpSseExpire = () => {
+      expired = true
+      try {
+        controller?.close()
+      } catch {
+        /* ignore */
+      }
+    }
     window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url)
       if (url.includes('/v1/agent-sessions/') && url.includes('/events')) {
+        if (expired) {
+          return new Response(JSON.stringify({ error: 'unauthorized' }), {
+            status: 401,
+            headers: { 'content-type': 'application/json' },
+          })
+        }
         const stream = new ReadableStream<Uint8Array>({
           start(c) {
             controller = c

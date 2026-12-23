@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/RoundpenAI/roundpen/internal/acp/opencode"
 	"github.com/RoundpenAI/roundpen/internal/acp/providers"
 	"github.com/RoundpenAI/roundpen/internal/agentsession"
 	"github.com/RoundpenAI/roundpen/internal/api/auth"
@@ -73,6 +74,9 @@ type streamIn struct {
 	// Repository is an optional workspace-relative git repo for Run delivery.
 	Repository string `json:"repository,omitempty"`
 	// RetryOf restarts a previous Run with the same prompt/repo.
+	ReviewOf     string `json:"reviewOf,omitempty"`
+	UseRules     bool   `json:"useRules,omitempty"`
+	RunID        string `json:"runId,omitempty"`
 	RetryOf      string `json:"retryOf,omitempty"`
 	Executor     string `json:"executor,omitempty"`
 	ContinueChat bool   `json:"continueChat,omitempty"`
@@ -232,7 +236,35 @@ func (h *Handler) sessionAction(w http.ResponseWriter, r *http.Request) {
 	defer reply.close()
 
 	switch strings.ToLower(strings.TrimSpace(in.Type)) {
+	case "follow_up":
+		if sess.UserID != user.Username || sess.Kind != "chat" || sess.ProviderID != DefaultAssistantProvider ||
+			in.RunID == "" || strings.TrimSpace(in.Text) == "" || in.Executor != "" || in.Repository != "" || in.RetryOf != "" {
+			httpx.WriteErr(w, http.StatusBadRequest, "无法在此 Run 中继续")
+			return
+		}
+		if err := run.followUp(in.RunID, strings.TrimSpace(in.Text)); err != nil {
+			if errors.Is(err, agentsession.ErrRunBusy) {
+				httpx.WriteErr(w, http.StatusConflict, "任务正在执行或等待审批，请先处理当前任务。回复未发送。")
+			} else {
+				httpx.WriteErr(w, http.StatusConflict, "无法继续此 Run，请刷新后查看任务状态。")
+			}
+			return
+		}
 	case "prompt":
+		if in.ReviewOf != "" || in.UseRules {
+			if h.RunGit == nil || (in.UseRules && in.ReviewOf != "") || sess.UserID != user.Username || sess.Kind != "chat" || sess.ProviderID != DefaultAssistantProvider || in.Repository == "" || in.RetryOf != "" || in.Executor != "" && !opencode.IsSystem(in.Executor) {
+				httpx.WriteErr(w, http.StatusBadRequest, "invalid Run selection")
+				return
+			}
+			if in.Executor != "" {
+				if err := h.OpenCode.ValidateChat(user.Username, in.Executor); err != nil {
+					httpx.WriteErr(w, http.StatusBadRequest, err.Error())
+					return
+				}
+			}
+			run.startUserTurn(in.Text, map[string]any{"type": "user", "executor": in.Executor, "useRules": in.UseRules, "reviewOf": in.ReviewOf}, in.ClientMsgID, in.Repository, "")
+			break
+		}
 		switch {
 		case in.Executor == "":
 			run.prompt(in.Text, in.ClientMsgID, in.Repository, in.RetryOf)
@@ -246,8 +278,15 @@ func (h *Handler) sessionAction(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteErr(w, http.StatusBadRequest, "unknown Run executor")
 			return
 		}
-	case "steer":
-		run.steer(in.Text, in.ClientMsgID)
+	case "steer", "enqueue":
+		if in.RunID == "" && in.Type == "steer" {
+			run.steer(in.Text, in.ClientMsgID)
+			break
+		}
+		if sess.UserID != user.Username || sess.Kind != "chat" || !run.direct(in.RunID, in.Text, in.Type == "enqueue") {
+			httpx.WriteErr(w, http.StatusConflict, "当前任务已结束或无法接收此消息，草稿已保留。")
+			return
+		}
 	case "unqueue":
 		run.unqueue(in.ID, reply)
 	case "command":

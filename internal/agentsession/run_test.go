@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/RoundpenAI/roundpen/internal/storage"
@@ -88,7 +89,7 @@ func TestRunLifecycle(t *testing.T) {
 	}
 	list, err = store.Runs(ctx, name, "/fix", "", retry.ID)
 	check(err)
-	if len(list) != 1 || list[0].Display != "/fix bug" || list[0].Git.Commit != "abc" || list[0].PatchBytes != 5 {
+	if len(list) != 1 || list[0].Display != "/fix bug" || list[0].Git.Commit != "abc" || list[0].PatchBytes != 5 || list[0].ReviewReason != "commandFailed" {
 		t.Fatal(list)
 	}
 	if _, err = store.GetRun(ctx, "another", run.ID); !errors.Is(err, sql.ErrNoRows) {
@@ -110,6 +111,89 @@ func TestRunLifecycle(t *testing.T) {
 	check(err)
 	if len(rows) != 2 || rows[0].RunStatus != "interrupted" || rows[0].RunID != retry.ID {
 		t.Fatal(rows)
+	}
+	// A reply cannot reopen a tracked checkout, a different session or an
+	// external executor, even if the client supplies a valid Run ID.
+	for _, target := range []struct {
+		sess *Session
+		id   string
+	}{{session, run.ID}, {second, old.ID}} {
+		if _, err := store.ContinueRun(ctx, target.sess, target.id, "continue"); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("unexpected continuation: %v", err)
+		}
+	}
+	external, err := store.BeginRun(ctx, second, "external", "", "", map[string]string{"executor": "opencode"})
+	check(err)
+	_, err = store.FinishRun(ctx, external.ID, "finished", GitResult{}, nil)
+	check(err)
+	if _, err := store.ContinueRun(ctx, second, external.ID, "continue"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("external continuation: %v", err)
+	}
+	const executor = "model-system/deepseek/ds/deepseek-flash"
+	pinned, err := store.BeginRun(ctx, second, "model", "", "", map[string]string{"executor": executor})
+	check(err)
+	_, err = store.FinishRun(ctx, pinned.ID, "finished", GitResult{}, nil)
+	check(err)
+	if _, err := store.ContinueRun(ctx, second, pinned.ID, "continue"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("continued with the wrong model", err)
+	}
+	reply, err := store.ContinueRunWithModel(ctx, second, pinned.ID, "continue", executor)
+	check(err)
+	if reply.RunID != pinned.ID || !strings.Contains(string(reply.Meta), executor) {
+		t.Fatal(reply)
+	}
+	_, err = store.FinishRun(ctx, pinned.ID, "finished", GitResult{}, nil)
+	check(err)
+	// Tool identifiers can repeat between turns. A successful follow-up
+	// preserves the earlier failure for audit without failing the new turn.
+	chat, err := store.BeginRun(ctx, session, "question", "", "", nil)
+	check(err)
+	_, err = store.UpsertRunTool(ctx, session.ID, chat.ID, ToolMeta{ToolID: "same", Title: "Bash", Status: "failed"})
+	check(err)
+	_, err = store.FinishRun(ctx, chat.ID, "finished", GitResult{}, nil)
+	check(err)
+	follow, err := store.ContinueRun(ctx, session, chat.ID, "continue")
+	check(err)
+	if follow.RunID != chat.ID || follow.RunNumber != chat.Number || follow.ID == chat.ID {
+		t.Fatalf("invalid follow-up: %+v", follow)
+	}
+	check(store.Approval(ctx, chat.ID, true))
+	if _, err := store.ContinueRun(ctx, session, chat.ID, "continue"); !errors.Is(err, ErrRunBusy) {
+		t.Fatalf("continued through a pending decision: %v", err)
+	}
+	check(store.Approval(ctx, chat.ID, false))
+	_, err = store.UpsertRunTool(ctx, session.ID, chat.ID, ToolMeta{ToolID: "same", Title: "Bash", Status: "completed"})
+	check(err)
+	status, err = store.FinishRun(ctx, chat.ID, "finished", GitResult{}, nil)
+	check(err)
+	rows, err = store.RunMessages(ctx, chat)
+	check(err)
+	if status != "finished" || len(rows) != 4 || rows[1].ID == rows[3].ID {
+		t.Fatalf("turn boundaries lost: %s, %d rows", status, len(rows))
+	}
+	// Each list entry reflects the latest exceptional step, even when a
+	// cancellation and an explicit refusal produce identical tool output.
+	for _, tc := range []struct{ title, output, outcome, option, reason string }{
+		{"Bash", "Permission rejected by user.", "cancelled", "", "approvalCancelled"},
+		{"Bash", "Permission rejected by user.", "selected", "reject", "approvalRejected"},
+		{"AskUserQuestion", "error: user cancelled the question", "cancelled", "", "questionCancelled"},
+		{"Read", "unavailable", "", "", "toolFailed"},
+	} {
+		_, err = store.ContinueRun(ctx, session, chat.ID, "continue")
+		check(err)
+		_, err = store.UpsertRunTool(ctx, session.ID, chat.ID, ToolMeta{ToolID: "same", Title: tc.title, Status: "failed", Output: tc.output})
+		check(err)
+		if tc.outcome != "" {
+			_, err = store.AddRunMessage(ctx, session.ID, chat.ID, RolePermission, "", PermissionMeta{ToolID: "same", Outcome: tc.outcome, OptionID: tc.option})
+			check(err)
+		}
+		_, err = store.FinishRun(ctx, chat.ID, "finished", GitResult{}, nil)
+		check(err)
+		list, err = store.Runs(ctx, name, "question", "review", "")
+		check(err)
+		if len(list) != 1 || list[0].ReviewReason != tc.reason {
+			t.Fatalf("expected %s for %s, got %+v", tc.reason, tc.title, list)
+		}
 	}
 	check(store.Delete(ctx, session.ID))
 	if _, err = store.GetRun(ctx, name, retry.ID); !errors.Is(err, sql.ErrNoRows) {

@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -275,6 +277,125 @@ func TestAgent_SteerDuringFinalTextRestartsTheLoop(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("late steer missing from second request: %#v", got[1])
+	}
+}
+
+// TestAgent_SteerPreemptsSampling: a mid-stream user message must interrupt
+// the current model sample so the next request can include it, without
+// cancelling the turn.
+func TestAgent_SteerPreemptsSampling(t *testing.T) {
+	var mu sync.Mutex
+	var requests [][]map[string]any
+	started := make(chan struct{})
+
+	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var req struct {
+			Messages []map[string]any `json:"messages"`
+		}
+		_ = json.Unmarshal(body, &req)
+		mu.Lock()
+		requests = append(requests, req.Messages)
+		n := len(requests)
+		mu.Unlock()
+		if n == 1 {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fl := w.(http.Flusher)
+			fmt.Fprintf(w, "data: %s\n\n", `{"choices":[{"delta":{"content":"partial"}}]}`)
+			fl.Flush()
+			close(started)
+			<-r.Context().Done()
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{
+				"finish_reason": "stop",
+				"message":       map[string]any{"role": "assistant", "content": "got the new request"},
+			}},
+		})
+	}))
+	defer llm.Close()
+
+	agent := sysagent.New(sysagent.Deps{
+		LLM: sysagent.LLMConfig{
+			BaseURL:    llm.URL,
+			APIKey:     "k",
+			Model:      "m",
+			HTTPClient: llm.Client(),
+		},
+		Tools: tools.NewRegistry(),
+		Actor: tools.Actor{Username: "alice"},
+	})
+
+	c2aR, c2aW := io.Pipe()
+	a2cR, a2cW := io.Pipe()
+	asc := acp.NewAgentSideConnection(agent, a2cW, c2aR)
+	agent.SetAgentConnection(asc)
+	client := &captureClient{}
+	csc := acp.NewClientSideConnection(client, c2aW, a2cR)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	if _, err := csc.Initialize(ctx, acp.InitializeRequest{ProtocolVersion: acp.ProtocolVersionNumber}); err != nil {
+		t.Fatal(err)
+	}
+	sess, err := csc.NewSession(ctx, acp.NewSessionRequest{Cwd: ".", McpServers: []acp.McpServer{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid := string(sess.SessionId)
+
+	promptDone := make(chan error, 1)
+	go func() {
+		_, err := csc.Prompt(ctx, acp.PromptRequest{
+			SessionId: sess.SessionId,
+			Prompt:    []acp.ContentBlock{acp.TextBlock("keep working")},
+		})
+		promptDone <- err
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first sample never started")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if strings.Contains(strings.Join(client.textsSnapshot(), ""), "partial") {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !strings.Contains(strings.Join(client.textsSnapshot(), ""), "partial") {
+		t.Fatal("partial sample never reached the client")
+	}
+	if err := agent.SteerSession(sid, "STEER-PREEMPT"); err != nil {
+		t.Fatalf("steer: %v", err)
+	}
+	if err := <-promptDone; err != nil {
+		t.Fatal(err)
+	}
+
+	mu.Lock()
+	got := requests
+	mu.Unlock()
+	if len(got) != 2 {
+		t.Fatalf("llm requests = %d, want 2", len(got))
+	}
+	foundSteer, foundPartial := false, false
+	for _, m := range got[1] {
+		if m["role"] == "user" && m["content"] == "STEER-PREEMPT" {
+			foundSteer = true
+		}
+		if m["role"] == "assistant" && m["content"] == "partial" {
+			foundPartial = true
+		}
+	}
+	if !foundSteer {
+		t.Fatalf("preempt steer missing from second request: %#v", got[1])
+	}
+	if !foundPartial {
+		t.Fatalf("partial assistant text missing from second request: %#v", got[1])
 	}
 }
 

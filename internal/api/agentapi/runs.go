@@ -21,6 +21,8 @@ func (h *Handler) mountRuns(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/agent-sessions/{id}/repositories", h.cloneRepository)
 	mux.HandleFunc("GET /v1/agent-sessions/{id}/development", h.development)
 	mux.HandleFunc("POST /v1/agent-sessions/{id}/development", h.development)
+	mux.HandleFunc("POST /v1/agent-sessions/{id}/worktrees", h.checkout)
+	mux.HandleFunc("GET /v1/agent-sessions/{id}/repository-files", h.repositoryFiles)
 	mux.HandleFunc("GET /v1/runs", h.listRuns)
 	mux.HandleFunc("GET /v1/runs/{runID}", h.getRun)
 	mux.HandleFunc("PATCH /v1/runs/{runID}/project", h.assignRun)
@@ -89,6 +91,28 @@ func (h *Handler) getRun(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) getPatch(w http.ResponseWriter, r *http.Request) {
 	owner := runOwner(w, r)
 	if owner == "" {
+		return
+	}
+	if r.URL.Query().Get("preview") == "1" {
+		run, err := h.Store.GetRun(r.Context(), owner, r.PathValue("runID"))
+		if err != nil {
+			runError(w, r, err)
+			return
+		}
+		if h.RunGit == nil || run.Repository == "" || run.Git.Before == "" || (run.Status != "running" && run.Status != "approval") {
+			httpx.WriteErr(w, http.StatusConflict, "Git baseline unavailable")
+			return
+		}
+		// Only the final snapshot may be stored or used for delivery.
+		preview := h.RunGit.After(r.Context(), owner, run)
+		if run.Git.Issue != "" {
+			httpx.WriteErr(w, http.StatusConflict, "Git preview unavailable")
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		_, _ = w.Write(preview)
 		return
 	}
 	patch, err := h.Store.Patch(r.Context(), owner, r.PathValue("runID"))
@@ -238,4 +262,42 @@ func (h *Handler) assignRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, run)
+}
+
+func (h *Handler) checkout(w http.ResponseWriter, r *http.Request) {
+	sess, u, ok := h.loadSessionForUser(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Repository string `json:"repository"`
+	}
+	typ, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if sess.UserID != u.Username || sess.ProjectID != "" || sess.Kind != "chat" || typ != "application/json" || json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body) != nil {
+		httpx.WriteErr(w, http.StatusBadRequest, "invalid checkout")
+		return
+	}
+	dest, err := h.RunGit.NewWorktree(r.Context(), u.Username, sess.ID, body.Repository)
+	if err != nil {
+		httpx.WriteErr(w, http.StatusConflict, "cannot create detached worktree")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, map[string]string{"path": dest})
+}
+
+func (h *Handler) repositoryFiles(w http.ResponseWriter, r *http.Request) {
+	sess, u, ok := h.loadSessionForUser(w, r)
+	if !ok {
+		return
+	}
+	if sess.UserID != u.Username {
+		httpx.WriteErr(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	files, err := h.RunGit.Files(r.Context(), u.Username, sess.ID, r.URL.Query().Get("repository"), r.URL.Query().Get("q"))
+	if err != nil {
+		httpx.WriteErr(w, http.StatusConflict, "cannot list repository files")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"files": files})
 }

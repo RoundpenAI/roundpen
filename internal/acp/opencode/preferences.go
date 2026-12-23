@@ -69,7 +69,7 @@ func (a *Accounts) ChatExecutor(ctx context.Context, owner string) (string, erro
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
-	if err != nil || (executor != "" && !Valid(executor) && !IsSystem(executor)) {
+	if err != nil || (executor != "" && executor != CodexID && !Valid(executor) && !IsSystem(executor)) {
 		return "", errors.New("无法读取 OpenCode 对话设置")
 	}
 	return executor, nil
@@ -83,6 +83,11 @@ func (a *Accounts) SaveChatExecutor(ctx context.Context, owner, executor string)
 	}
 	if executor != "" {
 		if err := a.ValidateChat(owner, executor); err != nil {
+			return err
+		}
+	}
+	if executor == CodexID {
+		if _, _, err := a.loadCodex(ctx, owner); err != nil {
 			return err
 		}
 	}

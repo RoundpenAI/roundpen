@@ -552,6 +552,7 @@ func (s *Service) Exec(ctx context.Context, id string, req ExecRequest) (*ExecRe
 		return nil, fmt.Errorf("sandbox %s is %s", id, sb.Status)
 	}
 	res, err := s.backend.Exec(ctx, id, backend.ExecOpts{
+		Preview: req.Preview,
 		Cmd:     req.Cmd,
 		WorkDir: req.WorkDir,
 		Env:     withGuestHomeEnv(req.Env, hasHomeMount(sb.Metadata)),

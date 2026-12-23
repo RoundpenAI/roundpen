@@ -4,7 +4,8 @@ import { IconBranch, IconChevronRight, IconHistory, IconRefresh, IconSearch } fr
 import { Spin } from '@douyinfe/semi-ui-19'
 import { runsApi, type RunResult, type StoredRun } from '../api'
 import { RunDetail } from '../components/RunDetail'
-import { RunStatus, RunTime } from '../components/RunHome'
+import { useStoredApproval } from '../lib/useStoredApproval'
+import { RunRow, RunTime } from '../components/RunHome'
 import { useT } from '../i18n'
 import { collectRuns } from '../lib/runs'
 
@@ -15,6 +16,7 @@ function RecordView({ id, back }: { id: string; back: string }) {
   const [result, setResult] = useState<RunResult>()
   const [error, setError] = useState('')
   const [version, refresh] = useState(0)
+  const approval = useStoredApproval(() => refresh(v => v + 1))
   useEffect(() => {
     const controller = new AbortController()
     let timer: number
@@ -34,7 +36,10 @@ function RecordView({ id, back }: { id: string; back: string }) {
   }, [id, version])
 
   const run = result && collectRuns(result.messages)[0]
-  if (run && !error) return <RunDetail run={run} back={back} stored={result?.run} latest={false} />
+  if (run && result && !error) return <>
+    <RunDetail run={run} back={back} stored={result.run} latest={false} reviewApproval={() => approval.review(result.run)} />
+    {approval.dialog}
+  </>
   return <>
     <Link to={back} className="rp-link">{t('run.history')}</Link>
     {error || result ? <p role="alert">{error || t('run.missing')}
@@ -53,16 +58,24 @@ function History() {
   const [data, setData] = useState<{ runs: StoredRun[]; next: string }>()
   const [error, setError] = useState('')
   const [version, refresh] = useState(0)
+  const approval = useStoredApproval(() => refresh(v => v + 1))
   useEffect(() => {
     const controller = new AbortController()
-    const timer = window.setTimeout(async () => {
+    let timer: number
+    const load = async () => {
       try {
         const page = await runsApi.list(q, status, before, controller.signal, project)
-        if (!controller.signal.aborted) { setData(page); setError('') }
+        if (controller.signal.aborted) return
+        setData(page)
+        setError('')
+        if (page.runs.some(r => r.status === 'running' || r.status === 'approval') || status === 'approval') {
+          timer = window.setTimeout(load, 5000)
+        }
       } catch (err) {
         if (!controller.signal.aborted) setError(String(err))
       }
-    }, 180)
+    }
+    timer = window.setTimeout(load, 180)
     return () => { clearTimeout(timer); controller.abort() }
   }, [q, status, before, version, project])
 
@@ -74,6 +87,7 @@ function History() {
     setParams({ ...(project && {project}), ...(q && { q }), ...(status && { status }), ...(before && { before }) }, { replace: true })
   }
   return <>
+    {approval.dialog}
     <header className="history-heading">
       <div><h1>{t('run.history')}</h1><p>{t('run.archiveHint')}</p></div>
       <button className="rp-link" onClick={() => refresh(v => v + 1)}><IconRefresh />{t('run.retry')}</button>
@@ -99,8 +113,7 @@ function History() {
       </div> :
       <div className="run-list history-list">
         {data.runs.map(r => (
-          <Link key={r.id} to={`/runs/${r.id}?${params}`} className="run-row">
-            <RunStatus state={r.status} />
+          <RunRow key={r.id} to={`/runs/${r.id}?${params}`} state={r.status} reason={r.reviewReason} review={() => approval.review(r)}>
             <span className="rp-truncate">{(r.display || r.prompt).split('\n')[0]}
               <small className="rp-truncate">{r.assistantName || t('nav.agents')} · #{r.number}
                 {r.projectName && <> · {r.projectName}</>}
@@ -108,8 +121,8 @@ function History() {
               </small>
             </span>
             <span className="run-counts">{r.git.commit ? r.git.commit.slice(0, 8) : r.patchBytes ? 'Git Diff' : ''}</span>
-            <RunTime iso={r.startedAt} /><IconChevronRight />
-          </Link>
+            <RunTime iso={r.startedAt} />
+          </RunRow>
         ))}
       </div>}
     <div className="history-pages">

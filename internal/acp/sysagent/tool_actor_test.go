@@ -39,8 +39,10 @@ func (s *slotStub) EnsureAgent(ctx context.Context, userID string) (*sandbox.San
 }
 
 type execStub struct {
-	cmd []string
-	mu  sync.Mutex
+	cmd       []string
+	env       map[string]string
+	launchEnv map[string]string
+	mu        sync.Mutex
 }
 
 func (e *execStub) Exec(ctx context.Context, id string, req sandbox.ExecRequest) (*sandbox.ExecResult, error) {
@@ -49,7 +51,18 @@ func (e *execStub) Exec(ctx context.Context, id string, req sandbox.ExecRequest)
 	}
 	e.mu.Lock()
 	e.cmd = append([]string(nil), req.Cmd...)
+	e.env = req.Env
+	if req.Env["ROUNDPEN_BG_CMD"] != "" {
+		e.launchEnv = req.Env
+	}
 	e.mu.Unlock()
+	script := ""
+	if len(req.Cmd) >= 3 {
+		script = req.Cmd[2]
+	}
+	if strings.Contains(script, "OFFSET") {
+		return &sandbox.ExecResult{ExitCode: 0, Stdout: []byte("STATUS exited\nEXIT 0\nSIZE 8\nOFFSET 0\n---\ntotal 0\n")}, nil
+	}
 	return &sandbox.ExecResult{ExitCode: 0, Stdout: []byte("total 0\n")}, nil
 }
 
@@ -152,10 +165,10 @@ func TestAgent_ToolCallsCarryActor(t *testing.T) {
 		t.Fatalf("actor = %#v, want %#v", actor, want)
 	}
 	ex.mu.Lock()
-	cmd := ex.cmd
+	cmd, env := ex.cmd, ex.launchEnv
 	ex.mu.Unlock()
-	if len(cmd) != 3 || cmd[2] != "ls -la /workspace" {
-		t.Fatalf("exec cmd = %q", cmd)
+	if env["ROUNDPEN_BG_CMD"] != "ls -la /workspace" {
+		t.Fatalf("exec cmd = %q env=%v", cmd, env)
 	}
 	if strings.Contains(sawToolResult, "unauthorized") {
 		t.Fatalf("tool result leaked unauthorized: %s", sawToolResult)

@@ -1,4 +1,4 @@
-import { api, apiErrorMessage, apiUrl, ApiError } from './client'
+import { api, apiErrorMessage, apiUrl, ApiError, noteIfUnauthorized } from './client'
 
 export type AgentProvider = {
   id: string
@@ -10,6 +10,7 @@ export type AgentProvider = {
 }
 
 export type AgentSession = {
+  kind?: 'chat' | 'routine' | 'worker'
   defaultExecutor?: string
   openCodeServices?: OpenCodeService[]
   projectId?: string
@@ -25,6 +26,10 @@ export type AgentSession = {
 }
 
 export type AgentMessageMeta = {
+  reviewOf?: string
+  useRules?: boolean
+  changes?: { path: string; line?: number; before?: string; after?: string }[]
+  steps?: { content: string; status: string }[]
   executor?: string
   type?: string
   toolId?: string
@@ -56,7 +61,7 @@ export type AgentMessage = {
   content: string
   meta?: AgentMessageMeta | null
   createdAt: string
-  /** Persistent Run linkage (user prompt id == run id). */
+  /** Only the initial user prompt shares the Run ID. Follow-ups have their own message IDs. */
   runId?: string
   runNumber?: number
   runStatus?: import('./runs').StoredRunStatus
@@ -84,7 +89,8 @@ export type AgentBrowserStatus = {
 export type OpenCodeService = {
   executor: string
   name: string
-  vendor: 'opencode' | 'opencode-go'
+  vendor: string
+  label?: string
   model: string
   effective?: boolean
 }
@@ -98,6 +104,10 @@ export type OpenCodeAccount = {
 }
 
 export const agents = {
+  codex: (method: 'GET' | 'PUT' | 'DELETE', auth?: string, signal?: AbortSignal) =>
+    api<{ connected: boolean }>('/v1/me/codex', {
+      method, signal, body: method === 'PUT' ? JSON.stringify({ auth }) : undefined,
+    }),
   openCodeChat: (executor?: string, signal?: AbortSignal) =>
     api<{ executor: string; services?: OpenCodeService[] | null }>('/v1/me/opencode-chat', {
       method: executor === undefined ? 'GET' : 'PUT', signal,
@@ -169,12 +179,11 @@ export const agents = {
       body: JSON.stringify({ enabled }),
     }),
   browserScreenshotBlob: async (id: string): Promise<Blob> => {
-    const res = await fetch(
-      apiUrl(`/v1/agent-sessions/${id}/browser/screenshot?t=${Date.now()}`),
-      {
-        credentials: 'include',
-      },
-    )
+    const shotPath = `/v1/agent-sessions/${id}/browser/screenshot?t=${Date.now()}`
+    const res = await fetch(apiUrl(shotPath), {
+      credentials: 'include',
+    })
+    noteIfUnauthorized(shotPath, res)
     if (!res.ok) {
       let message = res.statusText
       try {

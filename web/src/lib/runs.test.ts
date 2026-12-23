@@ -104,3 +104,90 @@ test('missing or failed answers preserve the failure signal without showing plac
   assert.equal(failed.reply, undefined)
   assert.deepEqual(failed.updates, ['partial'])
 })
+
+test('replying to an older Run keeps its prompt, previous answer and audit trail under one number', () => {
+  const rows: AgentMessage[] = [
+    { ...row('user', undefined, 'original'), id: 'r2', runId: 'r2', runNumber: 2, runStatus: 'review' },
+    row('permission', { outcome: 'cancelled' }),
+    row('tool', { title: 'Bash', status: 'failed' }),
+    row('assistant', { stopReason: 'end_turn' }, 'earlier answer'),
+    { ...row('user', undefined, 'other'), id: 'r3', runId: 'r3', runNumber: 3, runStatus: 'finished' },
+    row('assistant', { stopReason: 'end_turn' }, 'other answer'),
+    { ...row('user', { type: 'follow_up' }, '继续'), id: 'u4', runId: 'r2', runNumber: 2, runStatus: 'running' },
+  ]
+  const [other, resumed] = collectRuns(rows, 'approval')
+  assert.equal(other.number, 3)
+  assert.equal(other.reply, 'other answer')
+  assert.equal(resumed.request.content, 'original')
+  assert.equal(resumed.followUps[0].request.content, '继续')
+  assert.equal(resumed.followUps[0].priorReply, 'earlier answer')
+  assert.equal(resumed.reply, undefined)
+  assert.equal(resumed.state, 'approval')
+  assert.equal(resumed.decisions.length, 1)
+  rows[6].runStatus = 'finished'
+  rows.push(row('assistant', { stopReason: 'end_turn' }, 'done'), row('user'))
+  const saved = collectRuns(rows)
+  assert.deepEqual(saved.map(r => r.number), [3, 2, 4])
+  assert.equal(saved[1].state, 'finished')
+  assert.equal(saved[1].reply, 'done')
+  assert.equal(saved[1].failures, 1)
+})
+
+test('cancelled questions and approvals point to the corresponding decision, even when a tool was recorded first', () => {
+  const question = row('tool', { title: 'AskUserQuestion', toolId: 'q', status: 'failed', output: 'error: user cancelled the question' })
+  const [asked] = collectRuns([row('user'), question,
+    { ...row('permission', { outcome: 'cancelled', requestId: 'ask-123' }), id: 'answer' }, row('assistant')])
+  assert.deepEqual(asked.issue, { reason: 'questionCancelled', target: 'answer', step: 'tool' })
+
+  const bash = row('tool', { title: 'Bash', toolId: 'b', status: 'failed', output: 'Permission rejected by user.' })
+  const cancelled = { ...row('permission', { outcome: 'cancelled', toolId: 'b' }), id: 'cancelled' }
+  const denied = { ...row('permission', { outcome: 'selected', toolId: 'c', optionId: 'reject' }), id: 'denied' }
+  const [run] = collectRuns([row('user'), bash, cancelled, denied, row('assistant')])
+  assert.deepEqual(run.issue, { reason: 'approvalCancelled', target: 'cancelled', step: 'tool' })
+  const [rejected] = collectRuns([row('user'), { ...bash, meta: { ...bash.meta, toolId: 'c' } }, cancelled, denied, row('assistant')])
+  assert.deepEqual(rejected.issue, { reason: 'approvalRejected', target: 'denied', step: 'tool' })
+})
+
+test('only the latest turn determines the reason, even when it repeats a tool id', () => {
+  const original = { ...row('user'), runId: 'r2', runStatus: 'review' as const }
+  const bash = row('tool', { title: 'Bash', toolId: 'b', status: 'failed' })
+  const previous = [original, bash, row('permission', { outcome: 'cancelled', toolId: 'b' }), row('assistant')]
+  const next = { ...original, id: 'new', meta: { type: 'follow_up' } }
+  const [run] = collectRuns([...previous, next, { ...bash, id: 'last' }, row('assistant')])
+  assert.deepEqual(run.issue, { reason: 'commandFailed', target: 'last', step: 'last' })
+  assert.equal(collectRuns([...previous, next, row('assistant')])[0].issue?.reason, 'answerIncomplete')
+  assert.equal(collectRuns([...previous, { ...next, runStatus: 'finished' }, row('assistant')])[0].issue, undefined)
+  assert.equal(collectRuns([...previous, next, row('tool', { status: 'pending' })])[0].issue?.reason, 'toolIncomplete')
+})
+
+test('steering, plan events and patch results stay inside one Run', () => {
+  const runs = collectRuns([
+    { ...row('user'), runId: 'a' },
+    row('event', { type: 'plan', steps: [{ content: 'scan', status: 'completed' }] }),
+    { ...row('user', { type: 'steer' }, 'skip docs'), runId: 'a' },
+    row('tool', { title: 'ApplyPatch', status: 'completed', input: { edits: [
+      { file_path: '/workspace/demo/a', old_string: 'before', new_string: 'after' },
+      { file_path: '/workspace/demo/b', new_string: 'created', create: true },
+    ] } }),
+    row('tool', { title: 'external', status: 'completed', changes: [{ path: '/workspace/demo/c', after: 'c' }] }),
+    row('assistant'),
+  ])
+  assert.equal(runs.length, 1)
+  assert.deepEqual(runs[0].steers, ['skip docs'])
+  assert.equal(runs[0].plan[0].content, 'scan')
+  assert.deepEqual([...runs[0].files.keys()], ['demo/a', 'demo/b', 'demo/c'])
+})
+
+test('only identical reruns recover failed commands, edits mark earlier checks stale', () => {
+  const cmd = (workdir: string, exitCode: number) => row('tool', {
+    title: 'Bash', status: 'completed', input: { workdir, command: 'go test ./...' }, output: { exitCode },
+  })
+  const start = [row('user'), cmd('a', 1)]
+  assert.equal(collectRuns([...start, cmd('b', 0), row('assistant')])[0].state, 'review')
+  const [run] = collectRuns([...start, cmd('a', 0), row('tool', {
+    title: 'Edit', status: 'completed', input: { file_path: 'a/x' },
+  }), row('assistant')])
+  assert.equal(run.commands[0].recovered, true)
+  assert.equal(run.commands[1].stale, true)
+  assert.equal(run.failures, 0)
+})

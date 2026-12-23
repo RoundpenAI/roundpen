@@ -579,6 +579,53 @@ func TestRunnerWaitsForPermissionWhenPushSubscribed(t *testing.T) {
 	}
 }
 
+func TestRunApprovalSurvivesLeavingSession(t *testing.T) {
+	r, _, _, _ := permTicketRunner(t, nil)
+	r.mode = automode.ModeEdit
+	r.clients = make(map[*streamClient]struct{})
+	run, err := r.beginTrackedRun(t.Context(), "test approval", "", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := newStreamClient(8)
+	r.subscribe(client)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	done := make(chan acp.RequestPermissionResponse, 1)
+	go func() {
+		resp, _ := r.waitPermission(ctx, permRequest("Bash", sysagentOptions(), nil), false)
+		done <- resp
+	}()
+	select {
+	case <-ctx.Done():
+		t.Fatal("missing approval")
+	case msg := <-client.ch:
+		if msg.(streamOut).Type != "permission_request" {
+			t.Fatalf("unexpected event: %#v", msg)
+		}
+	}
+	r.unsubscribe(client)
+	select {
+	case <-done:
+		t.Fatal("leaving the session cancelled the approval")
+	case <-time.After(650 * time.Millisecond):
+	}
+	r.subscribe(newStreamClient(8))
+	pending := r.snapshot().Perm
+	if pending == nil || pending.RunID != run.ID || pending.TicketID == "" {
+		t.Fatalf("missing approval on reconnect: %+v", pending)
+	}
+	r.answerPermission(pending.RequestID, "allow")
+	select {
+	case resp := <-done:
+		if resp.Outcome.Selected == nil || resp.Outcome.Selected.OptionId != "allow" {
+			t.Fatalf("wrong approval: %+v", resp.Outcome)
+		}
+	case <-ctx.Done():
+		t.Fatal("approval did not resume the Run")
+	}
+}
+
 func TestRunnerNoClientCancelClosesTicket(t *testing.T) {
 	eval := &stubEvaluator{verdict: automode.Verdict{Decision: automode.Allow}}
 	r, _, tickets, assistantID := permTicketRunner(t, eval)

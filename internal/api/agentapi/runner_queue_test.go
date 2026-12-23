@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -45,7 +47,7 @@ func queueTestRunner(t *testing.T, llmURL string) (*runner, *agentsession.Store)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sys := manager.SysDeps{}
+	sys := manager.SysDeps{History: store}
 	if llmURL != "" {
 		sys.LLM = func(string) sysagent.LLMConfig {
 			return sysagent.LLMConfig{BaseURL: llmURL + "/llmgw/openai", APIKey: "k", Model: "m"}
@@ -273,4 +275,190 @@ func TestOpenCodeHistoryPersistsOnlyOptedInDialogue(t *testing.T) {
 		t.Fatal("OpenCode turns in system assistant history")
 	}
 	r.finishTrackedRun(ctx, "finished", "end_turn")
+}
+
+func TestFollowUpReusesSelectedRun(t *testing.T) {
+	llm := queueLLM(t)
+	r, store := queueTestRunner(t, llm.URL)
+	r.rt.SetEventHandler(r.onEvent)
+	ctx := t.Context()
+	first, err := r.beginTrackedRun(ctx, "original", "", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.persist(agentsession.RoleAssistant, "earlier answer", nil)
+	r.finishTrackedRun(ctx, "review", "end_turn")
+	other, err := r.beginTrackedRun(ctx, "unrelated", "", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.markRunApproval(true)
+	if err := r.followUp(first.ID, "continue"); err == nil || len(r.pendingSnapshot()) != 0 {
+		t.Fatal("queued a follow-up during approval")
+	}
+	r.finishTrackedRun(ctx, "finished", "end_turn")
+	if err := r.followUp(first.ID, "continue"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "follow-up to finish", func() bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return !r.busy
+	})
+	runs, err := store.Runs(ctx, r.session.UserID, "", "", "")
+	if err != nil || len(runs) != 2 || runs[0].ID != other.ID || runs[1].ID != first.ID || runs[1].Status != "finished" {
+		t.Fatalf("unexpected runs: %+v, %v", runs, err)
+	}
+	rows, err := store.RunMessages(ctx, first)
+	if err != nil || len(rows) != 4 || rows[0].Content != "original" || rows[1].Content != "earlier answer" ||
+		rows[2].RunID != first.ID || rows[2].RunNumber != first.Number || rows[2].Content != "continue" || rows[3].Content != "ok" {
+		dump, _ := json.Marshal(rows)
+		t.Fatalf("unexpected transcript: %s, %v", dump, err)
+	}
+	history, err := store.ListModelMessages(ctx, r.session.ID, 20)
+	if err != nil || len(history) != 4 || history[0].Content != "original" || history[2].Content != "continue" {
+		t.Fatalf("unexpected history: %+v, %v", history, err)
+	}
+	r.persist(agentsession.RoleEvent, "clear", map[string]string{"type": "clear"})
+	if err := r.followUp(first.ID, "continue"); err == nil {
+		t.Fatal("reopened a Run across a context reset")
+	}
+}
+
+func TestCodingRunLifecycle(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		var input struct {
+			Tools    []any
+			Messages []struct{ Role, Content string }
+		}
+		if err := json.NewDecoder(req.Body).Decode(&input); err != nil || len(input.Tools) != 0 || len(input.Messages) != 2 || input.Messages[0].Role != "system" || !strings.Contains(input.Messages[1].Content, "+saved") {
+			t.Errorf("unexpected review input %+v (%v)", input, err)
+		}
+		fmt.Fprint(w, `{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"ok"}}]}`)
+	}))
+	defer srv.Close()
+	r, store := queueTestRunner(t, srv.URL)
+	ctx := r.ctx
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	owner := r.session.UserID
+	other, err := store.Create(ctx, owner, "other", "sysadmin", "", "")
+	check(err)
+	repo := "worktrees/rp-" + strings.Repeat("a", 32)
+	run, err := store.BeginRun(ctx, r.session, "fix", repo, "", map[string]any{"type": "user", "useRules": true})
+	check(err)
+	r.setActiveRun(run)
+	setBusy(r, true)
+	if !run.UseRules || r.direct("other", "stale", true) || r.direct("other", "wrong", false) || !r.direct(run.ID, "next", true) {
+		t.Fatal("unexpected routing")
+	}
+	if p := r.pendingSnapshot(); len(p) != 1 || p[0].Repository != repo || p[0].Meta.(map[string]any)["useRules"] != nil {
+		t.Fatalf("bad queue %+v", p)
+	}
+	for _, candidate := range []string{repo, "", "main", "worktrees/rp-any"} {
+		if _, err = store.BeginRun(ctx, other, "same", candidate, "", nil); err != agentsession.ErrRunBusy {
+			t.Fatal(candidate, err)
+		}
+	}
+	two, err := store.BeginRun(ctx, other, "other", "worktrees/rp-"+strings.Repeat("b", 32), "", nil)
+	check(err)
+	for i, code := range []int{1, 0} {
+		_, err := store.UpsertRunTool(ctx, r.session.ID, run.ID, agentsession.ToolMeta{ToolID: fmt.Sprint(i), Title: "Bash", Status: "completed", Input: map[string]string{"command": "go test ./...", "workdir": repo}, Output: map[string]int{"exitCode": code}})
+		check(err)
+	}
+	status, err := store.FinishRun(ctx, run.ID, "finished", agentsession.GitResult{Base: "base"}, []byte("+saved"))
+	check(err)
+	if status != "finished" {
+		t.Fatal(status)
+	}
+	if _, err = r.reviewPrompt(ctx, run.ID, "wrong", "review"); err == nil {
+		t.Fatal("cross-checkout review")
+	}
+	prompt, err := r.reviewPrompt(ctx, run.ID, repo, "review")
+	check(err)
+	_, err = r.acp.PromptReview(ctx, r.session.ID, prompt, "")
+	check(err)
+	_, err = store.FinishRun(ctx, two.ID, "finished", agentsession.GitResult{}, nil)
+	check(err)
+}
+
+func TestDirectedInstructionSurvivesReloadOnce(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		var body struct {
+			Messages []struct{ Role, Content string }
+		}
+		if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		switch requests.Add(1) {
+		case 1:
+			close(started)
+			select {
+			case <-release:
+			case <-req.Context().Done():
+				return
+			}
+		case 2:
+			seen := 0
+			for _, m := range body.Messages {
+				if m.Role == "user" && m.Content == "preserve API" {
+					seen++
+				}
+			}
+			if seen != 1 {
+				t.Errorf("steering delivered %d times", seen)
+			}
+		}
+		fmt.Fprint(w, `{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"ok"}}]}`)
+	}))
+	defer srv.Close()
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	r, _ := queueTestRunner(t, srv.URL)
+	r.prompt("implement fix", "", "", "")
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no model request")
+	}
+	id := r.activeRunID()
+	if !r.direct(id, "preserve API", false) {
+		t.Fatal("rejected active steer")
+	}
+	unblock()
+	waitFor(t, "directed turn", func() bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return !r.busy
+	})
+	var users, steers int
+	for _, m := range r.testRows(t) {
+		if m.Role != agentsession.RoleUser {
+			continue
+		}
+		if m.RunID != id {
+			t.Fatal("split Run")
+		}
+		var meta struct{ Type string }
+		if err := json.Unmarshal(m.Meta, &meta); err != nil {
+			t.Fatal(err)
+		}
+		if meta.Type == "steer" {
+			steers++
+		} else {
+			users++
+		}
+	}
+	if users != 1 || steers != 1 || requests.Load() != 2 {
+		t.Fatalf("user %d steers %d model calls %d", users, steers, requests.Load())
+	}
+	if r.direct(id, "too late", false) || len(r.pendingSnapshot()) != 0 {
+		t.Fatal("late injection became a new Run")
+	}
 }

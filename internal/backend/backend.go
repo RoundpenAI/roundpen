@@ -26,6 +26,8 @@ type CreateOpts struct {
 
 // ExecOpts configures a command run inside the engine sandbox.
 type ExecOpts struct {
+	// Preview receives ordered Docker stdout and stderr chunks during a foreground Run.
+	Preview io.Writer `json:"-"`
 	Cmd     []string
 	WorkDir string
 	Env     map[string]string

@@ -21,7 +21,7 @@ func RegisterExploreFiles(r *Registry, binder *AgentBinder) {
 			"directory the assistant is granted (absolute path, e.g. /vol1/share/notes.md — use Glob to list one). " +
 			"For photos/images use ReadImage instead. Paths outside granted directories are refused; the user can grant access when asked.",
 		Parameters: objectSchema(map[string]any{
-			"file_path": map[string]any{"type": "string", "description": "Absolute path under /workspace or a granted host directory, or a path relative to the session cwd"},
+			"file_path": map[string]any{"type": "string", "description": "Absolute path under /workspace or a granted host directory, or a path relative to the selected repository or session cwd"},
 			"offset":    map[string]any{"type": "integer", "description": "1-based start line (optional)"},
 			"limit":     map[string]any{"type": "integer", "description": "Max number of lines to return (optional)"},
 		}, "file_path"),
@@ -45,12 +45,14 @@ func RegisterFiles(r *Registry, binder *AgentBinder) {
 		return
 	}
 	RegisterExploreFiles(r, binder)
+	registerPatch(r, binder)
 	r.Register(Tool{
-		Name:        "Write",
-		Description: "Create or overwrite a text file in the Agent workspace (/workspace).",
-		Mutating:    true,
+		Name:          "Write",
+		ApprovalGuard: binder.fileGuard,
+		Description:   "Create or overwrite a text file in the Agent workspace (/workspace).",
+		Mutating:      true,
 		Parameters: objectSchema(map[string]any{
-			"file_path": map[string]any{"type": "string", "description": "Absolute path under /workspace, or relative to the session cwd"},
+			"file_path": map[string]any{"type": "string", "description": "Absolute path under /workspace, or relative to the selected repository or session cwd"},
 			"content":   map[string]any{"type": "string", "description": "Full file contents"},
 		}, "file_path", "content"),
 		Call: func(ctx context.Context, actor Actor, args json.RawMessage) (string, error) {
@@ -65,11 +67,12 @@ func RegisterFiles(r *Registry, binder *AgentBinder) {
 		},
 	})
 	r.Register(Tool{
-		Name:        "Edit",
-		Description: "Make an exact string replacement in a file in the Agent workspace. old_string must match uniquely unless replace_all is true.",
-		Mutating:    true,
+		Name:          "Edit",
+		ApprovalGuard: binder.fileGuard,
+		Description:   "Make an exact string replacement in a file in the Agent workspace. old_string must match uniquely unless replace_all is true.",
+		Mutating:      true,
 		Parameters: objectSchema(map[string]any{
-			"file_path":   map[string]any{"type": "string", "description": "Absolute path under /workspace, or relative to the session cwd"},
+			"file_path":   map[string]any{"type": "string", "description": "Absolute path under /workspace, or relative to the selected repository or session cwd"},
 			"old_string":  map[string]any{"type": "string", "description": "Exact text to find"},
 			"new_string":  map[string]any{"type": "string", "description": "Replacement text"},
 			"replace_all": map[string]any{"type": "boolean", "description": "Replace every occurrence (default false)"},
@@ -111,17 +114,7 @@ func (b *AgentBinder) readFile(ctx context.Context, actor Actor, filePath string
 		return "", fmt.Errorf("read file: %w", err)
 	}
 	defer rc.Close()
-	raw, truncated, err := readCapped(rc)
-	if err != nil {
-		return "", err
-	}
-	if len(raw) == 0 {
-		return "File is empty.", nil
-	}
-	if mime := sniffImageMIME(raw, filePath); mime != "" {
-		return "", fmt.Errorf("%s looks like an image (%s) — use ReadImage with file_path=%q", filePath, mime, filePath)
-	}
-	return formatText(raw, truncated, offset, limit), nil
+	return readPage(rc, filePath, offset, limit)
 }
 
 func (b *AgentBinder) writeFile(ctx context.Context, actor Actor, filePath, content string) (string, error) {
@@ -162,6 +155,9 @@ func (b *AgentBinder) editFile(ctx context.Context, actor Actor, filePath, oldSt
 	_ = rc.Close()
 	if err != nil {
 		return "", err
+	}
+	if oldString == "" {
+		return "", fmt.Errorf("old_string must not be empty")
 	}
 	content := string(raw)
 	n := strings.Count(content, oldString)

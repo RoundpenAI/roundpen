@@ -24,8 +24,10 @@ import {
   type AssistantCapabilities,
   type ImChannels,
 } from '../api'
+import { useT } from '../i18n'
 import { isFnOSApp } from '../api/client'
 import { workspaceRoot } from '../api/environments'
+import { localizePermissionTitle } from '../lib/localizePermission'
 import { useAssistantLayout } from '../components/AssistantLayout'
 import { ImChannelsSection } from '../components/assistant/ImChannelsSection'
 import { Loading } from '../components/Loading'
@@ -46,6 +48,7 @@ const sectionGap: CSSProperties = {
 }
 
 export function AssistantDetailPage() {
+  const translate = useT()
   const { assistantId = '' } = useParams()
   const navigate = useNavigate()
   const { refresh } = useAssistantLayout()
@@ -413,7 +416,7 @@ export function AssistantDetailPage() {
                   <Typography.Text strong>待处理协助单</Typography.Text>
                   {tickets.map((t) => (
                     <div key={t.id}>
-                      <Typography.Text>{t.title}</Typography.Text>
+                      <Typography.Text>{localizePermissionTitle(t.title, translate)}</Typography.Text>
                       <Typography.Text
                         type="tertiary"
                         size="small"

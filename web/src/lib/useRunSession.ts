@@ -2,7 +2,10 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import {
   agents,
   assistantsApi,
+  auth,
+  noteIfStreamUnauthorized,
   type AgentMessage,
+  type AgentMessageMeta,
   type AgentSession,
   type StoredRunStatus,
   ApiError,
@@ -28,8 +31,10 @@ import {
   type ChatStreamHandle,
 } from '../lib/sessionStreamConnect'
 import { readPermMode } from '../pages/chat/sessionChatHelpers'
+import { responseLooksUnauthorized } from './sessionAuth'
 
 type PermReq = {
+  runId?: string
   title: string
   options: { optionId: string; name: string; kind?: string }[]
   ticketId: string
@@ -49,11 +54,11 @@ function isStreamingMessage(m: AgentMessage): boolean {
   return m.meta?.status === 'in_progress' || m.meta?.status === 'pending'
 }
 
-type RunOptions = { executor?: string; continueChat?: boolean; repository?: string; retryOf?: string }
+type RunOptions = { reviewOf?: string; useRules?: boolean; executor?: string; continueChat?: boolean; repository?: string; retryOf?: string }
 
 function finishTurn(prev: AgentMessage[], stopReason: string, status?: StoredRunStatus): AgentMessage[] {
   const last = prev.at(-1)
-  const start = prev.findLastIndex(m => m.role === 'user')
+  const start = prev.findLastIndex(m => m.role === 'user' && m.meta?.type !== 'steer')
   if (!last || start < 0) return prev
   if (status) prev = prev.with(start, { ...prev[start], runStatus: status })
   if (last.meta?.stopReason) return prev
@@ -79,6 +84,8 @@ function upsertToolMessage(
   prev: AgentMessage[],
   sessionId: string,
   patch: {
+    changes?: AgentMessageMeta['changes']
+    runId?: string
     toolId: string
     title?: string
     status?: string
@@ -87,8 +94,10 @@ function upsertToolMessage(
     output?: unknown
   },
 ): AgentMessage[] {
+  const start = prev.findLastIndex(m => m.role === 'user' && m.meta?.type !== 'steer')
+  if (patch.runId && prev[start]?.runId && prev[start].runId !== patch.runId) return prev
   const idx = prev.findLastIndex(m => m.role === 'tool' && m.meta?.toolId === patch.toolId)
-  if (idx >= 0 && idx > prev.findLastIndex(m => m.role === 'user')) {
+  if (idx >= 0 && idx > start) {
     const cur = prev[idx]
     const next = [...prev]
     next[idx] = {
@@ -101,6 +110,7 @@ function upsertToolMessage(
             : cur.content,
       meta: {
         ...cur.meta,
+        changes: patch.changes ?? cur.meta?.changes,
         type: 'tool_call',
         toolId: patch.toolId,
         title: patch.title || cur.meta?.title,
@@ -115,8 +125,9 @@ function upsertToolMessage(
   return [
     ...prev,
     {
-      id: `tool-${patch.toolId}`,
+      id: `tool-${prev.length}-${patch.toolId}`,
       sessionId,
+      runId: patch.runId,
       role: 'tool',
       content:
         typeof patch.output === 'string'
@@ -130,6 +141,7 @@ function upsertToolMessage(
         title: patch.title || patch.toolId,
         status: patch.status || 'pending',
         kind: patch.kind,
+        changes: patch.changes,
         input: patch.input,
         output: patch.output,
       },
@@ -164,14 +176,20 @@ function consumeSSE(chunk: string, onData: (json: string) => void): string {
   return rest
 }
 
-export function useRunSession(id: string, refreshPending: () => Promise<void>, onRejected: (text: string, options: RunOptions) => void) {
-  const restoreDraft = useEffectEvent(onRejected)
+export function useRunSession(id: string, refreshPending: () => Promise<void>, client: 'review' | { onRejected: (text: string, options: RunOptions) => void }) {
+  const reviewing = client === 'review'
+  const restoreDraft = useEffectEvent((text: string, options: RunOptions) => {
+    if (client !== 'review') client.onRejected(text, options)
+  })
   const submitted = useRef<AgentMessage | null>(null)
   const [retry, setRetry] = useState(0)
   const [queued, setQueued] = useState(false)
   const [session, setSession] = useState<AgentSession | null>(null)
   const [messages, setMessages] = useState<AgentMessage[]>([])
   const [busy, setBusy] = useState(false)
+  const [canSteer, setCanSteer] = useState(false)
+  const [pendingRuns, setPendingRuns] = useState<{id: string; text: string}[]>([])
+  const [directing, setDirecting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [perm, setPerm] = useState<PermReq | null>(null)
   const [browserSeen, setBrowserSeen] = useState(false)
@@ -181,6 +199,7 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, o
   const version = useRef(0)
   const localTurn = useRef(false)
   const [histReady, setHistReady] = useState(false)
+  const [statusReady, setStatusReady] = useState(false)
   const [wsStatus, setWsStatus] = useState<WsUiStatus>('connecting')
   const [wsDetail, setWsDetail] = useState<string | null>(null)
   const wsOpen = wsStatus === 'open'
@@ -218,6 +237,7 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, o
     let announcedOpen = false
     let openedBefore = false
     let observing = false
+    let queueVersion = -1
     let stream: ChatStreamHandle | null = null
     let abort: AbortController | null = null
 
@@ -231,6 +251,10 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, o
           const previous = prev.findLast(m => m.role === 'user')
           const current = saved.findLast(m => m.role === 'user')
           if (current?.runNumber && previous?.runNumber) {
+            // Resuming an earlier Run can lower the ordinal.
+            if (current.meta?.type === 'follow_up' || previous.meta?.type === 'follow_up') {
+              return Date.parse(current.createdAt) >= Date.parse(previous.createdAt) ? saved : prev
+            }
             return current.runNumber >= previous.runNumber ? saved : prev
           }
           const count = (rows: AgentMessage[]) => rows.filter(m => m.role === 'user').length
@@ -263,14 +287,44 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, o
       return true
     }
 
+    const abandonUnauthorized = () => {
+      disposed = true
+      clearOpenTimer()
+      if (retryTimer != null) {
+        window.clearTimeout(retryTimer)
+        retryTimer = null
+      }
+      if (abort) {
+        abort.abort()
+        abort = null
+      }
+    }
+
+    const loginStillValid = async () => {
+      try {
+        await auth.me()
+        return true
+      } catch (e) {
+        return !(e instanceof ApiError && e.status === 401)
+      }
+    }
+
     const scheduleReconnect = (detail: string) => {
-      setWsStatus('error')
-      setWsDetail(detail)
-      setBusy(false)
-      const delay = wsReconnectDelayMs(attempt)
-      attempt += 1
-      if (retryTimer != null) window.clearTimeout(retryTimer)
-      retryTimer = window.setTimeout(connect, delay)
+      void (async () => {
+        if (disposed) return
+        if (!(await loginStillValid())) {
+          abandonUnauthorized()
+          return
+        }
+        if (disposed) return
+        setWsStatus('error')
+        setWsDetail(detail)
+        setBusy(false)
+        const delay = wsReconnectDelayMs(attempt)
+        attempt += 1
+        if (retryTimer != null) window.clearTimeout(retryTimer)
+        retryTimer = window.setTimeout(connect, delay)
+      })()
     }
 
     const flushOutbox = () => {
@@ -307,6 +361,10 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, o
             title?: string
             status?: string
             kind?: string
+            changes?: AgentMessageMeta['changes']
+            steps?: AgentMessageMeta['steps']
+            reviewOf?: string
+            useRules?: boolean
             toolId?: string
             input?: unknown
             output?: unknown
@@ -318,6 +376,11 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, o
           requestId?: string
           title?: string
           options?: { optionId: string; name: string; kind?: string }[]
+          steer?: boolean
+          queueVersion?: number
+          version?: number
+          pending?: {id: string; text: string}[]
+          items?: {id: string; text: string}[]
           busy?: boolean
           perm?: PermReq
         }
@@ -330,7 +393,19 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, o
           observing = true
           void syncHistory(handle)
         }
+        if (msg.type === 'queue') {
+          if (msg.version != null && msg.version < queueVersion) return
+          queueVersion = msg.version ?? queueVersion
+          setPendingRuns(msg.items ?? [])
+          return
+        }
         if (msg.type === 'status') {
+          setCanSteer(!!msg.steer)
+          if ((msg.queueVersion ?? 0) >= queueVersion) {
+            queueVersion = msg.queueVersion ?? 0
+            setPendingRuns(msg.pending ?? [])
+          }
+          setStatusReady(true)
           if (msg.busy) setBusy(true)
           if (msg.perm?.ticketId) {
             setPerm(msg.perm)
@@ -342,11 +417,13 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, o
           setBusy(true)
           const e = msg.event
           const runId = msg.runId || e.id
-          if (e.type === 'run_started' && runId) {
+          if ((e.type === 'run_started' || e.type === 'run_follow_up') && runId) {
+            const followUp = e.type === 'run_follow_up'
             const user: AgentMessage = {
-              role: 'user', id: runId, sessionId: id, runId, runNumber: e.number,
+              role: 'user', id: followUp && e.id ? e.id : runId, sessionId: id, runId, runNumber: e.number,
               content: e.text ?? '', createdAt: e.startedAt ?? nowIso(), repository: e.repository,
-              meta: { executor: e.executor },
+              runStatus: followUp ? 'running' : undefined,
+              meta: followUp ? { type: 'follow_up', executor: e.executor } : { executor: e.executor, reviewOf: e.reviewOf, useRules: e.useRules },
             }
             const local = localTurn.current
             setMessages(prev => {
@@ -355,6 +432,13 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, o
               if (local && last?.role === 'user' && !last.runId) return [...prev.slice(0, -1), user]
               return [...prev, user]
             })
+            return
+          }
+          if (e.type === 'steer' && e.id && runId) {
+            setMessages(prev => prev.some(m => m.id === e.id) ? prev : [...prev, {
+              id: e.id!, runId, sessionId: id, role: 'user', content: e.text ?? '',
+              createdAt: nowIso(), meta: { type: 'steer' },
+            }])
             return
           }
           if (e.type === 'agent_message' && e.text) {
@@ -421,7 +505,7 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, o
             }
             setMessages((prev) =>
               upsertToolMessage(prev, id, {
-                toolId,
+                runId: msg.runId, changes: e.changes, toolId,
                 title: title || undefined,
                 status: status || undefined,
                 kind: e.kind,
@@ -438,7 +522,7 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, o
               sessionId: id,
               role: 'system',
               content: e.text ?? e.type ?? '',
-              meta: { type: e.type === 'executor_model' ? e.type : 'event' },
+              meta: { type: ['executor_model','plan','repo_rules'].includes(e.type ?? '') ? e.type : 'event', steps: e.steps },
               createdAt: nowIso(),
             },
           ])
@@ -451,6 +535,7 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, o
           setApprovalError(null)
           setBusy(true)
           setPerm({
+            runId: msg.runId,
             title: msg.title ?? 'Permission',
             options: msg.options ?? [],
             ticketId: msg.ticketId,
@@ -472,6 +557,7 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, o
               content: msg.message ? `协助单已处理 · ${msg.message}` : '协助单已取消',
               meta: {
                 type: 'permission',
+                toolId: msg.requestId,
                 title: msg.title,
                 optionId: msg.message,
                 outcome: msg.message ? 'selected' : 'cancelled',
@@ -503,7 +589,7 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, o
           // Keep diagnostics on that run and leave the composer to done.
           if (msg.runId && msg.runStatus) {
             setMessages(prev => {
-              const start = prev.findIndex(m => m.role === 'user' && m.runId === msg.runId)
+              const start = prev.findLastIndex(m => m.role === 'user' && m.meta?.type !== 'steer' && m.runId === msg.runId)
               if (start < 0) return prev
               const next = prev.findIndex((m, i) => i > start && m.role === 'user')
               const end = next < 0 ? prev.length : next
@@ -546,6 +632,7 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, o
       }
       clearOpenTimer()
       announcedOpen = false
+      setStatusReady(false)
       setPerm(null)
       setAutoMode(false)
       setWsStatus('connecting')
@@ -561,6 +648,7 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, o
       detachStream(prev)
 
       const ac = new AbortController()
+      queueVersion = -1
       abort = ac
       const handle: ChatStreamHandle = {
         readyState: STREAM_CONNECTING,
@@ -584,16 +672,22 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, o
 
       void (async () => {
         try {
-          const res = await fetch(agents.sessionEventsUrl(id), {
+          const eventsUrl = agents.sessionEventsUrl(id)
+          const res = await fetch(eventsUrl, {
             credentials: 'include',
             headers: { Accept: 'text/event-stream' },
             signal: ac.signal,
           })
+          noteIfStreamUnauthorized(res)
+          if (responseLooksUnauthorized(res)) {
+            abandonUnauthorized()
+            return
+          }
           if (!res.ok || !res.body) throw new Error(`events HTTP ${res.status}`)
           handle.readyState = STREAM_OPEN
           if (markOpen(handle)) {
             flushOutbox()
-            void agents.sessionAction(id, { type: 'auto', mode: readPermMode() }).catch(() => undefined)
+            if (!reviewing) void agents.sessionAction(id, { type: 'auto', mode: readPermMode() }).catch(() => undefined)
           }
           const reader = res.body.getReader()
           const dec = new TextDecoder()
@@ -659,7 +753,7 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, o
       }
       detachStream(s)
     }
-  }, [id, histReady, refreshPending])
+  }, [id, histReady, refreshPending, reviewing])
 
   const toggleAuto = () => {
     const next = !autoMode
@@ -678,7 +772,7 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, o
     setError(null)
     const user = {
       id: Date.now() + '-u', sessionId: id, role: 'user', content: text, createdAt: nowIso(), repository: options.repository,
-      meta: { executor: options.executor },
+      meta: { executor: options.executor, reviewOf: options.reviewOf, useRules: options.useRules },
     }
     submitted.current = user
     setMessages(prev => [...prev, user])
@@ -693,6 +787,38 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, o
       outboxRef.current = enqueueOutbox(outboxRef.current, text)
       setQueued(true)
     }
+  }
+
+  // The server admits the reply to this Run or rejects it. Never put it
+  // into the new-prompt outbox, even when the connection drops mid-request.
+  const followUp = async (runId: string, text: string) => {
+    if (!text.trim() || busy || perm || queued || !histReady || !wsOpen) return false
+    version.current++
+    setError(null)
+    setBusy(true)
+    localTurn.current = true
+    try {
+      await agents.sessionAction(id, { type: 'follow_up', runId, text })
+      return true
+    } catch (e) {
+      localTurn.current = false
+      setBusy(false)
+      setError(e instanceof Error ? e.message : String(e))
+      return false
+    }
+  }
+
+  const direct = async (type: 'steer' | 'enqueue' | 'unqueue', runId: string, text: string) => {
+    if (!wsOpen || directing || !text.trim()) return false
+    setDirecting(true)
+    setError(null)
+    try {
+      await agents.sessionAction(id, type === 'unqueue' ? { type, id: text } : { type, runId, text })
+      return true
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+      return false
+    } finally { setDirecting(false) }
   }
 
   const cancel = () => {
@@ -737,7 +863,8 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, o
 
   return {
     session, messages, busy, queued, error, perm, browserSeen,
-    histReady, reload: () => { setError(null); setRetry(n => n + 1) }, wsStatus, wsDetail,
-    wsOpen, autoMode, deciding, approvalError, toggleAuto, submit, cancel, answerPerm,
+    histReady, statusReady, reload: () => { setError(null); setRetry(n => n + 1) }, wsStatus, wsDetail,
+    wsOpen, autoMode, deciding, approvalError, toggleAuto, submit, followUp, cancel, answerPerm,
+    direct, canSteer, pendingRuns, directing,
   }
 }

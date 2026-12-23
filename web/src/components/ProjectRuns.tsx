@@ -6,9 +6,11 @@ import { projects, runsApi, type Project, type StoredRun } from '../api'
 import { useT } from '../i18n'
 import { AssistantActions } from './AssistantActions'
 import { pickHomeAssistant } from '../lib/assistants'
+import { runSessionUrl } from '../lib/runs'
 import { useAssistantLayout } from './AssistantLayout'
 import { useUiPreference } from './SemiAppProvider'
-import { RunStatus, RunTime } from './RunHome'
+import { useStoredApproval } from '../lib/useStoredApproval'
+import { RunRow, RunTime } from './RunHome'
 
 export function RunProject({ stored, active }: { stored: StoredRun; active: boolean }) {
   const { id } = stored
@@ -108,6 +110,7 @@ export function ProjectRuns({ project: p, onChange }: Props) {
   const active = p.status === 'active'
   const members = projectList.filter((other) => other.parentKey === p.key)
   const targets = projectList.filter((other) => !other.parentKey && other.id !== p.id)
+  const approval = useStoredApproval(() => refresh(n => n + 1))
   const latest = runs?.[0]
   const capable = assistants.filter((a) => a.capabilities?.shell)
   const current =
@@ -118,7 +121,7 @@ export function ProjectRuns({ project: p, onChange }: Props) {
   const review = runs?.find((r) => r.status === 'approval') ?? runs?.find((r) => r.status === 'running')
   const href = (r: StoredRun) =>
     !r.finishedAt && r.assistantId
-      ? '/a/' + r.assistantId + '/s/' + r.sessionId + '?run=' + r.number + '&record=' + r.id
+      ? runSessionUrl(r)
       : '/runs/' + r.id + '?project=' + p.key
   useEffect(() => {
     const controller = new AbortController()
@@ -287,14 +290,13 @@ export function ProjectRuns({ project: p, onChange }: Props) {
           ))}
         </div>
       )}
+      {approval.dialog}
       <section className="project-recap">
         <h3>{t(recap?.summary ? 'projects.recap' : 'projects.lastResult')}</h3>
         {review && (
-          <Link to={href(review)} className="project-attention">
-            <RunStatus state={review.status} />
+          <RunRow to={href(review)} className="project-attention" state={review.status} review={() => approval.review(review)}>
             <span className="rp-truncate">{review.display || review.prompt}</span>
-            <IconChevronRight />
-          </Link>
+          </RunRow>
         )}
         {failed ? (
           <p role="alert">{t('projects.loadFailed')}</p>
@@ -343,8 +345,7 @@ export function ProjectRuns({ project: p, onChange }: Props) {
       </div>
       <div className="run-list history-list">
         {runs?.slice(0, 6).map((r) => (
-          <Link key={r.id} className="run-row" to={href(r)}>
-            <RunStatus state={r.status} />
+          <RunRow key={r.id} to={href(r)} state={r.status} reason={r.reviewReason} review={() => approval.review(r)}>
             <span className="rp-truncate">
               {(r.display || r.prompt).split('\n')[0]}
               <small className="rp-truncate">
@@ -353,8 +354,7 @@ export function ProjectRuns({ project: p, onChange }: Props) {
             </span>
             <span className="run-counts">{r.git.commit?.slice(0, 8) || (r.patchBytes ? 'Git Diff' : '')}</span>
             <RunTime iso={r.startedAt} />
-            <IconChevronRight />
-          </Link>
+          </RunRow>
         ))}
       </div>
     </div>

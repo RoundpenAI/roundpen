@@ -128,6 +128,8 @@ type runner struct {
 
 	// Active Run for the in-flight turn (empty when none / steer-only).
 	runID          string
+	reviewOf       string
+	useRules       bool
 	runRepo        string
 	runExecutor    string
 	openCodeCtx    context.Context
@@ -191,6 +193,7 @@ type queueSnapshot struct {
 }
 
 type permSnapshot struct {
+	RunID       string `json:"runId,omitempty"`
 	Input       any    `json:"input,omitempty"`
 	RequestID   string `json:"requestId"`
 	Title       string `json:"title"`
@@ -210,11 +213,12 @@ func (r *runner) snapshot() statusSnapshot {
 		Reply:    r.reply.String(),
 		Thought:  r.thought.String(),
 		Pending:  items,
-		Steer:    r.rt.SteerCapable(),
+		Steer:    r.rt.SteerCapable() && r.openCodeCtx == nil && r.reviewOf == "",
 		QueueVer: r.queueVer,
 	}
 	for reqID, pw := range r.perms {
 		s.Perm = &permSnapshot{
+			RunID:       r.runID,
 			RequestID:   reqID,
 			Title:       pw.title,
 			Input:       pw.input,
@@ -242,7 +246,7 @@ func (r *runner) queueFrameLocked() queueSnapshot {
 	copy(items, r.pending)
 	return queueSnapshot{
 		Type:    "queue",
-		Steer:   r.rt.SteerCapable(),
+		Steer:   r.rt.SteerCapable() && r.openCodeCtx == nil && r.reviewOf == "",
 		Version: r.queueVer,
 		Items:   items,
 	}
@@ -321,23 +325,28 @@ func (r *runner) onEvent(ev acpclient.Event) {
 			r.answerStart = r.reply.Len()
 			r.mu.Unlock()
 		}
+		var changes any
+		if ev.Changes != nil {
+			changes = ev.Changes
+		}
 		_, _ = r.handler.Store.UpsertRunTool(r.ctx, r.session.ID, r.activeRunID(), agentsession.ToolMeta{
-			Type:   "tool_call",
-			ToolID: ev.ToolID,
-			Title:  ev.Title,
-			Status: ev.Status,
-			Kind:   ev.Kind,
-			Input:  ev.Input,
-			Output: ev.Output,
+			Changes: changes,
+			Type:    "tool_call",
+			ToolID:  ev.ToolID,
+			Title:   ev.Title,
+			Status:  ev.Status,
+			Kind:    ev.Kind,
+			Input:   ev.Input,
+			Output:  ev.Output,
 		})
-	case "executor_model":
+	case "repo_rules", "executor_model":
 		r.persist(agentsession.RoleEvent, ev.Text, map[string]string{"type": ev.Type})
 	case "plan":
 		text := strings.TrimSpace(ev.Text)
 		if text == "" {
 			text = "plan"
 		}
-		r.persist(agentsession.RoleEvent, text, map[string]string{"type": "plan"})
+		r.persist(agentsession.RoleEvent, text, map[string]any{"type": "plan", "steps": ev.Steps})
 	case "permission":
 		title := strings.TrimSpace(ev.Title)
 		if title == "" {
@@ -545,12 +554,30 @@ func (r *runner) executeTurn(ctx context.Context, text string, job *manager.Open
 	r.mu.Lock()
 	runID := r.runID
 	repo := r.runRepo
+	reviewOf, useRules := r.reviewOf, r.useRules
+	var reviewText string
 	openCodeCtx, executor := r.openCodeCtx, r.runExecutor
 	r.mu.Unlock()
 	if runID != "" && repo != "" && r.handler.RunGit != nil {
 		run := &agentsession.Run{ID: runID, SessionID: r.session.ID, Repository: repo}
-		err := r.handler.RunGit.Before(ctx, r.session.UserID, run)
-		if err == nil {
+		var err error
+		if reviewOf != "" {
+			if _, err = r.handler.RunGit.CheckAccess(ctx, r.session.UserID, r.session.ID, repo); err == nil {
+				reviewText, err = r.reviewPrompt(ctx, reviewOf, repo, text)
+			}
+		} else {
+			err = r.handler.RunGit.Before(ctx, r.session.UserID, run)
+		}
+		if err == nil && useRules && reviewOf == "" {
+			var rules string
+			rules, err = r.handler.RunGit.Instructions(ctx, r.session.UserID, run)
+			if err == nil && rules != "" {
+				source, _, _ := strings.Cut(rules, "\n")
+				r.onEvent(acpclient.Event{Type: "repo_rules", Text: source})
+				ctx = manager.WithRepositoryRules(ctx, rules)
+			}
+		}
+		if err == nil && reviewOf == "" {
 			// Only start work if the snapshot can be reloaded at delivery.
 			if saveErr := r.handler.Store.SaveRunGit(ctx, runID, run.Git); saveErr != nil {
 				err = errors.New("could not save the Git baseline")
@@ -568,7 +595,9 @@ func (r *runner) executeTurn(ctx context.Context, text string, job *manager.Open
 
 	var stop acp.StopReason
 	var err error
-	if openCodeCtx != nil {
+	if reviewOf != "" {
+		stop, err = r.acp.PromptReview(ctx, r.session.ID, reviewText, executor)
+	} else if openCodeCtx != nil {
 		turnCtx, cancel := context.WithCancel(openCodeCtx)
 		defer cancel()
 		stopCancel := context.AfterFunc(ctx, cancel)
@@ -646,18 +675,23 @@ func (r *runner) finishTurn() {
 		go r.reset()
 		return
 	}
-	r.busy = false
+	// Keep the workspace reserved while BeginRun revalidates the queued
+	// selection and writes its user row. A follow-up must not overtake it.
+	r.busy = len(r.pending) > 0
 	var next pendingItem
-	haveNext := false
-	if len(r.pending) > 0 {
+	haveNext := r.busy
+	if haveNext {
 		next = r.pending[0]
 		r.pending = r.pending[1:]
-		haveNext = true
+		r.queueVer++
 	}
 	r.mu.Unlock()
 	if haveNext {
 		run, err := r.beginTrackedRun(r.ctx, next.Text, next.Repository, next.RetryOf, next.Meta)
 		if err != nil {
+			r.mu.Lock()
+			r.busy = false
+			r.mu.Unlock()
 			r.broadcast(streamOut{Type: "error", Message: err.Error()})
 			r.broadcast(r.snapshot())
 			return
@@ -891,7 +925,7 @@ func isQuestionRequest(req acp.RequestPermissionRequest) bool {
 func (r *runner) recentDigest() string {
 	var digest []automode.DigestMessage
 	if r.handler.Store != nil {
-		if rows, err := r.handler.Store.ListRecentMessages(r.ctx, r.session.ID, 200); err == nil {
+		if rows, err := r.handler.Store.ListModelMessages(r.ctx, r.session.ID, 200); err == nil {
 			for _, m := range agentsession.AssistantHistory(rows) {
 				digest = append(digest, automode.DigestMessage{Role: m.Role, Content: m.Content})
 			}
@@ -906,11 +940,10 @@ func (r *runner) recentDigest() string {
 	return automode.RecentDigest(digest, 4000)
 }
 
-// onPermission is wired to the ACP runtime exactly once per runtime and
-// outlives any individual WebSocket connection. If no client is connected and
-// the user has no Web Push subscription, the permission is auto-cancelled so
-// the turn is not stuck. With a push subscription we keep waiting (turn
-// timeout /clear / answer still apply) so the user can open the notification.
+// Browsing history, switching tabs or locking a phone detaches the session
+// stream. Give an interactive Run time to reconnect and answer its ticket.
+const permissionReconnectGrace = 5 * time.Minute
+
 func (r *runner) onPermission(req acp.RequestPermissionRequest) (acp.RequestPermissionResponse, error) {
 	return r.waitPermission(r.ctx, req, false)
 }
@@ -989,7 +1022,7 @@ func (r *runner) waitPermission(ctx context.Context, req acp.RequestPermissionRe
 		pw.ticketID = ticketID
 		pw.multiSelect = multi
 	}
-	nclients := len(r.clients)
+	canReconnect := ticketID != "" && r.runID != "" && r.session.Kind != "worker"
 	r.mu.Unlock()
 	r.broadcast(streamOut{
 		Type:        "permission_request",
@@ -1004,19 +1037,18 @@ func (r *runner) waitPermission(ctx context.Context, req acp.RequestPermissionRe
 	// ticketID is captured here: answerPermission may delete the wait record
 	// before the select below observes the option.
 
-	if nclients == 0 && !r.userHasPush() {
-		r.cancelPermission(reqID, title, req.Options)
-		r.mu.Lock()
-		resp := r.permResult(reqID, "", true)
-		r.mu.Unlock()
-		return resp, nil
-	}
-
+	var detachedAt time.Time
 	for {
 		r.mu.Lock()
-		nclients = len(r.clients)
+		connected := len(r.clients) > 0
+		waiting := r.perms[reqID] != nil
 		r.mu.Unlock()
-		if nclients == 0 && !r.userHasPush() {
+		if connected {
+			detachedAt = time.Time{}
+		} else if detachedAt.IsZero() {
+			detachedAt = time.Now()
+		}
+		if waiting && !connected && (!canReconnect || time.Since(detachedAt) >= permissionReconnectGrace) && !r.userHasPush() {
 			r.cancelPermission(reqID, title, req.Options)
 			r.mu.Lock()
 			resp := r.permResult(reqID, "", true)

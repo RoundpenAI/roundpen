@@ -84,8 +84,9 @@ func (s *freeLimitSignal) Write(data []byte) (int, error) {
 // PromptOpenCode runs the official CLI in an isolated ACP session. Only
 // explicitly selected history in text and this runtime's MCP tools cross it.
 func (m *Manager) PromptOpenCode(ctx context.Context, parent *Runtime, t OpenCodeTurn) (acp.StopReason, error) {
-	if parent == nil || parent.registry == nil || parent.actor.Username != t.Owner || t.Owner == "" || parent.assistantID == "" || m.sys.PolicyFor == nil || !opencode.Valid(t.Executor) {
-		return "", errors.New("OpenCode 执行身份无效")
+	codex := t.Executor == opencode.CodexID
+	if parent == nil || parent.registry == nil || parent.actor.Username != t.Owner || t.Owner == "" || parent.assistantID == "" || m.sys.PolicyFor == nil || !(opencode.Valid(t.Executor) || (codex && t.Job == nil)) {
+		return "", errors.New("外部助手执行身份无效")
 	}
 	runID, cwd, text, executor, accounts, event, permission := t.ID, t.Cwd, t.Text, t.Executor, t.Accounts, t.Event, t.Ask
 	actor := parent.actor
@@ -129,7 +130,7 @@ func (m *Manager) PromptOpenCode(ctx context.Context, parent *Runtime, t OpenCod
 		return "", errors.New("OpenCode 仅允许任务调度器启动后台执行")
 	}
 	if slots == nil {
-		return "", errors.New("OpenCode 工作区暂时不可用")
+		return "", errors.New("外部助手工作区暂时不可用")
 	}
 	select {
 	case m.gate <- struct{}{}:
@@ -139,7 +140,7 @@ func (m *Manager) PromptOpenCode(ctx context.Context, parent *Runtime, t OpenCod
 	}
 	p := m.sys.PolicyFor(ctx, t.Owner, parent.assistantID)
 	if p == nil || (p.NetworkTier != policy.NetworkAll && p.NetworkTier != policy.NetworkDevSites) {
-		return "", errors.New("OpenCode 网络权限不可用")
+		return "", errors.New("外部助手网络权限不可用")
 	}
 	if !p.Capabilities.Shell {
 		if t.Job != nil && routine.RunKey == "" {
@@ -151,14 +152,35 @@ func (m *Manager) PromptOpenCode(ctx context.Context, parent *Runtime, t OpenCod
 	}
 	sb, err := slots.EnsureAgent(ctx, t.Owner)
 	if err != nil || sb == nil {
-		return "", errors.New("OpenCode 工作区暂时不可用")
+		return "", errors.New("外部助手工作区暂时不可用")
 	}
 	sandboxID := sb.ID
-	provider, model, err := opencode.Prepare(ctx, m.sandboxes, sandboxID, cwd, executor, readOnly)
+	var provider providers.Provider
+	var model, prelude string
+	var login *opencode.CodexSession
+	scope := toolScope{provider: "OpenCode"}
+	if codex {
+		scope.provider = "Codex"
+		if p.Capabilities.Shell && !readOnly {
+			scope.checkout = cwd
+			text = "Your current directory is temporary. Use only the Roundpen MCP tools Read, Glob, Edit and Write with absolute paths under " + cwd + " for project files. Never use apply_patch or local commands.\n" + text
+		}
+		login, err = accounts.PrepareCodex(ctx, m.sandboxes, sandboxID, actor.Username)
+		if err != nil {
+			return "", err
+		}
+		defer func() {
+			if err := login.Close(); err != nil {
+				m.log.Warn("Codex cleanup failed", "run", runID)
+			}
+		}()
+		provider, cwd, prelude = login.Provider, login.Cwd, login.Prelude
+	} else {
+		provider, model, err = opencode.Prepare(ctx, m.sandboxes, sandboxID, cwd, executor, readOnly)
+	}
 	if err != nil {
 		return "", err
 	}
-	var prelude string
 	if provider.ID == opencode.GoID {
 		key, u, err := accounts.Check(ctx, actor.Username)
 		if err != nil {
@@ -179,23 +201,34 @@ func (m *Manager) PromptOpenCode(ctx context.Context, parent *Runtime, t OpenCod
 		opts.stderr = &limit
 	}
 	ready := make(chan struct{})
-	server, n := m.toolServer(parent, routine, t.Job, permission, sync.OnceFunc(func() { close(ready) }))
+	server, n := m.toolServer(parent, routine, t.Job, permission, scope, sync.OnceFunc(func() { close(ready) }))
 	if n > 0 {
 		opts.mcpServers = []acp.McpServer{opencode.Bridge(ctx, m.sandboxes, sandboxID, server)}
 	}
 	rt, err := child.Start(ctx, runID, sandboxID, provider.ID, opts)
 	if err != nil {
+		if codex {
+			return "", errors.New("Codex 无法启动，请检查网络或重新导入 ChatGPT 登录文件")
+		}
 		m.log.Warn("OpenCode startup failed", "run", runID, "model", model)
 		return "", errors.New("OpenCode 无法启动或未能确认所选模型，已停止")
 	}
 	defer child.Stop(runID)
+	if codex {
+		model = rt.sessionModel
+		defer func() {
+			if err := login.SyncLogin(); err != nil {
+				m.log.Warn("Codex login sync failed", "run", runID)
+			}
+		}()
+	}
 	if n > 0 {
 		select {
 		case <-ready:
 		case <-ctx.Done():
 			return "", ctx.Err()
 		case <-time.After(8 * time.Second):
-			return "", errors.New("OpenCode 未连接到 Roundpen 工具，请重试")
+			return "", errors.New(scope.provider + " 未连接到 Roundpen 工具，请重试")
 		}
 	}
 	var used atomic.Int64
@@ -212,7 +245,7 @@ func (m *Manager) PromptOpenCode(ctx context.Context, parent *Runtime, t OpenCod
 		e.Title = strings.TrimPrefix(e.Title, "roundpen_")
 		event(e)
 	})
-	if !readOnly && permission != nil {
+	if !codex && !readOnly && permission != nil {
 		rt.SetPermissionHandler(workspace.Confirm(func(req acp.RequestPermissionRequest) (acp.RequestPermissionResponse, error) {
 			p := m.sys.PolicyFor(ctx, t.Owner, parent.assistantID)
 			if ctx.Err() != nil || p == nil || !p.Capabilities.Shell || !policy.CheckDirectory(p, cwd, "readwrite").Allowed {
@@ -245,6 +278,9 @@ func (m *Manager) PromptOpenCode(ctx context.Context, parent *Runtime, t OpenCod
 		return "", ctx.Err()
 	}
 	if err != nil {
+		if codex {
+			return "", errors.New("Codex 请求失败，请检查 ChatGPT 登录、订阅额度和网络连接")
+		}
 		m.log.Warn("OpenCode prompt failed", "run", runID, "model", model)
 		if provider.ID == opencode.GoID {
 			return "", errors.New("OpenCode Go 请求失败，请检查订阅额度和工作区模型权限")

@@ -29,7 +29,8 @@ type metrics struct {
 
 type metricEvent struct {
 	ID       string `json:"id"`
-	SKU      string `json:"sku"`
+	SKU      string `json:"sku,omitempty"`
+	Module   string `json:"module,omitempty"`
 	Actor    string `json:"actor"`
 	Kind     string `json:"kind"`
 	Template string `json:"template,omitempty"`
@@ -103,9 +104,9 @@ func (m *metrics) enqueue(ctx context.Context, user string, e metricEvent) error
 	if e.At == 0 {
 		e.At = time.Now().UnixMilli()
 	}
-	if e.Ref == "" {
+	if e.ID == "" && e.Ref == "" {
 		e.ID = m.hash("event", rand.Text())
-	} else {
+	} else if e.ID == "" {
 		e.ID = m.hash(e.Kind, e.Ref)
 	}
 	if e.Kind != "checkout" && e.Kind != "paid" {
@@ -319,9 +320,18 @@ func (m *metrics) collect(ctx context.Context) error {
 }
 
 func (m *metrics) flush(ctx context.Context) error {
+	return m.send(ctx, false)
+}
+
+// Keep batches independent so older Hubs can still accept skill metrics.
+func (m *metrics) send(ctx context.Context, product bool) error {
+	path, domain := "/v1/metrics", "roundpen/skill-metrics/v1\n"
+	if product {
+		path, domain = "/v1/product-metrics", "roundpen/product-metrics/v1\n"
+	}
 	rows, err := m.db.QueryContext(ctx, `SELECT event FROM skill_metrics_outbox o
  LEFT JOIN skill_metrics_preferences p USING(user_id) WHERE coalesce(p.enabled,true)
- AND o.created_at>=coalesce(p.since_at,o.created_at) ORDER BY o.created_at LIMIT 64`)
+ AND (event ? 'module')=$1 AND o.created_at>=coalesce(p.since_at,o.created_at) ORDER BY o.created_at,o.id LIMIT 64`, product)
 	if err != nil {
 		return err
 	}
@@ -344,13 +354,13 @@ func (m *metrics) flush(ctx context.Context) error {
 		return err
 	}
 	data, _ := json.Marshal(batch)
-	req, err := http.NewRequestWithContext(ctx, "POST", m.hub.base+"/v1/metrics", bytes.NewReader(data))
+	req, err := http.NewRequestWithContext(ctx, "POST", m.hub.base+path, bytes.NewReader(data))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Metrics-Key", hex.EncodeToString(m.key.Public().(ed25519.PublicKey)))
-	req.Header.Set("X-Metrics-Signature", hex.EncodeToString(ed25519.Sign(m.key, append([]byte("roundpen/skill-metrics/v1\n"), data...))))
+	req.Header.Set("X-Metrics-Signature", hex.EncodeToString(ed25519.Sign(m.key, append([]byte(domain), data...))))
 	resp, err := m.hub.client.Do(req)
 	if err != nil {
 		return err
@@ -370,7 +380,7 @@ func (m *metrics) run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			work, cancel := context.WithTimeout(ctx, 15*time.Second)
+			work, cancel := context.WithTimeout(ctx, 25*time.Second)
 			if err := m.collect(work); err != nil {
 				slog.Warn("skill metrics collection failed")
 			}
@@ -379,6 +389,11 @@ func (m *metrics) run(ctx context.Context) {
    DELETE FROM skill_metrics_orders WHERE created_at<now()-interval '90 days'`)
 			if err := m.flush(work); err != nil {
 				slog.Debug("skill metrics deferred", "error", err)
+			}
+			if err := m.collectProduct(work); err != nil {
+				slog.Warn("product metrics collection failed", "error", err)
+			} else if err := m.send(work, true); err != nil {
+				slog.Debug("product metrics deferred", "error", err)
 			}
 			cancel()
 		}

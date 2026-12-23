@@ -40,3 +40,23 @@ func TestOpenCodeHistoryBoundaries(t *testing.T) {
 		t.Fatal("history not bounded")
 	}
 }
+
+func TestModelRunHistory(t *testing.T) {
+	const executor = "model-system/deepseek/ds/deepseek-flash"
+	meta := json.RawMessage(`{"executor":"model-system/deepseek/ds/deepseek-flash","continueChat":true}`)
+	rows := []*Message{
+		{Role: RoleUser, RunID: "other", Content: "private", Meta: meta},
+		{Role: RoleAssistant, RunID: "other", Content: "private"},
+		{Role: RoleUser, RunID: "r", Content: "question", Meta: meta},
+		{Role: RoleTool, RunID: "r", Content: "private"},
+		{Role: RoleAssistant, RunID: "r", Content: "private回答", Meta: json.RawMessage(`{"answerStart":7}`)},
+		{Role: RoleUser, RunID: "r", Content: "current", Meta: meta},
+	}
+	got := ModelRunHistory(rows, "r", executor)
+	if !strings.Contains(got, "回答") || !strings.Contains(got, "question") || strings.Contains(got, "private") || strings.Contains(got, "current") {
+		t.Fatal(got)
+	}
+	if ModelRunHistory(rows, "r", "another") != "" {
+		t.Fatal("leaked history")
+	}
+}

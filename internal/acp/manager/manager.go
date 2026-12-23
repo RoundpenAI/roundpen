@@ -125,6 +125,7 @@ type Runtime struct {
 	bridge         *acpclient.Bridge
 	conn           *acp.ClientSideConnection
 	acpSID         acp.SessionId
+	sessionModel   string
 
 	// seedHistory: stdio/Claude just did NewSession; first Prompt gets a
 	// Postgres transcript preamble (same projection as System Agent).
@@ -533,36 +534,37 @@ func (m *Manager) Start(ctx context.Context, sessionID, sandboxID string, provid
 		return nil, fmt.Errorf("acp new session: %w", err)
 	}
 
-	if opts.expectedModel != "" {
-		confirmed := false
+	var sessionModel string
+	if opts.expectedModel != "" || providerID == "codex" {
 		for _, o := range sess.ConfigOptions {
 			if o.Select != nil && o.Select.Id == "model" {
-				confirmed = string(o.Select.CurrentValue) == opts.expectedModel
+				sessionModel = string(o.Select.CurrentValue)
 				break
 			}
 		}
-		if !confirmed {
+		if opts.expectedModel != "" && sessionModel != opts.expectedModel {
 			cancel()
 			return nil, errors.New("ACP session did not confirm the required model")
 		}
 	}
 	rt := &Runtime{
-		SessionID:   sessionID,
-		SandboxID:   sandboxID,
-		Provider:    p,
-		Profile:     opts.Project.Profile,
-		Cwd:         strings.TrimSpace(opts.Project.Cwd),
-		RunKey:      opts.Routine.RunKey,
-		registry:    reg,
-		actor:       opts.Actor,
-		assistantID: opts.AssistantID,
-		routine:     opts.Routine,
-		bridge:      bridge,
-		conn:        conn,
-		acpSID:      sess.SessionId,
-		seedHistory: p.Mode == "stdio",
-		gen:         runtimeGen,
-		cancel:      cancel,
+		SessionID:    sessionID,
+		SandboxID:    sandboxID,
+		Provider:     p,
+		Profile:      opts.Project.Profile,
+		Cwd:          strings.TrimSpace(opts.Project.Cwd),
+		RunKey:       opts.Routine.RunKey,
+		registry:     reg,
+		actor:        opts.Actor,
+		assistantID:  opts.AssistantID,
+		routine:      opts.Routine,
+		bridge:       bridge,
+		conn:         conn,
+		acpSID:       sess.SessionId,
+		sessionModel: sessionModel,
+		seedHistory:  p.Mode == "stdio",
+		gen:          runtimeGen,
+		cancel:       cancel,
 	}
 	if sysAgent != nil {
 		sid := string(sess.SessionId)
@@ -674,6 +676,21 @@ func (m *Manager) PromptInRepository(ctx context.Context, sessionID, text, repo 
 
 // PromptRun keeps the model choice and checkout scoped to one turn.
 func (m *Manager) PromptRun(ctx context.Context, sessionID, text, repo, executor string) (acp.StopReason, error) {
+	return m.prompt(ctx, sessionID, text, repo, executor, false)
+}
+
+type repositoryRulesKey struct{}
+
+// WithRepositoryRules scopes trusted project conventions to the next ACP prompt.
+func WithRepositoryRules(ctx context.Context, rules string) context.Context {
+	return context.WithValue(ctx, repositoryRulesKey{}, rules)
+}
+
+func (m *Manager) PromptReview(ctx context.Context, sid, text, executor string) (acp.StopReason, error) {
+	return m.prompt(ctx, sid, text, "", executor, true)
+}
+
+func (m *Manager) prompt(ctx context.Context, sessionID, text, repo, executor string, review bool) (acp.StopReason, error) {
 	rt, ok := m.Get(sessionID)
 	if !ok {
 		return "", fmt.Errorf("runtime not found")
@@ -684,15 +701,17 @@ func (m *Manager) PromptRun(ctx context.Context, sessionID, text, repo, executor
 	case <-ctx.Done():
 		return "", ctx.Err()
 	}
-	if executor != "" && rt.Provider.Mode != "sysadmin" {
+	if (executor != "" || review) && rt.Provider.Mode != "sysadmin" {
 		return "", errors.New("system service requires the system assistant")
 	}
 	blocks := []acp.ContentBlock{acp.TextBlock(text)}
 	rt.mu.Lock()
 	seed := rt.seedHistory
-	rt.seedHistory = false
+	if !review {
+		rt.seedHistory = false
+	}
 	rt.mu.Unlock()
-	if seed && executor == "" {
+	if seed && executor == "" && !review {
 		if pre := m.restorePreamble(ctx, sessionID, text); pre != "" {
 			blocks = []acp.ContentBlock{acp.TextBlock(pre), acp.TextBlock(text)}
 		}
@@ -702,7 +721,10 @@ func (m *Manager) PromptRun(ctx context.Context, sessionID, text, repo, executor
 		Prompt:    blocks,
 	}
 	if rt.Provider.Mode != "stdio" {
-		req.Meta = map[string]any{sysagent.PromptMetaRepositoryKey: repo, sysagent.PromptMetaExecutorKey: executor}
+		req.Meta = map[string]any{sysagent.PromptMetaRepositoryKey: repo, sysagent.PromptMetaExecutorKey: executor, sysagent.PromptMetaReviewKey: review}
+		if rules, _ := ctx.Value(repositoryRulesKey{}).(string); rules != "" && !review && repo != "" && rt.Provider.Mode == "sysadmin" {
+			req.Meta[sysagent.PromptMetaRulesKey] = rules
+		}
 	}
 	resp, err := rt.conn.Prompt(ctx, req)
 	if err != nil {
@@ -727,7 +749,7 @@ func (m *Manager) restorePreamble(ctx context.Context, sessionID, current string
 	if m.sys.History == nil || sessionID == "" {
 		return ""
 	}
-	rows, err := m.sys.History.ListMessages(ctx, sessionID, 2000)
+	rows, err := m.sys.History.ListModelMessages(ctx, sessionID, 2000)
 	if err != nil || len(rows) == 0 {
 		return ""
 	}

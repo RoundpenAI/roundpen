@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Button, CodeHighlight, Typography } from '@douyinfe/semi-ui-19'
 import { IconClose, IconDownload } from '@douyinfe/semi-icons'
-import { meWorkspace } from '../../api'
+import { meWorkspace, noteIfUnauthorized } from '../../api'
 import type { MessageKey } from '../../i18n'
 import {
   ensurePreviewLanguages,
@@ -56,6 +56,7 @@ export function FilePreview({
       signal: ctl.signal,
     })
       .then((res) => {
+        noteIfUnauthorized(meWorkspace.contentUrl(target.path), res)
         if (!res.ok) throw new Error(String(res.status))
         return res.text()
       })

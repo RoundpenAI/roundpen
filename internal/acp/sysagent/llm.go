@@ -49,8 +49,9 @@ type TokenUsage struct {
 }
 
 type chatMessage struct {
-	Role       string     `json:"role"`
-	Content    string     `json:"content,omitempty"`
+	referenceOnly bool   // Exclude project reference text from authorization decisions.
+	Role          string `json:"role"`
+	Content       string `json:"content,omitempty"`
 	// ContentParts, when set, is marshaled as the OpenAI multimodal content array
 	// (text + image_url) and Content is ignored for the wire format.
 	ContentParts []contentPart `json:"-"`

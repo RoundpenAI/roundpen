@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Navigate, useLocation } from 'react-router-dom'
-import { ApiError, auth, type User } from './api'
+import { ApiError, auth, isFnOSApp, setUnauthorizedHandler, type User } from './api'
 
 type AuthState =
   | { status: 'loading' }
@@ -14,6 +14,28 @@ function setAuth(s: AuthState) {
   cached = s
   listeners.forEach((l) => l(s))
 }
+
+async function leaveExpiredSession() {
+  if (!isFnOSApp()) return
+  try {
+    const { TrimApp } = await import('@trimjs/web-app')
+    const sdk = new TrimApp()
+    await sdk.ready()
+    if (sdk.isStandaloneWeb) return
+    await sdk.close()
+  } catch {
+    /* Standalone or missing host SDK: RequireAuth sends the user to login. */
+  }
+}
+
+/** Drop a live login and leave the authenticated page. */
+export function expireAuth() {
+  if (cached?.status !== 'ok') return
+  setAuth({ status: 'anon' })
+  void leaveExpiredSession()
+}
+
+setUnauthorizedHandler(expireAuth)
 
 export async function refreshAuth(): Promise<AuthState> {
   try {

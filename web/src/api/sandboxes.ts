@@ -1,4 +1,4 @@
-import { api, apiUrl, parseError } from './client'
+import { api, apiUrl, noteIfUnauthorized, parseError } from './client'
 import type { FileList, Sandbox } from './client'
 
 export type PatchSandboxInput = {
@@ -24,10 +24,9 @@ export const files = {
       `/v1/sandboxes/${id}/files?path=${encodeURIComponent(path)}`,
     ),
   readText: async (id: string, path: string) => {
-    const res = await fetch(
-      apiUrl(`/v1/sandboxes/${id}/files/content?path=${encodeURIComponent(path)}`),
-      { credentials: 'include' },
-    )
+    const filePath = `/v1/sandboxes/${id}/files/content?path=${encodeURIComponent(path)}`
+    const res = await fetch(apiUrl(filePath), { credentials: 'include' })
+    noteIfUnauthorized(filePath, res)
     if (!res.ok) throw await parseError(res)
     return res.text()
   },
@@ -53,15 +52,14 @@ export const meWorkspace = {
   contentUrl: (path: string) =>
     apiUrl(`/v1/me/workspace/files/content?path=${encodeURIComponent(path)}`),
   upload: async (path: string, body: Blob) => {
-    const res = await fetch(
-      apiUrl(`/v1/me/workspace/files?path=${encodeURIComponent(path)}`),
-      {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/octet-stream' },
-        body,
-      },
-    )
+    const uploadPath = `/v1/me/workspace/files?path=${encodeURIComponent(path)}`
+    const res = await fetch(apiUrl(uploadPath), {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body,
+    })
+    noteIfUnauthorized(uploadPath, res)
     if (!res.ok) throw await parseError(res)
   },
   remove: (path: string) =>

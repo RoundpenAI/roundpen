@@ -31,7 +31,7 @@ func IsWorkspaceEdit(name, kind string) bool {
 		return true
 	}
 	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "write", "edit", "notebookedit":
+	case "write", "edit", "applypatch", "notebookedit":
 		return true
 	default:
 		return false

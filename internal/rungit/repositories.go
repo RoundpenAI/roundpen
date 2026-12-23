@@ -26,8 +26,9 @@ type Repository struct {
 const discoverScript = `
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 GIT_NO_REPLACE_OBJECTS=1
 find . -maxdepth 12 -type d \( -name .roundpen -o -name node_modules -o -name .venv -o -name .cache -o -name .rp-clone-\* \) -prune -o \
-  -type d -name .git -prune -exec sh -c '
+  \( -type d -name .git -o -type f -path './worktrees/rp-*/.git' \) -prune -exec sh -c '
     for dir do
+      if [ -f "$dir" ]; then printf "%s\0\0" "$dir"; continue; fi
       git --git-dir="$dir" rev-parse --verify -q "HEAD^{commit}" >/dev/null 2>&1 || continue
       url=$(git config --no-includes --file "$dir/config" --get remote.origin.url 2>/dev/null || :)
       printf "%s\0%s\0" "$dir" "$url"
