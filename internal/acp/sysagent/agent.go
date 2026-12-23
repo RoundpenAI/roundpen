@@ -78,6 +78,43 @@ type session struct {
 	inbox     chan string
 	accepting bool
 	turnSeq   uint64
+
+	sampleMu     sync.Mutex
+	sampleCancel context.CancelFunc
+	steer        *tools.SteerWatch
+}
+
+func newSession(id, permMode string) *session {
+	return &session{
+		id:         id,
+		allowTools: make(map[string]bool),
+		denyTools:  make(map[string]bool),
+		permMode:   permMode,
+		inbox:      make(chan string, steerInboxSize),
+		steer:      tools.NewSteerWatch(),
+	}
+}
+
+func (s *session) armSample(parent context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(parent)
+	s.sampleMu.Lock()
+	s.sampleCancel = cancel
+	s.sampleMu.Unlock()
+	return ctx, func() {
+		cancel()
+		s.sampleMu.Lock()
+		s.sampleCancel = nil
+		s.sampleMu.Unlock()
+	}
+}
+
+func (s *session) preemptSample() {
+	s.sampleMu.Lock()
+	cancel := s.sampleCancel
+	s.sampleMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
 
 // Deps wires LLM + tools for one agent instance.
@@ -202,13 +239,7 @@ func (a *Agent) Initialize(ctx context.Context, params acp.InitializeRequest) (a
 func (a *Agent) NewSession(ctx context.Context, params acp.NewSessionRequest) (acp.NewSessionResponse, error) {
 	sid := randomID()
 	a.mu.Lock()
-	a.sessions[sid] = &session{
-		id:         sid,
-		allowTools: make(map[string]bool),
-		denyTools:  make(map[string]bool),
-		permMode:   a.permDefault,
-		inbox:      make(chan string, steerInboxSize),
-	}
+	a.sessions[sid] = newSession(sid, a.permDefault)
 	a.mu.Unlock()
 	return acp.NewSessionResponse{SessionId: acp.SessionId(sid)}, nil
 }
@@ -350,12 +381,21 @@ func (a *Agent) Prompt(_ context.Context, params acp.PromptRequest) (acp.PromptR
 	return acp.PromptResponse{StopReason: acp.StopReasonEndTurn}, nil
 }
 
-// SteerSession hands a mid-turn user message to the running turn. The turn
-// loop drains the inbox at checkpoints (loop top, tool-batch boundary), so the
-// model sees the message on its next request without cancelling work in
-// flight. ErrNoActiveTurn tells the caller to queue the message instead;
-// the message is already persisted, so a turn ending right now loses nothing —
-// the next replay picks it up.
+func (a *Agent) sessionSteer(sid string) *tools.SteerWatch {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if s := a.sessions[sid]; s != nil {
+		return s.steer
+	}
+	return nil
+}
+
+// SteerSession hands a mid-turn user message to the running turn. The message
+// is queued immediately. If the model is currently streaming, that sample is
+// interrupted so the next request can include the new input; tools already
+// running are left alone, except waits that can yield. ErrNoActiveTurn tells
+// the caller to queue the message instead; the message is already persisted,
+// so a turn ending right now loses nothing — the next replay picks it up.
 func (a *Agent) SteerSession(sid, text string) error {
 	if strings.TrimSpace(text) == "" {
 		return nil
@@ -363,17 +403,23 @@ func (a *Agent) SteerSession(sid, text string) error {
 	a.mu.Lock()
 	s, ok := a.sessions[sid]
 	active := ok && s.cancel != nil && s.accepting
-	defer a.mu.Unlock()
 	if !ok {
+		a.mu.Unlock()
 		return fmt.Errorf("session %s not found", sid)
 	}
 	if !active {
+		a.mu.Unlock()
 		return ErrNoActiveTurn
 	}
 	select {
 	case s.inbox <- text:
+		watch := s.steer
+		a.mu.Unlock()
+		watch.Notify()
+		s.preemptSample()
 		return nil
 	default:
+		a.mu.Unlock()
 		return ErrInboxFull
 	}
 }
@@ -399,6 +445,7 @@ func (a *Agent) turn(ctx context.Context, s *session, userText string, llm LLMCo
 	// Open the inbox only after history has been captured, avoiding duplicate
 	// delivery of an instruction persisted while the turn is starting.
 	discardInbox(s.inbox)
+	s.steer.Reset()
 	a.mu.Lock()
 	s.accepting = !review
 	a.mu.Unlock()
@@ -412,11 +459,17 @@ func (a *Agent) turn(ctx context.Context, s *session, userText string, llm LLMCo
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		before := len(messages)
 		messages = drainInbox(s.inbox, messages)
+		if len(messages) > before {
+			s.steer.Reset()
+		}
 		if historyChars(messages) > maxHistoryChars {
 			messages = shrinkOldToolResults(messages, keepLastToolResults)
 		}
 		var streamed bool
+		var partial strings.Builder
+		sampleCtx, stopSample := s.armSample(ctx)
 		streamOnce := func() (chatMessage, string, error) {
 			cfg := llm
 			if u := strings.TrimSpace(a.deps.Actor.Username); u != "" {
@@ -431,9 +484,10 @@ func (a *Agent) turn(ctx context.Context, s *session, userText string, llm LLMCo
 					a.deps.OnTokens(u.Total)
 				}
 			}
-			return cfg.chatStream(ctx, messages, openaiTools,
+			return cfg.chatStream(sampleCtx, messages, openaiTools,
 				func(chunk string) error {
 					streamed = true
+					partial.WriteString(chunk)
 					return a.emitText(ctx, sid, chunk)
 				},
 				func(chunk string) error {
@@ -442,10 +496,20 @@ func (a *Agent) turn(ctx context.Context, s *session, userText string, llm LLMCo
 			)
 		}
 		msg, finish, err := streamOnce()
-		if err != nil && !streamed && ctx.Err() == nil && isTransientLLMError(err) {
+		if err != nil && !streamed && ctx.Err() == nil && sampleCtx.Err() == nil && isTransientLLMError(err) {
 			// Upstream cut the SSE stream before emitting anything visible;
 			// one silent retry masks transient interruptions.
 			msg, finish, err = streamOnce()
+		}
+		preempted := ctx.Err() == nil && sampleCtx.Err() != nil
+		stopSample()
+		if err != nil && preempted {
+			// Keep any text already shown, then take the steer on the next sample.
+			// Incomplete tool calls from the interrupted stream are dropped.
+			if text := strings.TrimSpace(partial.String()); text != "" {
+				messages = append(messages, chatMessage{Role: "assistant", Content: text})
+			}
+			continue
 		}
 		if err != nil {
 			msg := err.Error()
@@ -479,6 +543,7 @@ func (a *Agent) turn(ctx context.Context, s *session, userText string, llm LLMCo
 			a.mu.Unlock()
 			if len(steered) > 0 {
 				messages = append(messages, steered...)
+				s.steer.Reset()
 				continue
 			}
 			if streamed {
@@ -899,13 +964,7 @@ func (a *Agent) ResumeSession(ctx context.Context, params acp.ResumeSessionReque
 		s.cancel = nil
 		return acp.ResumeSessionResponse{}, nil
 	}
-	a.sessions[sid] = &session{
-		id:         sid,
-		allowTools: make(map[string]bool),
-		denyTools:  make(map[string]bool),
-		permMode:   a.permDefault,
-		inbox:      make(chan string, steerInboxSize),
-	}
+	a.sessions[sid] = newSession(sid, a.permDefault)
 	return acp.ResumeSessionResponse{}, nil
 }
 func (a *Agent) SetSessionConfigOption(ctx context.Context, params acp.SetSessionConfigOptionRequest) (acp.SetSessionConfigOptionResponse, error) {

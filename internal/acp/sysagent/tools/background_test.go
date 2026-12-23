@@ -67,8 +67,8 @@ func TestBashRunInBackground(t *testing.T) {
 
 func TestBashRunInBackgroundLaunchFailure(t *testing.T) {
 	ex := &stubExec{
-		ws:  t.TempDir(),
-		res: &sandbox.ExecResult{ExitCode: 1, Stderr: []byte("workdir not found: /nope\n")},
+		ws:         t.TempDir(),
+		launchFail: &sandbox.ExecResult{ExitCode: 1, Stderr: []byte("workdir not found: /nope\n")},
 	}
 	reg := backgroundRegistry(t, ex)
 	_, err := reg.Call(context.Background(), tools.Actor{Username: "alice"}, "Bash",

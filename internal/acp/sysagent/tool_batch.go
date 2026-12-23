@@ -495,7 +495,7 @@ func (a *Agent) invokePrepared(ctx context.Context, sid string, prep preparedCal
 			_ = a.conn.SessionUpdate(ctx, acp.SessionNotification{SessionId: acp.SessionId(sid), Update: acp.UpdateToolCall(acp.ToolCallId(prep.tc.ID), acp.WithUpdateRawOutput(map[string]string{"stdout": tail}))})
 		}}
 	}
-	toolCtx := tools.WithInteractor(ctx, si)
+	toolCtx := tools.WithSteerWatch(tools.WithInteractor(ctx, si), a.sessionSteer(sid))
 	inv := a.deps.Gateway.Invoke(toolCtx, toolgw.Call{
 		Actor:       a.deps.Actor,
 		SessionID:   a.deps.SessionID,

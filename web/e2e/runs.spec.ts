@@ -1245,7 +1245,7 @@ test('coding Run keeps mentions, steering, queue and live diff on the selected c
   await pushChatFrame(page, { type: 'event', runId, event: { type: 'plan', steps: [{ content: '检查旧逻辑', status: 'in_progress' }] } })
   await expect(page.getByText(/检查旧逻辑/)).toBeVisible()
   await box.fill('保留接口')
-  await page.getByRole('button', { name: '补充到本轮' }).click()
+  await box.press('Enter')
   await expect.poll(() => actions.find(f => f.type === 'steer')).toMatchObject({ runId, text: '保留接口' })
   await pushChatFrame(page, { type: 'event', runId, event: { type: 'steer', id: 's', text: '保留接口' } })
   await expect(page.getByText(/本轮补充 · 保留接口/)).toBeVisible()

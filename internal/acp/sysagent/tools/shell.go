@@ -16,6 +16,10 @@ import (
 
 const (
 	defaultExecTimeout = 3 * time.Minute
+	defaultBashYield   = 10 * time.Second
+	maxBashYield       = 30 * time.Second
+	minBashYield       = time.Second
+	bashPollInterval   = 250 * time.Millisecond
 	maxExecOutput      = 32 << 10
 )
 
@@ -202,13 +206,14 @@ func RegisterShell(r *Registry, binder *AgentBinder) {
 		Name: "Bash",
 		Description: "Run a shell command in the selected Git Run repository or the session working directory. " +
 			"Use for git, builds, tests, and other command-line work. " +
-			"Set run_in_background to start a long command without blocking and get a job id back. " +
-			"The Browser cannot run shell commands.",
+			"The call waits briefly for the command to finish. If it is still running, Bash returns a job id and the command keeps going; " +
+			"read it with BashOutput and stop it with KillShell. A new user message also ends the wait early. " +
+			"Set run_in_background to return the job id immediately. The Browser cannot run shell commands.",
 		Mutating: true,
 		Parameters: objectSchema(map[string]any{
 			"command":           map[string]any{"type": "string", "description": "Shell command (passed to /bin/sh -c)"},
 			"workdir":           map[string]any{"type": "string", "description": "Absolute path or path relative to the selected Git Run repository, otherwise the session cwd"},
-			"timeout":           map[string]any{"type": "integer", "description": "Timeout in seconds (default 180; ignored when run_in_background is true)"},
+			"timeout":           map[string]any{"type": "integer", "description": "Seconds to wait before returning a job id for a still-running command (default 10, max 30). Ignored when run_in_background is true."},
 			"run_in_background": map[string]any{"type": "boolean", "description": "Start the command in the background and return a job id immediately (default false)"},
 		}, "command"),
 		Call: func(ctx context.Context, actor Actor, args json.RawMessage) (string, error) {
@@ -224,22 +229,7 @@ func RegisterShell(r *Registry, binder *AgentBinder) {
 			if in.RunInBackground {
 				return binder.startBackground(ctx, actor, in.Command, in.WorkDir)
 			}
-			id, err := binder.ensureID(ctx, actor)
-			if err != nil {
-				return "", err
-			}
-			timeout := defaultExecTimeout
-			if in.Timeout > 0 {
-				timeout = time.Duration(in.Timeout) * time.Second
-			}
-			out, err := binder.exec(ctx, id, []string{"/bin/sh", "-c", binder.shellCommand(in.Command)}, strings.TrimSpace(in.WorkDir), timeout)
-			if err != nil {
-				if out != "" {
-					return out, err
-				}
-				return "", err
-			}
-			return out, nil
+			return binder.runYielding(ctx, actor, in.Command, in.WorkDir, bashYield(in.Timeout))
 		},
 	})
 	registerBackground(r, binder)

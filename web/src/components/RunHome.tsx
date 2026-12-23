@@ -264,7 +264,13 @@ export function RunComposer(props: ComposerProps) {
       if (input.current?.value === draft) change('')
     }
   }
-  const send = () => { if (!locked && ready) submit(draft.trim()) }
+  const send = () => {
+    if (locked) {
+      if (props.direct && draft.trim() && connected && !props.directing) void sendDuringRun('steer')
+      return
+    }
+    if (ready) submit(draft.trim())
+  }
   const hint = t(auto ? 'run.autoHint' : 'run.manualHint')
   return (
     <>

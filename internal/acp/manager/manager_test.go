@@ -99,6 +99,13 @@ func (w runWorkspace) EnsureAgent(context.Context, string) (*sandbox.Sandbox, er
 
 func (w runWorkspace) Exec(_ context.Context, _ string, req sandbox.ExecRequest) (*sandbox.ExecResult, error) {
 	w.execs <- req
+	script := ""
+	if len(req.Cmd) >= 3 {
+		script = req.Cmd[2]
+	}
+	if strings.Contains(script, "OFFSET") {
+		return &sandbox.ExecResult{Stdout: []byte("STATUS exited\nEXIT 0\nSIZE 0\nOFFSET 0\n---\n")}, nil
+	}
 	return &sandbox.ExecResult{}, nil
 }
 
@@ -141,7 +148,7 @@ func TestGitRunShellDirectory(t *testing.T) {
 		}}})
 	}))
 	defer llm.Close()
-	ws := runWorkspace{execs: make(chan sandbox.ExecRequest, 1)}
+	ws := runWorkspace{execs: make(chan sandbox.ExecRequest, 8)}
 	m := manager.New(nil, ws, nil, manager.SysDeps{
 		AgentSlots: ws,
 		LLM: func(string) sysagent.LLMConfig {
@@ -164,12 +171,16 @@ func TestGitRunShellDirectory(t *testing.T) {
 		}
 		select {
 		case req := <-ws.execs:
-			dir, cmd := req.WorkDir, req.Cmd[2]
-			if tc.background {
-				dir, cmd = req.Env["ROUNDPEN_BG_WORKDIR"], req.Env["ROUNDPEN_BG_CMD"]
-			}
+			dir, cmd := req.Env["ROUNDPEN_BG_WORKDIR"], req.Env["ROUNDPEN_BG_CMD"]
 			if dir != tc.want || !strings.HasPrefix(cmd, devenv.ShellPrefix) || !strings.HasSuffix(cmd, "node --version") {
 				t.Fatalf("%+v: dir=%q cmd=%q", tc, dir, cmd)
+			}
+			if !tc.background {
+				select {
+				case <-ws.execs:
+				case <-time.After(2 * time.Second):
+					t.Fatalf("%+v: Bash did not poll the job", tc)
+				}
 			}
 		default:
 			t.Fatalf("%+v: Bash was not executed", tc)
