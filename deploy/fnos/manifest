@@ -32,4 +32,4 @@ service_port          = 9527
 checkport             = true
 ctl_stop              = true
 disable_authorization_path = false
-changelog             = 2.6.29 任务进行中可以直接补充要求。助手会尽快回应，正在执行的命令继续跑。
+changelog             = 2.6.30 手机上待审批可以直接确认。待处理、运行历史和重新进入会话都会给出允许一次，不再一直转圈。
