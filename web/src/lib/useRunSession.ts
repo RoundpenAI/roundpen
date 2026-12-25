@@ -7,9 +7,11 @@ import {
   type AgentMessage,
   type AgentMessageMeta,
   type AgentSession,
+  type AssistTicket,
   type StoredRunStatus,
   ApiError,
 } from '../api'
+import { pendingPermForSession } from './pendingPerm'
 import {
   WS_CONNECT_TIMEOUT_MS,
   wsCloseDetail,
@@ -200,6 +202,9 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, c
   const localTurn = useRef(false)
   const [histReady, setHistReady] = useState(false)
   const [statusReady, setStatusReady] = useState(false)
+  const [pendingReady, setPendingReady] = useState(false)
+  const statusReadyRef = useRef(false)
+  const answeredTickets = useRef(new Set<string>())
   const [wsStatus, setWsStatus] = useState<WsUiStatus>('connecting')
   const [wsDetail, setWsDetail] = useState<string | null>(null)
   const wsOpen = wsStatus === 'open'
@@ -227,6 +232,45 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, c
       cancelled = true
     }
   }, [id, retry])
+
+  // The phone WebView can open the event stream without delivering its body.
+  // Pending tickets already carry the request id and options, so approval
+  // can be shown and answered from REST while the stream stays silent.
+  useEffect(() => {
+    if (!id || !histReady) return
+    let disposed = false
+    let restTicket: string | null = null
+    const apply = (tickets: AssistTicket[]) => {
+      if (disposed || statusReadyRef.current) return
+      const next = pendingPermForSession(tickets, id)
+      setPendingReady(true)
+      if (next) {
+        if (answeredTickets.current.has(next.ticketId)) return
+        restTicket = next.ticketId
+        setPerm(next)
+        return
+      }
+      if (restTicket) {
+        const gone = restTicket
+        restTicket = null
+        setPerm((current) => current?.ticketId === gone ? null : current)
+      }
+    }
+    const load = async () => {
+      try {
+        const res = await assistantsApi.pendingTickets()
+        apply(res.tickets ?? [])
+      } catch {
+        if (!disposed) setPendingReady(true)
+      }
+    }
+    void load()
+    const timer = window.setInterval(() => { void load() }, 3000)
+    return () => {
+      disposed = true
+      window.clearInterval(timer)
+    }
+  }, [id, histReady])
 
   useEffect(() => {
     if (!id || !histReady) return
@@ -405,11 +449,14 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, c
             queueVersion = msg.queueVersion ?? 0
             setPendingRuns(msg.pending ?? [])
           }
+          statusReadyRef.current = true
           setStatusReady(true)
           if (msg.busy) setBusy(true)
           if (msg.perm?.ticketId) {
             setPerm(msg.perm)
             setApprovalError(null)
+          } else {
+            setPerm(null)
           }
           return
         }
@@ -632,8 +679,8 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, c
       }
       clearOpenTimer()
       announcedOpen = false
+      statusReadyRef.current = false
       setStatusReady(false)
-      setPerm(null)
       setAutoMode(false)
       setWsStatus('connecting')
       if (attempt === 0) setWsDetail(null)
@@ -705,7 +752,8 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, c
           localTurn.current = false
           observing = false
           setDeciding(null)
-          setPerm(null)
+          statusReadyRef.current = false
+          setStatusReady(false)
           setAutoMode(false)
           scheduleReconnect(wsCloseDetail(1000, 'stream ended'))
         } catch (err) {
@@ -717,7 +765,8 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, c
           localTurn.current = false
           observing = false
           setDeciding(null)
-          setPerm(null)
+          statusReadyRef.current = false
+          setStatusReady(false)
           setAutoMode(false)
           const detail = err instanceof Error && err.message ? err.message : '事件流连接失败'
           scheduleReconnect(detail)
@@ -855,6 +904,10 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, c
         resolution,
         note: option.name || option.optionId,
       })
+      answeredTickets.current.add(ticketId)
+      setPerm((current) => current?.ticketId === ticketId ? null : current)
+      setDeciding((current) => current === ticketId ? null : current)
+      void refreshPending()
     } catch (e) {
       setApprovalError(e instanceof Error ? e.message : '提交失败，请重试')
       setDeciding((current) => current === ticketId ? null : current)
@@ -863,7 +916,7 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, c
 
   return {
     session, messages, busy, queued, error, perm, browserSeen,
-    histReady, statusReady, reload: () => { setError(null); setRetry(n => n + 1) }, wsStatus, wsDetail,
+    histReady, statusReady, pendingReady, reload: () => { setError(null); setRetry(n => n + 1) }, wsStatus, wsDetail,
     wsOpen, autoMode, deciding, approvalError, toggleAuto, submit, followUp, cancel, answerPerm,
     direct, canSteer, pendingRuns, directing,
   }

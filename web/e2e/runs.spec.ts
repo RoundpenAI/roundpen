@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
+import { expect, test } from './fixtures'
 import { live, loginViaApi } from './helpers'
 import { installChatStreamMock, pushChatFrame, type ChatActionFrame } from './chatStreamMock'
 
@@ -116,6 +117,8 @@ test('start, inspect and approve, check delivery, then draft a verification run'
   await expect(page.getByText('new.ts')).toHaveCount(0)
   await pushChatFrame(page, { type: 'permission_request', ticketId: 'ticket-1', requestId: 'write-1', title: 'Write',
     options: [{ optionId: 'allow', name: 'Allow once', kind: 'allow_once' }] })
+  await expect(page.getByRole('dialog').getByRole('region', { name: 'Run #3 · 请确认工具请求' })).toBeVisible()
+  await page.keyboard.press('Escape')
   await page.getByRole('button', { name: '待审批' }).click()
   await expect(page.getByRole('dialog').getByRole('region', { name: 'Run #3 · 请确认工具请求' })).toBeVisible()
   await expect(page.getByText('new.ts', { exact: true })).toBeVisible()
@@ -230,7 +233,7 @@ test('replying from Run 2 keeps its number, approval and transcript even after R
   await expect(page).toHaveURL(session + '?run=2')
   await expect(page.getByText('见 README', { exact: true })).toBeVisible()
   await expect(page.getByText('请核对计数器测试')).toHaveCount(0)
-  await page.getByRole('button', { name: '待审批' }).click()
+  await expect(page.getByRole('dialog').getByRole('button', { name: '允许一次' })).toBeVisible()
   expect(sent).toHaveLength(1)
   await page.getByRole('dialog').getByRole('button', { name: '允许一次' }).click()
   await expect(page.getByText('继续完成')).toBeVisible()
@@ -391,9 +394,12 @@ test('review a long command in place from history, saved Run and the session lis
   })
   const dialog = page.getByRole('dialog', { name: '请确认工具请求' })
   await page.goto(session)
-  await page.locator('.run-row').getByRole('button', { name: '审批', exact: true }).click()
   await expect(dialog).toBeVisible()
   await expect(page).toHaveURL(session)
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await page.locator('.run-row').getByRole('button', { name: '审批', exact: true }).click()
+  await expect(dialog).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(dialog).toHaveCount(0)
   await expect(page.getByRole('button', { name: '允许一次', exact: true })).toBeInViewport({ ratio: 1 })
@@ -415,6 +421,84 @@ test('review a long command in place from history, saved Run and the session lis
   await dialog.getByRole('button', { name: '允许一次', exact: true }).click()
   await expect(dialog).toHaveCount(0)
   await expect(page.getByRole('button', { name: '待审批' })).toHaveCount(0)
+  expect(sent).toEqual([{ type: 'permission', requestId: 'bash-2', optionId: 'allow' }])
+})
+
+test('inbox lists an approval button and opens the confirmation dialog', async ({ page }) => {
+  const run = { ...stored, number: 2, status: 'approval', finishedAt: undefined, repository: '' }
+  const request = { ...rows[4], runNumber: 2, runStatus: run.status, runId: run.id, content: run.prompt }
+  await loginViaApi(page)
+  await page.route('**/v1/assistants', r => r.fulfill({ json: { assistants: [agent] } }))
+  await page.route('**/v1/me/assist-tickets/pending', r => r.fulfill({ json: { count: 1, tickets: [{
+    id: 'ticket-2', userId: 'admin', assistantId: agent.id, sessionId: 'sess-seed',
+    kind: 'permission', status: 'pending', title: bashTitle, reason: '', contextSummary: bashTitle,
+    askHuman: '', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+    payload: { runId: run.id, requestId: 'bash-2', toolTitle: bashTitle, input: { command: 'git status --short' },
+      options: [{ optionId: 'allow', name: 'Allow once', kind: 'allow_once' },
+        { optionId: 'reject', name: 'Reject', kind: 'reject_once' }] },
+  }] } }))
+  await page.route('**/v1/agent-sessions/sess-seed/messages', r => r.fulfill({ json: { messages: [request] } }))
+  await installChatStreamMock(page, {
+    initialFrames: [{ type: 'status', busy: true, perm: {
+      runId: run.id, ticketId: 'ticket-2', requestId: 'bash-2', title: bashTitle,
+      input: { command: 'git status --short' },
+      options: [{ optionId: 'allow', name: 'Allow once', kind: 'allow_once' },
+        { optionId: 'reject', name: 'Reject', kind: 'reject_once' }],
+    } }],
+    onAction: () => {},
+  })
+  const dialog = page.getByRole('dialog', { name: '请确认工具请求' })
+  await page.goto(session)
+  await expect(dialog).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await page.getByRole('button', { name: '待处理' }).click()
+  await expect(page.locator('.rp-inbox-item').getByRole('button', { name: '审批', exact: true })).toBeVisible()
+  await page.locator('.rp-inbox-item').getByRole('button', { name: '审批', exact: true }).click()
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByRole('button', { name: '允许一次', exact: true })).toBeInViewport({ ratio: 1 })
+  await expect(dialog.getByRole('button', { name: '拒绝', exact: true })).toBeInViewport({ ratio: 1 })
+  await expect(page).toHaveURL(session)
+})
+
+test('approval stays usable when the event stream never delivers its status', async ({ page }) => {
+  const run = { ...stored, number: 2, status: 'approval', finishedAt: undefined, repository: '' }
+  const request = { ...rows[4], runNumber: 2, runStatus: run.status, runId: run.id, content: run.prompt }
+  const sent: ChatActionFrame[] = []
+  await loginViaApi(page)
+  await page.setViewportSize({ width: 390, height: 740 })
+  await page.route('**/v1/assistants', r => r.fulfill({ json: { assistants: [agent] } }))
+  await page.route('**/v1/runs?*', r => r.fulfill({ json: { runs: [run] } }))
+  await page.route('**/v1/agent-sessions/sess-seed', r => r.fulfill({ json: {
+    id: 'sess-seed', assistantId: agent.id, title: '审批', providerId: 'sysadmin',
+  } }))
+  await page.route('**/v1/agent-sessions/sess-seed/messages', r => r.fulfill({ json: { messages: [request] } }))
+  await page.route('**/v1/me/assist-tickets/pending', r => r.fulfill({ json: { count: 1, tickets: [{
+    id: 'ticket-2', userId: 'admin', assistantId: agent.id, sessionId: 'sess-seed',
+    kind: 'permission', status: 'pending', title: bashTitle, reason: '', contextSummary: bashTitle,
+    askHuman: '', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+    payload: { runId: run.id, requestId: 'bash-2', toolTitle: bashTitle, input: { command: 'git status --short' },
+      options: [{ optionId: 'allow', name: 'Allow once', kind: 'allow_once' },
+        { optionId: 'reject', name: 'Reject', kind: 'reject_once' }] },
+  }] } }))
+  await page.route('**/v1/assist-tickets/ticket-2/resolve', r => r.fulfill({ json: {} }))
+  await installChatStreamMock(page, {
+    initialFrames: [],
+    onAction: frame => { if (frame.type !== 'auto') sent.push(frame) },
+  })
+  const dialog = page.getByRole('dialog', { name: '请确认工具请求' })
+  await page.goto(session)
+  await expect(dialog.getByRole('button', { name: '允许一次', exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: '待处理' }).click()
+  await page.locator('.rp-inbox-item').getByRole('button', { name: '审批', exact: true }).click()
+  await expect(dialog.getByRole('button', { name: '允许一次', exact: true })).toBeInViewport({ ratio: 1 })
+  await page.goto('/runs')
+  await page.getByRole('button', { name: '审批', exact: true }).click()
+  await expect(dialog.getByText('git status --short', { exact: true })).toBeVisible()
+  await expect(dialog.getByRole('button', { name: '允许一次', exact: true })).toBeInViewport({ ratio: 1 })
+  await dialog.getByRole('button', { name: '允许一次', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
   expect(sent).toEqual([{ type: 'permission', requestId: 'bash-2', optionId: 'allow' }])
 })
 

@@ -999,6 +999,7 @@ func (r *runner) waitPermission(ctx context.Context, req acp.RequestPermissionRe
 			ContextSummary: title,
 			AskHuman:       askHuman,
 			Payload: map[string]any{
+				"runId":     r.runID,
 				"requestId": reqID,
 				"options":   req.Options,
 				"toolTitle": title,

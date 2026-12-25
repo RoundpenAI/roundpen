@@ -479,7 +479,11 @@ body[theme-mode=dark] {
 .run-live-review { border: 0; cursor: pointer; }
 .run-live-review .rp-primary { min-height: 32px; padding-block: 4px; }
 .run-approval-request p { margin: 0 0 8px; overflow-wrap: anywhere; }
-.run-approval-actions { flex: none; max-height: 55%; }
+.run-approval-actions { flex: none; max-height: 55%; position: sticky; bottom: 0; background: inherit; }
+.rp-inbox-item { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.rp-inbox-item .rp-nav-item { flex: 1; min-width: 0; height: auto; min-height: 44px; white-space: normal; }
+.rp-inbox-title { min-width: 0; overflow-wrap: anywhere; white-space: normal; }
+.rp-inbox-item .rp-primary { flex: none; min-height: 36px; }
 .run-approval h2 { padding: 4px 0 10px; overflow-wrap: anywhere; font-size: 15px; gap: 8px; }
 .run-approval h2 .semi-icon { color: var(--warn); }
 .run-approval-detail { margin: 0 0 10px; }

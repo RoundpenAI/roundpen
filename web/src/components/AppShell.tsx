@@ -30,7 +30,10 @@ import { publicAsset } from '../lib/publicAsset'
 import { useT } from '../i18n'
 import { useUiPreference } from './SemiAppProvider'
 import { localizePermissionTitle } from '../lib/localizePermission'
+import { ticketSessionPath } from '../lib/assistTickets'
+import { SessionApproval } from './RunApproval'
 import { useAssistantLayout } from './AssistantLayout'
+import type { AssistTicket } from '../api'
 import {
   matchPrimaryMenu,
   readPrimaryCollapsed,
@@ -78,6 +81,7 @@ export function AppShell() {
   const [collapsed, setCollapsed] = useState(readPrimaryCollapsed)
   const [mobileOpen, setMobileOpen] = useState(false)
   const [inbox, setInbox] = useState(false)
+  const [reviewTicket, setReviewTicket] = useState<AssistTicket | null>(null)
   const active = matchPrimaryMenu(location.pathname)
   const menus = visiblePrimaryMenus(user?.role === 'admin')
 
@@ -90,6 +94,16 @@ export function AppShell() {
     setMobileOpen(false)
     setInbox(false)
     navigate(to)
+  }
+
+  const openTicket = (ticket: AssistTicket) => {
+    setMobileOpen(false)
+    setInbox(false)
+    if (ticket.kind === 'permission' && ticket.sessionId) {
+      setReviewTicket(ticket)
+      return
+    }
+    go(ticketSessionPath(ticket) ?? `/a/${ticket.assistantId}`)
   }
 
   const openRuns = () => {
@@ -296,22 +310,39 @@ export function AppShell() {
           <p className="rp-muted">{t('nav.noPending')}</p>
         )}
         {pending.map((ticket) => (
-          <button
-            className="rp-nav-item"
-            key={ticket.id}
-            onClick={() =>
-              go(
-                ticket.sessionId
-                  ? `/a/${ticket.assistantId}/s/${ticket.sessionId}`
-                  : `/a/${ticket.assistantId}`,
-              )
-            }
-          >
-            <span className="rp-truncate">{localizePermissionTitle(ticket.title, t)}</span>
-            <IconChevronRight />
-          </button>
+          <div className="rp-inbox-item" key={ticket.id}>
+            <button
+              className="rp-nav-item"
+              onClick={() => openTicket(ticket)}
+            >
+              <span className="rp-inbox-title">{localizePermissionTitle(ticket.title, t)}</span>
+            </button>
+            {ticket.kind === 'permission' && ticket.sessionId ? (
+              <button
+                type="button"
+                className="rp-primary"
+                aria-haspopup="dialog"
+                onClick={() => openTicket(ticket)}
+              >
+                {t('run.openApproval')}
+              </button>
+            ) : (
+              <IconChevronRight />
+            )}
+          </div>
         ))}
       </SideSheet>
+      {reviewTicket?.sessionId && (
+        <SessionApproval
+          key={reviewTicket.id}
+          sessionId={reviewTicket.sessionId}
+          ticketId={reviewTicket.id}
+          close={() => {
+            setReviewTicket(null)
+            void refreshPending()
+          }}
+        />
+      )}
       <div className="rp-shell-content">
         <div className="rp-mobile-bar">
           <button

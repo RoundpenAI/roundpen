@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { IconClose, IconShield } from '@douyinfe/semi-icons'
 import { Spin } from '@douyinfe/semi-ui-19'
 import type { StoredRun } from '../api'
@@ -28,7 +28,7 @@ function ApprovalDialog({ children, onClose }: { children: ReactNode; onClose: (
 
 export function RunApproval({ live, number, onClose }: { live: Live; number?: number; onClose?: () => void }) {
   const t = useT()
-  const { messages, perm, wsOpen } = live
+  const { messages, perm } = live
   if (!perm) return null
   // The SSE request identifies the pending call. Its input may only be
   // available on the preceding tool event, including after a reconnect.
@@ -60,7 +60,7 @@ export function RunApproval({ live, number, onClose }: { live: Live; number?: nu
             ? approvalLabels[o.optionId as keyof typeof approvalLabels] : null
           return (
             <button key={o.optionId} className={o.kind === 'allow_once' ? 'rp-primary' : 'rp-link'}
-              disabled={!wsOpen || live.deciding === perm.ticketId} onClick={() => void live.answerPerm(o)}
+              disabled={live.deciding === perm.ticketId} onClick={() => void live.answerPerm(o)}
               title={o.kind !== 'allow_once' ? t('run.scope') : undefined}>
               {key ? t(key) : o.name || o.optionId}
             </button>
@@ -72,10 +72,30 @@ export function RunApproval({ live, number, onClose }: { live: Live; number?: nu
   return onClose ? <ApprovalDialog onClose={onClose}>{content}</ApprovalDialog> : content
 }
 
+// Inbox tickets know the session, not always the Run id. Connect in review
+// mode and show whatever permission is currently pending on that session.
+export function SessionApproval({ sessionId, ticketId, close }: {
+  sessionId: string
+  ticketId: string
+  close: () => void
+}) {
+  const { refreshPending } = useAssistantLayout()
+  const live = useRunSession(sessionId, refreshPending, 'review')
+  const ticket = live.perm?.ticketId === ticketId ? ticketId : undefined
+  const seen = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (seen.current && seen.current !== ticket) close()
+    else if (ticket) seen.current = ticket
+  }, [ticket, close])
+  if (ticket) return <RunApproval live={live} onClose={close} />
+  return <ApprovalDialog onClose={close}>
+    <ApprovalWait live={live} />
+  </ApprovalDialog>
+}
+
 // Connect only while the user is reviewing this record. A session can already
 // be on a newer Run by the time its history row is clicked.
 export function StoredApproval({ run, close }: { run: StoredRun; close: () => void }) {
-  const t = useT()
   const { refreshPending } = useAssistantLayout()
   const live = useRunSession(run.sessionId, refreshPending, 'review')
   const current = live.messages.findLast(m => m.role === 'user' && m.meta?.type !== 'steer')
@@ -88,10 +108,21 @@ export function StoredApproval({ run, close }: { run: StoredRun; close: () => vo
   }, [ticket, close])
   if (ticket) return <RunApproval live={live} number={run.number} onClose={close} />
   return <ApprovalDialog onClose={close}>
-    <div className="dev-body" role="status">
-      {live.error || live.wsDetail || (live.statusReady ? t('run.noApproval') : <Spin />)}
-    </div>
+    <ApprovalWait live={live} />
   </ApprovalDialog>
+}
+
+function ApprovalWait({ live }: { live: Live }) {
+  const t = useT()
+  const [waited, setWaited] = useState(false)
+  useEffect(() => {
+    const timer = window.setTimeout(() => setWaited(true), 8000)
+    return () => window.clearTimeout(timer)
+  }, [])
+  const waiting = !live.statusReady && !waited
+  return <div className="dev-body" role="status">
+    {live.error || (!waiting && live.wsDetail) || (waiting ? <Spin /> : t('run.noApproval'))}
+  </div>
 }
 
 function approvalInputPreview(input: unknown): { summary: string; body: string } | null {

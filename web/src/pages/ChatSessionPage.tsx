@@ -52,8 +52,9 @@ function Session({ id }: { id: string }) {
   const assistant = assistants.find(a => a.id === session?.assistantId)
   const pendingHandled = useRef(false)
   const scroller = useRef<HTMLDivElement>(null)
-  const [reviewTicket, setReviewTicket] = useState<string | null>(null)
-  const reviewApproval = perm ? () => setReviewTicket(perm.ticketId) : undefined
+  const [dismissedTicket, setDismissedTicket] = useState<string | null>(null)
+  const reviewingApproval = !!perm && dismissedTicket !== perm.ticketId
+  const reviewApproval = perm ? () => setDismissedTicket(null) : undefined
   const state = perm ? 'approval' : queued ? 'queued' : busy ? 'running' : undefined
   const selected = params.get('run')
   const record = params.get('record')
@@ -285,7 +286,7 @@ function Session({ id }: { id: string }) {
           </div>
           {perm ? (
             <RunApproval key={perm.ticketId} live={live} number={current?.number}
-              onClose={reviewTicket === perm.ticketId ? () => setReviewTicket(null) : undefined} />
+              onClose={reviewingApproval ? () => setDismissedTicket(perm.ticketId) : undefined} />
           ) : run && (
             <div className="run-dock">
               <div className="run-width">{tools}{composer}</div>
