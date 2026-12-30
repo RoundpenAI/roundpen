@@ -83,6 +83,7 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/projects", h.create)
 	mux.HandleFunc("GET /v1/projects/{key}", h.get)
 	mux.HandleFunc("PATCH /v1/projects/{key}", h.patch)
+	mux.HandleFunc("DELETE /v1/projects/{key}", h.deleteProject)
 	mux.HandleFunc("POST /v1/projects/{key}/ensure-session", h.ensureSession)
 	mux.HandleFunc("POST /v1/projects/{key}/ensure-repo", h.ensureRepo)
 	mux.HandleFunc("GET /v1/projects/{key}/workers", h.listWorkers)
@@ -206,6 +207,19 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"project": p})
+}
+
+func (h *Handler) deleteProject(w http.ResponseWriter, r *http.Request) {
+	user := auth.GetUser(r.Context())
+	if user == nil {
+		httpx.WriteErr(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	if err := h.Store.Delete(r.Context(), user.Username, r.PathValue("key")); err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) patch(w http.ResponseWriter, r *http.Request) {
@@ -931,6 +945,8 @@ func writeStoreErr(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, ErrNotFound):
 		httpx.WriteErr(w, http.StatusNotFound, "project not found")
+	case errors.Is(err, ErrProjectBusy):
+		httpx.WriteErr(w, http.StatusConflict, err.Error())
 	case errors.Is(err, ErrSlugTaken):
 		httpx.WriteErr(w, http.StatusConflict, "project slug already exists")
 	case errors.Is(err, ErrSubNotFound):

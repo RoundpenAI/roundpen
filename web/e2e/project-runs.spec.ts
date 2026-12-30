@@ -159,3 +159,49 @@ for (const width of [1280, 390]) {
     await expect(rows.last()).toBeInViewport()
   })
 }
+
+for (const width of [1280, 390]) {
+  test('delete a project with confirmation and refresh navigation at ' + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 })
+    await loginViaApi(page)
+    const project = {
+      id: 'p9', key: 'PRJ-9', name: '删除测试', repoPath: 'projects/to-delete',
+      status: 'active', automatic: true,
+    }
+    let attempts = 0
+    await page.route(/\/v1\/projects(\?.*)?$/, r =>
+      r.fulfill({ json: { projects: attempts < 2 ? [project] : [] } }))
+    await page.route('**/v1/projects/PRJ-9', r => {
+      if (r.request().method() !== 'DELETE') return r.fulfill({ json: { project } })
+      attempts++
+      if (attempts === 1) return r.fulfill({ status: 409, json: { error: 'busy' } })
+      return r.fulfill({ status: 204 })
+    })
+    await page.route('**/v1/projects/PRJ-9/recap?*', r =>
+      r.fulfill({ json: { summary: '', notes: [] } }))
+    await page.goto('/projects')
+    const trigger = page.getByRole('button', { name: '删除项目「删除测试」' })
+    const dialog = page.getByRole('dialog')
+    await trigger.click()
+    await expect(dialog).toContainText('projects/to-delete')
+    await expect(dialog).toContainText('Run 历史')
+    await dialog.getByText('取消', { exact: true }).click()
+    await expect(dialog).toBeHidden()
+    expect(attempts).toBe(0)
+    await expect(page).toHaveURL(/\/projects$/)
+    await trigger.click()
+    await dialog.getByText('删除', { exact: true }).click()
+    await expect(dialog).toContainText('请先结束或取消任务')
+    if (width < 768) {
+      await dialog.getByText('取消', { exact: true }).click()
+      await page.locator('.rp-projects-table').getByText(project.name, { exact: true }).click()
+      await page.getByText('管理项目', { exact: true }).click()
+      await trigger.click()
+    }
+    await dialog.getByText('删除', { exact: true }).click()
+    await expect(page).toHaveURL(/\/projects$/)
+    await expect(page.locator('.rp-projects-table')).toContainText('还没有项目')
+    await expect(page.locator('.rp-recent-project').filter({ hasText: project.name })).toHaveCount(0)
+    expect(attempts).toBe(2)
+  })
+}

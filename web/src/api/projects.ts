@@ -105,6 +105,8 @@ export const projects = {
     }),
   get: (key: string) =>
     api<{ project: Project }>(`/v1/projects/${key}`),
+  delete: (key: string) =>
+    api<void>(`/v1/projects/${encodeURIComponent(key)}`, { method: 'DELETE' }),
   update: (
     key: string,
     body: {

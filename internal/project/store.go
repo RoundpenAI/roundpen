@@ -18,6 +18,8 @@ var ErrNotFound = errors.New("project not found")
 // ErrSlugTaken is returned when the user already has a project with that slug.
 var ErrSlugTaken = errors.New("project slug already exists")
 
+var ErrProjectBusy = errors.New("project has unfinished runs or workers")
+
 // Store persists projects.
 type Store struct {
 	DB *sql.DB
@@ -175,6 +177,60 @@ func (s *Store) Update(ctx context.Context, userID, keyOrID string, in UpdateInp
 		return nil, err
 	}
 	return s.Get(ctx, userID, cur.ID)
+}
+
+// Delete removes the project view, never the working copy or remote. The
+// project foreign keys detach issues and children and remove workers/hooks.
+func (s *Store) Delete(ctx context.Context, owner, keyOrID string) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// Match the lock order in Merge and Run admission. Lock the project
+	// before checking workers so a new FK reference can't slip through.
+	if _, err = tx.ExecContext(ctx, `SELECT username FROM users WHERE username=$1 FOR UPDATE`, owner); err != nil {
+		return err
+	}
+	var id string
+	var coordinator sql.NullString
+	err = tx.QueryRowContext(ctx, `SELECT id,coordinator_assistant_id FROM projects
+		WHERE user_id=$1 AND (key=$2 OR id=$2) FOR UPDATE`, owner, keyOrID).Scan(&id, &coordinator)
+	if err != nil {
+		return projectError(err)
+	}
+	var busy bool
+	err = tx.QueryRowContext(ctx, `SELECT
+		EXISTS (SELECT FROM project_workers WHERE project_id=$1 AND status IN ('queued','running'))
+		OR EXISTS (SELECT FROM agent_runs WHERE project_id=$1 AND status IN ('running','approval'))`, id).Scan(&busy)
+	if err != nil {
+		return err
+	}
+	if busy {
+		return ErrProjectBusy
+	}
+	// Keep old Runs detached when the Git history backfill runs again.
+	if _, err = tx.ExecContext(ctx, `UPDATE agent_runs SET project_id=NULL,project_detached=true
+		WHERE project_id=$1`, id); err != nil {
+		return err
+	}
+	// Once the FK is cleared an active project chat would become the
+	// assistant's primary chat. Retain its transcript but close the session.
+	if _, err = tx.ExecContext(ctx, `UPDATE agent_sessions SET status='stopped',updated_at=now()
+		WHERE user_id=$1 AND (project_id=$2 OR assistant_id=$3) AND status<>'stopped'`,
+		owner, id, coordinator); err != nil {
+		return err
+	}
+	if coordinator.Valid {
+		if _, err = tx.ExecContext(ctx, `UPDATE assistants SET status='disabled',updated_at=now()
+			WHERE user_id=$1 AND id=$2 AND kind='coordinator'`, owner, coordinator); err != nil {
+			return err
+		}
+	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM projects WHERE user_id=$1 AND id=$2`, owner, id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // SetCoordinatorSession records the latest coordinator chat session id.

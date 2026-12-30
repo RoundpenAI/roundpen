@@ -5,6 +5,7 @@ import { Toast } from '@douyinfe/semi-ui-19'
 import { projects, runsApi, type Project, type StoredRun } from '../api'
 import { useT } from '../i18n'
 import { AssistantActions } from './AssistantActions'
+import { DeleteProjectButton } from './DeleteProjectButton'
 import { pickHomeAssistant } from '../lib/assistants'
 import { runSessionUrl } from '../lib/runs'
 import { useAssistantLayout } from './AssistantLayout'
@@ -262,6 +263,8 @@ export function ProjectRuns({ project: p, onChange }: Props) {
               </button>
             </div>
           )}
+          <DeleteProjectButton project={p} disabled={busy}
+            onDeleted={() => navigate('/projects', { replace: true })} />
         </details>
       </div>
       {p.parentKey && (

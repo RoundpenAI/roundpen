@@ -32,4 +32,4 @@ service_port          = 9527
 checkport             = true
 ctl_stop              = true
 disable_authorization_path = false
-changelog             = 2.6.34 浏览器快照可读取网页正文中的回执、校验提示和提交结果。将浏览器交还助手后，可以直接核对表单提交情况。
+changelog             = 2.6.35 项目列表和详情页均可删除项目，保留代码、Run 历史和事项。有未完成任务时会提示先结束任务。
