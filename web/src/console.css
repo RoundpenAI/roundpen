@@ -795,6 +795,10 @@ body[theme-mode=dark] {
 .project-recap { background: var(--inset); padding: clamp(16px, 3cqw, 24px); border-radius: 14px; margin: 12px 0 24px; }
 .project-recap h3 { color: var(--muted); font-size: 13px; }
 .project-recap p { font-size: 15px; line-height: 1.75; white-space: pre-line; overflow-wrap: anywhere; margin: 8px 0 0; color: var(--ink); }
+.project-issues { max-height: 240px; overflow: auto; color: var(--muted); font-size: 14px; }
+.project-issues a { display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: 10px; padding: 12px 6px; color: var(--ink); text-decoration: none; overflow-wrap: anywhere; border-radius: 6px; }
+.project-issues a:hover, .project-issues a:focus-visible { background: var(--inset); color: var(--accent); outline-offset: -2px; }
+.project-issues small { color: var(--muted); }
 .project-launch { margin-top: 16px; justify-content: flex-end; }
 .project-launch select { max-width: min(240px,100%); }
 .project-attention { display: flex; align-items: center; gap: 12px; color: var(--ink); text-decoration: none; margin-top: 10px; }

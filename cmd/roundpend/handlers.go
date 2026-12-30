@@ -1003,25 +1003,6 @@ func (c taskSessionContinuer) ContinueTaskSession(ctx context.Context, user *sto
 	return nil
 }
 
-// projectSessionBinder lets issue create auto-attach a project from the coordinator session.
-type projectSessionBinder struct {
-	Store interface {
-		GetByCoordinatorSession(ctx context.Context, userID, sessionID string) (*project.Project, error)
-		GetByCoordinatorAssistant(ctx context.Context, userID, assistantID string) (*project.Project, error)
-	}
-}
-
-func (b projectSessionBinder) ProjectIDForSession(ctx context.Context, userID, sessionID string) (string, error) {
-	if b.Store == nil {
-		return "", project.ErrNotFound
-	}
-	p, err := b.Store.GetByCoordinatorSession(ctx, userID, sessionID)
-	if err == nil {
-		return p.ID, nil
-	}
-	return "", err
-}
-
 // issueIDResolver adapts issue.Store for project.Handler.Issues.
 type issueIDResolver struct {
 	Store interface {

@@ -4,6 +4,7 @@ import { IconChevronRight, IconFolder, IconPlay, IconRefresh } from '@douyinfe/s
 import { Toast } from '@douyinfe/semi-ui-19'
 import { projects, runsApi, type Project, type StoredRun } from '../api'
 import { useT } from '../i18n'
+import { IssueBoardPanel } from './IssueBoardPanel'
 import { AssistantActions } from './AssistantActions'
 import { DeleteProjectButton } from './DeleteProjectButton'
 import { pickHomeAssistant } from '../lib/assistants'
@@ -336,6 +337,7 @@ export function ProjectRuns({ project: p, onChange }: Props) {
           </div>
         )}
       </section>
+      {p.automatic && <IssueBoardPanel embedded compact projectId={p.id} />}
       <div className="project-actions">
         <h3>{t('run.recent')}</h3>
         <button className="rp-icon" aria-label={t('projects.refresh')} onClick={() => refresh((n) => n + 1)}>

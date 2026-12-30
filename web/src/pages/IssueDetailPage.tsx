@@ -229,7 +229,7 @@ export function IssueDetailPage() {
   }, [issue?.projectId])
 
   useEffect(() => {
-    if (!project?.key || !issue?.id) {
+    if (!project?.key || project.automatic || !issue?.id) {
       setWorkers([])
       return
     }
@@ -253,7 +253,7 @@ export function IssueDetailPage() {
       cancelled = true
       window.clearInterval(id)
     }
-  }, [project?.key, issue?.id, reloadToken])
+  }, [project?.key, project?.automatic, issue?.id, reloadToken])
 
   const statusOptions = useMemo(() => {
     if (!issue) return []
@@ -471,7 +471,7 @@ export function IssueDetailPage() {
                 gap: 16,
               }}
             >
-              <WorkersPanel
+              {project && !project.automatic && <WorkersPanel
                 workers={workers}
                 assistantId={project?.coordinatorAssistantId}
                 onOpenLive={(w) => {
@@ -480,9 +480,11 @@ export function IssueDetailPage() {
                     `/a/${project.coordinatorAssistantId}/s/${w.sessionId}`,
                   )
                 }}
-              />
+              />}
               <TasksPanel
                 issueKey={issue.key}
+                planDocKey={docs.find((d) => d.kind === 'plan' && d.status === 'current')?.key
+                  ?? docs.find((d) => d.kind === 'plan' && d.status === 'draft')?.key}
                 tasks={tasks}
                 onChanged={reload}
               />
@@ -882,10 +884,12 @@ function DocVersion({
 
 function TasksPanel({
   issueKey,
+  planDocKey,
   tasks,
   onChanged,
 }: {
   issueKey: string
+  planDocKey?: string
   tasks: IssueTask[]
   onChanged: () => void
 }) {
@@ -928,6 +932,7 @@ function TasksPanel({
     try {
       // No position: the server appends new tasks at the end of the list.
       await issues.createTask(issueKey, {
+        planDocKey,
         title: trimmed,
         detail: detail.trim() || undefined,
       })

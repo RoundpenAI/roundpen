@@ -358,7 +358,7 @@ func main() {
 	logger.Info("issue work pulse enabled")
 	(&issue.Handler{
 		Store:     issueStore,
-		Projects:  projectSessionBinder{Store: projectStore},
+		Projects:  projectStore,
 		Pulse:     pulseHook,
 		Continues: taskSessionContinuer{Workers: projectStore, H: agentHandler, Log: logger},
 	}).Mount(mux)

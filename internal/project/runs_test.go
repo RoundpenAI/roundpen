@@ -114,6 +114,15 @@ func TestProjectRuns(t *testing.T) {
 	check(err)
 	primary, err := store.ListByAssistant(ctx, owner, a.ID, 1)
 	check(err)
+	for _, tc := range []struct{ user, session, want string }{
+		{owner, sid, p.ID}, {other, sid, ""}, {owner, main.ID, ""},
+	} {
+		got, err := st.ProjectIDForSession(ctx, tc.user, tc.session)
+		check(err)
+		if got != tc.want {
+			t.Fatalf("issue binding %q, want %q", got, tc.want)
+		}
+	}
 	if sid != again || len(primary) != 1 || primary[0].ID != main.ID {
 		t.Fatal("project session leaked into primary")
 	}

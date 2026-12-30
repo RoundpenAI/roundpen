@@ -205,3 +205,47 @@ for (const width of [1280, 390]) {
     expect(attempts).toBe(2)
   })
 }
+
+for (const width of [1280, 390]) {
+  test('repository project opens its own issue and links new tasks to the plan at ' + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 })
+    await loginViaApi(page)
+    const project = {
+      id: 'repo2', key: 'PRJ-2', name: 'chess', automatic: true, repoPath: 'repos/test/chess', status: 'active',
+    }
+    const issue = {
+      id: 'i3', key: 'ISS-3', projectId: project.id, title: '棋盘交互重构', status: 'running',
+      origin: 'console', updatedAt: '2026-12-30T12:00:00Z',
+    }
+    const plan = { id: 'd5', key: 'DOC-5', kind: 'plan', status: 'draft', version: 1, contentMd: '先验证棋钟' }
+    const tasks: object[] = []
+    await page.route(/\/v1\/projects(\?.*)?$/, r => r.fulfill({ json: { projects: [project] } }))
+    await page.route('**/v1/projects/PRJ-2', r => r.fulfill({ json: { project } }))
+    await page.route('**/v1/runs?*', r => r.fulfill({ json: { runs: [] } }))
+    await page.route('**/v1/issues/board?projectId=repo2', r =>
+      r.fulfill({ json: { columns: [{ status: issue.status, issues: [issue] }] } }))
+    await page.route('**/v1/issues/ISS-3', r =>
+      r.fulfill({ json: { issue, docs: [plan], tasks } }))
+    await page.route('**/v1/issues/ISS-3/docs/DOC-5', r => r.fulfill({ json: { doc: plan } }))
+    await page.route('**/v1/issues/ISS-3/tasks', r => {
+      const body = r.request().postDataJSON()
+      const task = { ...body, id: 't1', key: 'TSK-1', position: 1, status: 'todo', planDocId: plan.id }
+      tasks.push(task)
+      return r.fulfill({ json: { task } })
+    })
+    await page.goto('/projects/PRJ-2')
+    await page.getByRole('link', { name: /ISS-3.*棋盘交互重构/ }).click()
+    await expect(page).toHaveURL(/issues\/ISS-3$/)
+    await page.getByText('Plan', { exact: true }).first().click()
+    await expect(page.getByText('先验证棋钟')).toBeVisible()
+    await page.getByRole('button', { name: '新增任务' }).click()
+    await page.getByPlaceholder('标题', { exact: true }).fill('验收切页')
+    await page.getByRole('button', { name: '创建', exact: true }).click()
+    await expect(page.getByText('验收切页', { exact: true })).toBeVisible()
+    expect(tasks).toMatchObject([{ title: '验收切页', planDocKey: 'DOC-5' }])
+    await page.locator('a[href="/projects/PRJ-2"]').filter({ hasText: 'PRJ-2' }).click()
+    await expect(page.getByRole('link', { name: /ISS-3/ })).toBeVisible()
+    await expect(page.locator('.project-runs')).toHaveJSProperty(
+      'scrollWidth', await page.locator('.project-runs').evaluate(el => el.clientWidth))
+  })
+}

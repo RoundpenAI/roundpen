@@ -25,6 +25,23 @@ type Store struct {
 	DB *sql.DB
 }
 
+// ProjectIDForSession scopes issues to their project chat or legacy coordinator.
+// A normal assistant chat can span repositories and has no implicit project.
+func (s *Store) ProjectIDForSession(ctx context.Context, userID, sessionID string) (string, error) {
+	var id string
+	err := s.DB.QueryRowContext(ctx, `
+ SELECT p.id FROM agent_sessions s
+ JOIN projects p ON p.user_id=s.user_id AND
+   (p.id=s.project_id OR (s.project_id IS NULL AND p.coordinator_session_id=s.id))
+ LEFT JOIN projects parent ON parent.id=p.parent_id
+ WHERE s.user_id=$1 AND s.id=$2 AND p.status='active'
+   AND (p.parent_id IS NULL OR parent.status='active')`, userID, sessionID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
+}
+
 // Count each working copy once, including the direct members of a merged view.
 const projectQuery = `SELECT id, key, user_id, name, icon, slug, repo_path, repo_url,
 	COALESCE(coordinator_assistant_id, ''), coordinator_session_id,
