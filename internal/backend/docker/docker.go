@@ -520,6 +520,9 @@ func (b *Backend) Start(ctx context.Context, sandboxID string) error {
 	if err == nil || errdefs.IsNotModified(err) {
 		return nil
 	}
+	if client.IsErrNotFound(err) && strings.Contains(strings.ToLower(err.Error()), "no such container:") {
+		return fmt.Errorf("%w: %w", backend.ErrContainerMissing, err)
+	}
 	// Some daemons still surface "already started" as a conflict.
 	if errdefs.IsConflict(err) || strings.Contains(strings.ToLower(err.Error()), "already started") {
 		return nil

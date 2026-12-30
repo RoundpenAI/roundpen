@@ -8,6 +8,7 @@ import (
 
 	"github.com/RoundpenAI/roundpen/internal/agentsession"
 	"github.com/RoundpenAI/roundpen/internal/api/auth"
+	"github.com/RoundpenAI/roundpen/internal/browser"
 	"github.com/RoundpenAI/roundpen/internal/config"
 	"github.com/RoundpenAI/roundpen/internal/storage"
 	"github.com/RoundpenAI/roundpen/internal/userenv"
@@ -89,5 +90,19 @@ func TestHubKeyWithoutEnvsFallsBackToSession(t *testing.T) {
 	sess := &agentsession.Session{ID: "sess-1", UserID: "alice"}
 	if got := h.hubKey(httptest.NewRequest(http.MethodGet, "/", nil), sess); got != "sysagent-sess-1" {
 		t.Fatalf("hubKey=%q want sysagent-sess-1", got)
+	}
+}
+
+func TestHubKeyFollowsPersonalBrowserSource(t *testing.T) {
+	h := newBrowserHandler(config.CDPProviderDocker, "", "old-container")
+	h.Envs.BrowserSource = func(user string) browser.Source {
+		if user == "alice" {
+			return browser.Source{Provider: config.CDPProviderRemote, Endpoint: "ws://test/chrome"}
+		}
+		return browser.Source{Provider: config.CDPProviderDocker}
+	}
+	req, sess := requestWithUser("alice"), &agentsession.Session{ID: "s", UserID: "alice"}
+	if key := h.hubKey(req, sess); key != userenv.BrowserKey("alice") || key != h.ensureHubKey(req, sess) {
+		t.Fatalf("status and input disagree about user browser: %s", key)
 	}
 }

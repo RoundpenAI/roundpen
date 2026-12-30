@@ -10,6 +10,8 @@ import { Banner, Button, Typography } from '@douyinfe/semi-ui-19'
 import { agents, type AgentBrowserStatus, ApiError } from '../api'
 import { Loading } from './Loading'
 
+type BrowserInput = Parameters<typeof agents.browserInput>[1]
+
 type Props = {
   sessionId: string
   active: boolean
@@ -38,7 +40,7 @@ function mapPointerToViewport(
   const offsetY = (rect.height - dispH) / 2
   const px = ev.clientX - rect.left - offsetX
   const py = ev.clientY - rect.top - offsetY
-  if (px < 0 || py < 0 || px > dispW || py > dispH) return null
+  if (px < 0 || py < 0 || px >= dispW || py >= dispH) return null
   // CDP Input uses CSS pixels (= layout viewport), not device pixels.
   return { x: (px / dispW) * layoutW, y: (py / dispH) * layoutH }
 }
@@ -74,198 +76,198 @@ export function AgentBrowserPanel({
   const [frameUrl, setFrameUrl] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [takeoverBusy, setTakeoverBusy] = useState(false)
-  const [takeoverLocal, setTakeoverLocal] = useState(false)
   const panelRef = useRef<HTMLDivElement | null>(null)
   const imgRef = useRef<HTMLImageElement | null>(null)
   const frameUrlRef = useRef<string | null>(null)
-  const inputLockRef = useRef(false)
-  const lastPointerRef = useRef({ x: 0, y: 0 })
+  const frameRevision = useRef(0)
+  const epoch = useRef(0)
+  const queue = useRef<BrowserInput[]>([])
+  const sending = useRef(false)
+  const refreshTimer = useRef(0)
+  const moveTimer = useRef(0)
+  const takeover = status?.takeover === true
+  const attached = status?.attached === true
+  const width = status?.width || 1280
+  const height = status?.height || 800
+
+  const clearFrame = () => {
+    frameRevision.current++
+    if (frameUrlRef.current) URL.revokeObjectURL(frameUrlRef.current)
+    frameUrlRef.current = null
+    setFrameUrl(null)
+  }
 
   const refreshFrame = async () => {
-    if (inputLockRef.current) return
+    if (sending.current) return
+    const revision = ++frameRevision.current
     try {
       const blob = await agents.browserScreenshotBlob(sessionId)
+      if (revision !== frameRevision.current) return
       const url = URL.createObjectURL(blob)
       if (frameUrlRef.current) URL.revokeObjectURL(frameUrlRef.current)
       frameUrlRef.current = url
       setFrameUrl(url)
-      setError(null)
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : String(e))
+      if (revision === frameRevision.current) {
+        setError(e instanceof ApiError ? e.message : String(e))
+      }
     }
   }
 
-  useEffect(() => {
-    return () => {
-      if (frameUrlRef.current) URL.revokeObjectURL(frameUrlRef.current)
-    }
+  const stopInput = () => {
+    epoch.current++
+    frameRevision.current++
+    queue.current = []
+    sending.current = false
+    window.clearTimeout(refreshTimer.current)
+    window.clearTimeout(moveTimer.current)
+  }
+
+  useEffect(() => () => {
+    stopInput()
+    if (frameUrlRef.current) URL.revokeObjectURL(frameUrlRef.current)
   }, [])
 
-  const takeover = takeoverLocal || status?.takeover === true
-
   useEffect(() => {
-    if (!active || !sessionId) return
+    if (!active || !sessionId || takeoverBusy) return
     let cancelled = false
+    let polling = false
     const tick = async () => {
+      if (polling) return
+      polling = true
+      const current = epoch.current
       try {
         const st = await agents.browserStatus(sessionId)
-        if (cancelled) return
+        if (cancelled || current !== epoch.current) return
+        if ((takeover && !st.takeover) || !st.attached) stopInput()
         setStatus(st)
-        setTakeoverLocal(st.takeover)
-        if (st.attached) {
-          await refreshFrame()
-        }
+        if (st.attached) await refreshFrame()
+        else clearFrame()
       } catch (e) {
-        if (!cancelled) {
+        if (!cancelled && current === epoch.current) {
           setError(e instanceof ApiError ? e.message : String(e))
         }
+      } finally {
+        polling = false
       }
     }
     void tick()
-    // During takeover, poll slower so we don't thrash the <img> under the cursor.
-    const ms = takeover ? 1200 : busy ? 450 : 700
-    const id = window.setInterval(() => void tick(), ms)
+    const id = window.setInterval(() => void tick(), takeover ? 1200 : busy ? 450 : 700)
     return () => {
       cancelled = true
       window.clearInterval(id)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, sessionId, busy, takeover])
-
-  // Non-passive wheel listener so we can preventDefault and scroll the remote page.
-  useEffect(() => {
-    const el = imgRef.current
-    if (!el || !takeover) return
-    const onWheel = (ev: WheelEvent) => {
-      ev.preventDefault()
-      ev.stopPropagation()
-      const layoutW = status?.width || 1280
-      const layoutH = status?.height || 800
-      const pt = mapPointerToViewport(
-        { clientX: ev.clientX, clientY: ev.clientY, currentTarget: el },
-        layoutW,
-        layoutH,
-      )
-      const x = pt?.x ?? lastPointerRef.current.x
-      const y = pt?.y ?? lastPointerRef.current.y
-      lastPointerRef.current = { x, y }
-      void (async () => {
-        inputLockRef.current = true
-        try {
-          await agents.browserInput(sessionId, {
-            type: 'wheel',
-            x,
-            y,
-            deltaX: ev.deltaX,
-            deltaY: ev.deltaY,
-          })
-          // Brief pause then refresh so scroll is visible.
-          window.setTimeout(() => {
-            inputLockRef.current = false
-            void refreshFrame()
-          }, 120)
-        } catch (e) {
-          inputLockRef.current = false
-          setError(e instanceof ApiError ? e.message : String(e))
-        }
-      })()
-    }
-    el.addEventListener('wheel', onWheel, { passive: false })
-    return () => el.removeEventListener('wheel', onWheel)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [takeover, sessionId, status?.width, status?.height, frameUrl])
-
-  const width = status?.width || 1280
-  const height = status?.height || 800
-  const attached = status?.attached === true || frameUrl != null
+  }, [active, sessionId, busy, takeover, takeoverBusy])
 
   const setTakeover = async (enabled: boolean) => {
+    stopInput()
+    const current = epoch.current
     setTakeoverBusy(true)
-    setTakeoverLocal(enabled)
     setError(null)
     try {
       const res = await agents.setBrowserTakeover(sessionId, enabled)
+      if (current !== epoch.current) return
       setStatus({
         sessionId,
         hubId: status?.hubId ?? '',
         attached: res.attached !== false,
         takeover: res.takeover,
-        url: res.url || status?.url || '',
-        width: res.width || status?.width || 1280,
-        height: res.height || status?.height || 800,
+        url: res.url,
+        width: res.width || width,
+        height: res.height || height,
       })
-      setTakeoverLocal(res.takeover)
-      if (enabled) {
-        await refreshFrame()
-        panelRef.current?.focus()
-      }
+      if (res.takeover) panelRef.current?.focus()
     } catch (e) {
-      setTakeoverLocal(!enabled)
-      setError(e instanceof ApiError ? e.message : String(e))
+      if (current === epoch.current) setError(e instanceof ApiError ? e.message : String(e))
     } finally {
-      setTakeoverBusy(false)
+      if (current === epoch.current) setTakeoverBusy(false)
     }
   }
 
-  const sendClick = async (ev: ReactMouseEvent<HTMLImageElement>) => {
-    if (!takeover) return
+  // A click must establish focus before the first character, and Enter must
+  // follow the last one. Never replay input after an uncertain response.
+  const send = async (input: BrowserInput) => {
+    if (!takeover || takeoverBusy || !attached || !frameUrlRef.current) return
+    window.clearTimeout(moveTimer.current)
+    const pending = queue.current
+    const last = pending.at(-1)
+    if (input.type === 'move' && last?.type === 'move') pending.pop()
+    if (input.type === 'wheel' && last?.type === 'wheel' && input.x === last.x && input.y === last.y) {
+      input.deltaX += last.deltaX
+      input.deltaY += last.deltaY
+      pending.pop()
+    }
+    if (input.type === 'type' && last?.type === 'type') {
+      last.text += input.text
+    } else {
+      pending.push(input)
+    }
+    if (sending.current) return
+    window.clearTimeout(refreshTimer.current)
+    frameRevision.current++
+    sending.current = true
+    const current = epoch.current
+    try {
+      while (pending.length && current === epoch.current) {
+        await agents.browserInput(sessionId, pending.shift()!)
+      }
+      if (current !== epoch.current) return
+      setError(null)
+      refreshTimer.current = window.setTimeout(() => void refreshFrame(), 90)
+    } catch (e) {
+      if (current !== epoch.current) return
+      pending.length = 0
+      setError(e instanceof ApiError ? e.message : String(e))
+    } finally {
+      if (current === epoch.current) sending.current = false
+    }
+  }
+
+  useEffect(() => {
+    const el = imgRef.current
+    if (!el || !takeover || takeoverBusy) return
+    const onWheel = (ev: WheelEvent) => {
+      const pt = mapPointerToViewport(
+        { clientX: ev.clientX, clientY: ev.clientY, currentTarget: el }, width, height,
+      )
+      if (!pt) return
+      ev.preventDefault()
+      ev.stopPropagation()
+      const unit = ev.deltaMode === 1 ? 16 : ev.deltaMode === 2 ? height : 1
+      void send({ type: 'wheel', ...pt, deltaX: ev.deltaX * unit, deltaY: ev.deltaY * unit })
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [takeover, takeoverBusy, sessionId, width, height, frameUrl, attached])
+
+  const sendClick = (ev: ReactMouseEvent<HTMLImageElement>) => {
     const pt = mapPointerToViewport(ev, width, height)
     if (!pt) return
-    lastPointerRef.current = pt
-    inputLockRef.current = true
-    try {
-      await agents.browserInput(sessionId, { type: 'click', x: pt.x, y: pt.y })
-      window.setTimeout(() => {
-        inputLockRef.current = false
-        void refreshFrame()
-      }, 150)
-    } catch (e) {
-      inputLockRef.current = false
-      setError(e instanceof ApiError ? e.message : String(e))
-    }
+    panelRef.current?.focus({ preventScroll: true })
+    void send({ type: 'click', ...pt })
   }
 
   const sendMove = (ev: ReactMouseEvent<HTMLImageElement>) => {
-    if (!takeover) return
+    if (!takeover || takeoverBusy) return
     const pt = mapPointerToViewport(ev, width, height)
     if (!pt) return
-    lastPointerRef.current = pt
+    // Send the final pointer position, even after a fast sweep across a menu.
+    window.clearTimeout(moveTimer.current)
+    moveTimer.current = window.setTimeout(() => void send({ type: 'move', ...pt }), 60)
   }
 
-  const onKeyDown = async (ev: KeyboardEvent<HTMLDivElement>) => {
-    if (!takeover) return
-    if (ev.metaKey || ev.ctrlKey) return
-    if (ev.key === 'Tab') ev.preventDefault()
-    try {
-      if (ev.key.length === 1 && !ev.altKey) {
-        await agents.browserInput(sessionId, { type: 'type', text: ev.key })
-      } else if (
-        [
-          'Enter',
-          'Backspace',
-          'Delete',
-          'Escape',
-          'Tab',
-          'ArrowUp',
-          'ArrowDown',
-          'ArrowLeft',
-          'ArrowRight',
-          'PageUp',
-          'PageDown',
-          'Home',
-          'End',
-          ' ',
-        ].includes(ev.key)
-      ) {
-        ev.preventDefault()
-        const key = ev.key === ' ' ? 'Space' : ev.key
-        await agents.browserInput(sessionId, { type: 'key', key })
-      } else {
-        return
-      }
-      void refreshFrame()
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : String(e))
+  const onKeyDown = (ev: KeyboardEvent<HTMLDivElement>) => {
+    if (!takeover || !attached || takeoverBusy || ev.target !== ev.currentTarget || ev.nativeEvent.isComposing) return
+    if (ev.metaKey || ev.ctrlKey || ev.altKey) return
+    if (ev.key.length === 1) {
+      ev.preventDefault()
+      void send({ type: 'type', text: ev.key })
+    } else if (['Enter', 'Backspace', 'Delete', 'Escape', 'Tab', 'ArrowUp', 'ArrowDown',
+      'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End'].includes(ev.key)) {
+      ev.preventDefault()
+      void send({ type: 'key', key: ev.shiftKey ? 'Shift+' + ev.key : ev.key })
     }
   }
 
@@ -276,6 +278,14 @@ export function AgentBrowserPanel({
       style={panelStyle}
       tabIndex={takeover ? 0 : -1}
       onKeyDown={onKeyDown}
+      onPaste={(ev) => {
+        if (!takeover || !attached || takeoverBusy || ev.target !== ev.currentTarget) return
+        const text = ev.clipboardData?.getData('text/plain')
+        if (text) {
+          ev.preventDefault()
+          void send({ type: 'type', text })
+        }
+      }}
     >
       <div style={barStyle}>
         <Typography.Text
@@ -330,7 +340,7 @@ export function AgentBrowserPanel({
               Resume agent
             </Button>
             <Typography.Text type="warning" size="small">
-              Click / scroll / type on the preview.
+              {attached ? 'Click, hover, scroll, type or paste on the preview.' : 'Browser disconnected. Reopen it or resume the agent.'}
             </Typography.Text>
           </>
         ) : (

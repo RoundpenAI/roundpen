@@ -295,7 +295,7 @@ function Session({ id }: { id: string }) {
         </div>
         {showBrowser && (
           <div className="chat-browser-side">
-            <AgentBrowserPanel sessionId={id} active busy={busy || live.browserSeen} onClose={() => setShowBrowser(false)} />
+            <AgentBrowserPanel key={id} sessionId={id} active busy={busy || live.browserSeen} onClose={() => setShowBrowser(false)} />
           </div>
         )}
       </div>

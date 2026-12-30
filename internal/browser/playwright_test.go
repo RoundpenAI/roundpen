@@ -19,7 +19,7 @@ func TestPlaywrightEngineAgainstRealBrowser(t *testing.T) {
 	}
 	d := &pwDriver{}
 	defer d.stop()
-	eng, err := newPlaywrightEngine(d, pwAttach{Endpoint: endpoint, Width: 1280, Height: 800})
+	eng, err := newPlaywrightEngine(t.Context(), d, pwAttach{Endpoint: endpoint, Width: 1280, Height: 800})
 	if err != nil {
 		t.Fatalf("attach: %v", err)
 	}

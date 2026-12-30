@@ -55,17 +55,18 @@ type Snapshot struct {
 
 // SnapNode is one interactive or labelled element.
 type SnapNode struct {
-	Ref     string  `json:"ref"`
-	Role    string  `json:"role"`
-	Name    string  `json:"name"`
-	Tag     string  `json:"tag,omitempty"`
-	Value   string  `json:"value,omitempty"`
-	Href    string  `json:"href,omitempty"`
-	X       float64 `json:"x,omitempty"`
-	Y       float64 `json:"y,omitempty"`
-	W       float64 `json:"w,omitempty"`
-	H       float64 `json:"h,omitempty"`
-	Checked *bool   `json:"checked,omitempty"`
+	Ref      string  `json:"ref"`
+	Role     string  `json:"role"`
+	Name     string  `json:"name"`
+	Tag      string  `json:"tag,omitempty"`
+	Value    string  `json:"value,omitempty"`
+	Href     string  `json:"href,omitempty"`
+	X        float64 `json:"x,omitempty"`
+	Y        float64 `json:"y,omitempty"`
+	W        float64 `json:"w,omitempty"`
+	H        float64 `json:"h,omitempty"`
+	Disabled bool    `json:"disabled,omitempty"`
+	Checked  *bool   `json:"checked,omitempty"`
 }
 
 // AgentBrowserID maps a Roundpen agent session id to a Hub session key.

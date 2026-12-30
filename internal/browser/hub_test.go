@@ -197,3 +197,71 @@ func TestCDPRetryable(t *testing.T) {
 		t.Fatal("missing dialer should not retry")
 	}
 }
+
+func TestTakeoverSurvivesDisconnect(t *testing.T) {
+	h := NewHub(t.TempDir(), nil)
+	t.Cleanup(h.Close)
+	h.newEngine = func(string, int, int) (Engine, error) { return newDroppableEngine(), nil }
+	first, err := h.Ensure(t.Context(), "browser-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.SetTakeover(first.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	first.Engine.(*droppableEngine).connected.Store(false)
+	if st := h.StatusEx(first.ID); st.Attached || !st.Takeover {
+		t.Fatalf("disconnected status: %+v", st)
+	}
+	if _, err := h.TakeoverEngine(first.ID); err == nil {
+		t.Fatal("input should fail on a disconnected page")
+	}
+	second, err := h.Ensure(t.Context(), first.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e, err := h.TakeoverEngine(first.ID); err != nil || e != second.Engine || !h.Takeover(first.ID) {
+		t.Fatalf("takeover lost on reattach: %v", err)
+	}
+	h.CloseSandbox(first.ID)
+	if h.Takeover(first.ID) {
+		t.Fatal("explicit close must clear takeover")
+	}
+}
+
+func TestHubConcurrentEnsureSharesOneAttach(t *testing.T) {
+	h := NewHub(t.TempDir(), nil)
+	t.Cleanup(h.Close)
+	var attaches atomic.Int32
+	started, release := make(chan struct{}), make(chan struct{})
+	h.newEngine = func(string, int, int) (Engine, error) {
+		if attaches.Add(1) == 1 {
+			close(started)
+		}
+		<-release
+		return newDroppableEngine(), nil
+	}
+	results := make(chan *Session, 8)
+	for range cap(results) {
+		go func() {
+			s, _ := h.Ensure(t.Context(), "browser-a")
+			results <- s
+		}()
+	}
+	<-started
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := h.Ensure(ctx, "browser-a"); err != context.Canceled {
+		t.Errorf("cancelled wait returned %v", err)
+	}
+	close(release)
+	first := <-results
+	for i := 1; i < cap(results); i++ {
+		if s := <-results; s == nil || s != first {
+			t.Error("concurrent calls did not share one session")
+		}
+	}
+	if attaches.Load() != 1 {
+		t.Fatalf("got %d attaches", attaches.Load())
+	}
+}

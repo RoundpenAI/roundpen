@@ -137,7 +137,7 @@ func mcpTools() []map[string]any {
 		}, []string{"url"}),
 		toolSchema("browser_snapshot", "Accessibility-style snapshot of the current page (refs for click/type).", nil, nil),
 		toolSchema("browser_click", "Click an element from the last snapshot.", map[string]any{
-			"ref": map[string]any{"type": "string", "description": "Element ref (e.g. e3)"},
+			"ref": map[string]any{"type": "string", "description": "Exact ref from the latest snapshot (e.g. e1_3)"},
 		}, []string{"ref"}),
 		toolSchema("browser_type", "Type into an input from the last snapshot.", map[string]any{
 			"ref":    map[string]any{"type": "string"},
@@ -216,7 +216,10 @@ func (h *Handler) callTool(r *http.Request, bc browserCtx, name string, args map
 		return snap.Text, nil, nil
 	case "browser_type":
 		ref, _ := args["ref"].(string)
-		text, _ := args["text"].(string)
+		text, ok := args["text"].(string)
+		if !ok {
+			return "", nil, errString("text is required")
+		}
 		submit, _ := args["submit"].(bool)
 		if err := sess.Engine.Type(ctx, ref, text, submit); err != nil {
 			return "", nil, err
@@ -241,10 +244,9 @@ func (h *Handler) callTool(r *http.Request, bc browserCtx, name string, args map
 	case "browser_set_viewport":
 		w := intFrom(args["width"])
 		ht := intFrom(args["height"])
-		if err := sess.Engine.SetViewport(ctx, w, ht); err != nil {
+		if err := h.Hub.SetViewport(ctx, sess, w, ht); err != nil {
 			return "", nil, err
 		}
-		sess.Width, sess.Height = w, ht
 		return "viewport set", nil, nil
 	case "browser_evaluate":
 		expr, _ := args["expression"].(string)

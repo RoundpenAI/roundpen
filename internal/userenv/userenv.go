@@ -448,7 +448,7 @@ func (s *Service) List(ctx context.Context, userID string) ([]EnvView, error) {
 			continue
 		}
 		if slot == SlotBrowser {
-			v.Provider = s.browserSource("").EffectiveProvider()
+			v.Provider = s.browserSource(userID).EffectiveProvider()
 			// External providers own the browser: a container left from a
 			// previous provider must not be presented as the current source.
 			if v.Provider != config.CDPProviderDocker {
@@ -664,6 +664,12 @@ func (s *Service) adopt(ctx context.Context, userID, slot, templateID, engine, s
 		}
 	case sandbox.StatusPaused, sandbox.StatusStopped:
 		if _, _, err := s.Sandboxes.Connect(ctx, sandboxID); err != nil {
+			// A manually removed browserless container leaves a stopped row.
+			// Only replace a managed browser, never a similarly named workspace.
+			if slot == SlotBrowser && sb.Metadata["slot"] == SlotBrowser &&
+				sb.Metadata["userId"] == userID && errors.Is(err, backend.ErrContainerMissing) {
+				return nil, errSlotFailed
+			}
 			return nil, err
 		}
 		sb, err = s.Sandboxes.Get(ctx, sandboxID)

@@ -69,7 +69,16 @@ endpoint 规约（`remote` / `cloud`）：
 
 ## 引擎（Playwright）
 
-`internal/browser` 的 `Engine` 接口不变，实现是 playwright-go（`github.com/mxschmitt/playwright-go v0.6201.1`，内置 driver = Playwright 1.62.1）；Hub 的会话模型不变：一个 hub key 一个引擎（一个 context + page），托管来源的 key = browser 沙箱 id，外部来源的 key = `browser-<user>`。`Navigate` / `Click` / `Type` 等动作带自动等待与可操作性检查；快照注入脚本与 `data-rp-ref` 机制保持原样。
+`internal/browser` 的 `Engine` 接口不变，实现是 playwright-go（`github.com/mxschmitt/playwright-go v0.6201.1`，内置 driver = Playwright 1.62.1）；Hub 的会话模型不变：一个 hub key 一个引擎（一个 context + page），托管来源的 key = browser 沙箱 id，外部来源的 key = `browser-<user>`。`Navigate` / `Click` / `Type` 等动作带自动等待与可操作性检查；快照注入脚本与 `data-rp-ref` 机制用于定位控件。
+
+### 交互与恢复
+
+- 快照会短暂等待页面渲染，最长等待 500 ms。调用方应原样使用最新快照中的 `ref`。页面重排时，未改变的控件保留编号。原控件被替换后，只有同一文档、同一 URL 下有稳定标识且前后都唯一匹配的控件才能使用旧编号。失效或有歧义时，先调 `browser_snapshot` 核对状态，再决定下一步。浏览器不会自动重放点击或提交。
+- 托管浏览器启动时，若 Docker 明确报告容器不存在，且沙箱元数据与当前用户的浏览器槽位一致，会自动重建。普通连接错误仍会返回给调用方。
+- 并发连接请求共享同一个浏览器会话。页面加载或交互后，控制端会合并短时间内的保存请求，原子更新该用户的 Cookie 和 localStorage。断线后可恢复最近保存的状态，活动标签页、未提交的表单和 sessionStorage 不会恢复。新页面为 `about:blank` 时，需重新打开目标网址。
+- 人工接管期间，面板按顺序发送输入。断线后会清空待发送的操作，重新连接同一浏览器仍保留人工接管。点击 **Resume agent** 将控制权交还给助手。
+
+### 驱动安装
 
 driver 只装 driver、不下载浏览器（浏览器在 Browser env 容器里）：
 

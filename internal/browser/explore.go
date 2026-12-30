@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
-	"time"
 )
 
 const (
@@ -17,10 +16,21 @@ const (
 
 // ExploreOpts bounds a structural walk.
 type ExploreOpts struct {
-	StartURL  string
-	MaxClicks int
-	MaxHovers int
-	MaxPages  int
+	StartURL     string
+	MaxClicks    int
+	MaxHovers    int
+	MaxPages     int
+	CheckControl func() error // recheck human takeover during a long walk
+}
+
+func (opts ExploreOpts) check(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if opts.CheckControl != nil {
+		return opts.CheckControl()
+	}
+	return nil
 }
 
 // ExploreReport is what browser_explore returns.
@@ -99,7 +109,7 @@ func ValidateStartURL(raw string) error {
 }
 
 func walkPage(ctx context.Context, eng Engine, pageURL, host string, opts ExploreOpts, rep *ExploreReport, visited map[string]bool, depth int) error {
-	if err := ctx.Err(); err != nil {
+	if err := opts.check(ctx); err != nil {
 		return err
 	}
 	key := canonURL(pageURL)
@@ -115,7 +125,6 @@ func walkPage(ctx context.Context, eng Engine, pageURL, host string, opts Explor
 		return nil
 	}
 	_ = installHooks(ctx, eng)
-	time.Sleep(150 * time.Millisecond)
 
 	snap, err := eng.Snapshot(ctx)
 	if err != nil {
@@ -132,14 +141,15 @@ func walkPage(ctx context.Context, eng Engine, pageURL, host string, opts Explor
 	drainErrors(ctx, eng, pageURL, rep)
 
 	seen := nodeSet(snap.Nodes)
-	for i, n := range snap.Nodes {
-		if err := ctx.Err(); err != nil {
+	revealedBy := make(map[string]SnapNode)
+	for _, n := range snap.Nodes {
+		if err := opts.check(ctx); err != nil {
 			return err
 		}
 		if rep.Coverage.Hovered >= opts.MaxHovers {
 			break
 		}
-		if skipHover(n) {
+		if n.Disabled || skipHover(n) {
 			continue
 		}
 		if err := eng.Hover(ctx, n.Ref); err != nil {
@@ -162,32 +172,20 @@ func walkPage(ctx context.Context, eng Engine, pageURL, host string, opts Explor
 				Target: label(n),
 				Detail: "revealed " + label(extra),
 			})
+			revealedBy[extra.Ref] = n
 			snap.Nodes = append(snap.Nodes, extra)
 		}
-		_ = i
 	}
 
-	type clickJob struct {
-		node SnapNode
-		from string
-	}
-	var jobs []clickJob
-	for _, n := range snap.Nodes {
-		if !clickable(n) {
+	for _, planned := range snap.Nodes {
+		if planned.Disabled || !clickable(planned) {
 			continue
 		}
-		if skipClick(n) {
+		if skipClick(planned) {
 			rep.Findings = append(rep.Findings, Finding{
-				Kind: "skipped", URL: pageURL, Target: label(n), Detail: "destructive or sign-out",
+				Kind: "skipped", URL: pageURL, Target: label(planned), Detail: "destructive or sign-out",
 			})
 			continue
-		}
-		jobs = append(jobs, clickJob{node: n, from: pageURL})
-	}
-
-	for _, job := range jobs {
-		if err := ctx.Err(); err != nil {
-			return err
 		}
 		if rep.Coverage.Clicked >= opts.MaxClicks {
 			break
@@ -196,20 +194,46 @@ func walkPage(ctx context.Context, eng Engine, pageURL, host string, opts Explor
 		if err != nil {
 			continue
 		}
-		beforeFP := fingerprint(before)
-		if err := eng.Click(ctx, job.node.Ref); err != nil {
+		if err := opts.check(ctx); err != nil {
+			return err
+		}
+		if before.URL != pageURL {
+			break // do not carry a plan over to a different document
+		}
+		target, ok := currentTarget(planned, snap.Nodes, before.Nodes)
+		if parent, revealed := revealedBy[planned.Ref]; !ok && revealed && rep.Coverage.Hovered < opts.MaxHovers {
+			trigger, found := currentTarget(parent, snap.Nodes, before.Nodes)
+			if found && eng.Hover(ctx, trigger.Ref) == nil {
+				rep.Coverage.Hovered++
+				before, err = eng.Snapshot(ctx)
+				if err != nil || before.URL != pageURL {
+					continue
+				}
+				target, ok = currentTarget(planned, snap.Nodes, before.Nodes)
+			}
+		}
+		if !ok || target.Disabled || skipClick(target) {
 			rep.Findings = append(rep.Findings, Finding{
-				Kind: "page_error", URL: job.from, Target: label(job.node), Detail: "click: " + err.Error(),
+				Kind: "skipped", URL: pageURL, Target: label(planned), Detail: "target missing, ambiguous or disabled",
+			})
+			continue
+		}
+		if err := opts.check(ctx); err != nil {
+			return err
+		}
+		beforeFP := fingerprint(before)
+		if err := eng.Click(ctx, target.Ref); err != nil {
+			rep.Findings = append(rep.Findings, Finding{
+				Kind: "page_error", URL: pageURL, Target: label(target), Detail: "click: " + err.Error(),
 			})
 			continue
 		}
 		rep.Coverage.Clicked++
-		time.Sleep(200 * time.Millisecond)
 		after, err := eng.Snapshot(ctx)
 		if err != nil {
 			continue
 		}
-		drainErrors(ctx, eng, job.from, rep)
+		drainErrors(ctx, eng, pageURL, rep)
 		afterURL := after.URL
 		if afterURL == "" {
 			afterURL = eng.URL()
@@ -217,19 +241,58 @@ func walkPage(ctx context.Context, eng Engine, pageURL, host string, opts Explor
 		if fingerprint(after) == beforeFP {
 			rep.Findings = append(rep.Findings, Finding{
 				Kind:   "dead_click",
-				URL:    job.from,
-				Target: label(job.node),
+				URL:    pageURL,
+				Target: label(target),
 				Detail: "click changed nothing (url, title, or controls)",
 			})
 			continue
 		}
 		if sameHost(afterURL, host) && !visited[canonURL(afterURL)] && len(rep.Pages) < opts.MaxPages && depth < 2 {
-			_ = walkPage(ctx, eng, afterURL, host, opts, rep, visited, depth+1)
-			_ = eng.Navigate(ctx, job.from)
+			if err := walkPage(ctx, eng, afterURL, host, opts, rep, visited, depth+1); err != nil {
+				return err
+			}
+		}
+		// Also return after an external link, a previously visited page or
+		// reaching the depth limit. Further targets belong to the source page.
+		if afterURL != pageURL {
+			if err := opts.check(ctx); err != nil {
+				return err
+			}
+			if err := eng.Navigate(ctx, pageURL); err != nil {
+				rep.Findings = append(rep.Findings, Finding{Kind: "page_error", URL: pageURL, Detail: "return: " + err.Error()})
+				break
+			}
 			_ = installHooks(ctx, eng)
 		}
 	}
-	return nil
+	return opts.check(ctx)
+}
+
+// currentTarget keeps the same ref when possible. After a page reload,
+// allow only an unambiguous named control or link from the original plan.
+func currentTarget(want SnapNode, original, current []SnapNode) (SnapNode, bool) {
+	key := nodeKey(want)
+	var match SnapNode
+	count := 0
+	for _, n := range current {
+		if nodeKey(n) != key {
+			continue
+		}
+		if n.Ref == want.Ref {
+			return n, true
+		}
+		match = n
+		count++
+	}
+	if count != 1 || (want.Name == "" && want.Href == "") {
+		return SnapNode{}, false
+	}
+	for _, n := range original {
+		if n.Ref != want.Ref && nodeKey(n) == key {
+			return SnapNode{}, false
+		}
+	}
+	return match, true
 }
 
 func installHooks(ctx context.Context, eng Engine) error {
@@ -300,7 +363,7 @@ func skipHover(n SnapNode) bool {
 
 func skipClick(n SnapNode) bool {
 	s := strings.ToLower(strings.TrimSpace(n.Name + " " + n.Href))
-	for _, p := range []string{"sign out", "log out", "logout", "sign-out"} {
+	for _, p := range []string{"sign out", "log out", "logout", "sign-out", "delete", "remove", "退出登录", "登出", "注销", "删除", "移除"} {
 		if strings.Contains(s, p) {
 			return true
 		}
@@ -323,7 +386,7 @@ func label(n SnapNode) string {
 }
 
 func nodeKey(n SnapNode) string {
-	return n.Role + "|" + n.Name + "|" + n.Href + "|" + n.Tag
+	return strings.Join([]string{n.Role, n.Name, n.Href, n.Tag}, "\x00")
 }
 
 func nodeSet(nodes []SnapNode) map[string]bool {
@@ -336,12 +399,18 @@ func nodeSet(nodes []SnapNode) map[string]bool {
 
 func fingerprint(s Snapshot) string {
 	var b strings.Builder
-	b.WriteString(canonURL(s.URL))
+	b.WriteString(s.URL)
 	b.WriteByte('|')
 	b.WriteString(s.Title)
 	for _, n := range s.Nodes {
 		b.WriteByte('|')
 		b.WriteString(nodeKey(n))
+		if n.Checked != nil {
+			fmt.Fprintf(&b, "|checked=%t", *n.Checked)
+		}
+		if n.Disabled {
+			b.WriteString("|disabled")
+		}
 	}
 	return b.String()
 }

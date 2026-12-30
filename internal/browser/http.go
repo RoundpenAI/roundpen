@@ -203,15 +203,15 @@ func (h *Handler) click(w http.ResponseWriter, r *http.Request, bc browserCtx) {
 }
 
 type typeReq struct {
-	Ref    string `json:"ref"`
-	Text   string `json:"text"`
-	Submit bool   `json:"submit"`
+	Ref    string  `json:"ref"`
+	Text   *string `json:"text"`
+	Submit bool    `json:"submit"`
 }
 
 func (h *Handler) typ(w http.ResponseWriter, r *http.Request, bc browserCtx) {
 	var req typeReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Ref) == "" {
-		httpx.WriteErr(w, http.StatusBadRequest, "ref is required")
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Ref) == "" || req.Text == nil {
+		httpx.WriteErr(w, http.StatusBadRequest, "ref and text are required")
 		return
 	}
 	sess, err := h.Hub.Ensure(r.Context(), bc.id)
@@ -219,7 +219,7 @@ func (h *Handler) typ(w http.ResponseWriter, r *http.Request, bc browserCtx) {
 		httpx.WriteErr(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	if err := sess.Engine.Type(r.Context(), req.Ref, req.Text, req.Submit); err != nil {
+	if err := sess.Engine.Type(r.Context(), req.Ref, *req.Text, req.Submit); err != nil {
 		httpx.WriteErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -294,11 +294,10 @@ func (h *Handler) viewport(w http.ResponseWriter, r *http.Request, bc browserCtx
 		httpx.WriteErr(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	if err := sess.Engine.SetViewport(r.Context(), req.Width, req.Height); err != nil {
+	if err := h.Hub.SetViewport(r.Context(), sess, req.Width, req.Height); err != nil {
 		httpx.WriteErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	sess.Width, sess.Height = req.Width, req.Height
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"width": req.Width, "height": req.Height})
 }
 

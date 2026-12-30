@@ -1432,3 +1432,54 @@ test('an expired login leaves the session page instead of retrying', async ({ pa
   await expect(page.getByRole('button', { name: '登录', exact: true })).toBeVisible()
   await expect(page.getByText('连接中断，正在重试')).toHaveCount(0)
 })
+
+test('browser takeover delivers focus, text and Enter in order and stops on disconnect', async ({ page }) => {
+  const calls: string[] = []
+  let takeover = false
+  let attached = true
+  let inFlight = 0
+  let peak = 0
+  const status = () => ({ sessionId: 'sess-seed', hubId: 'browser-alice', attached, takeover,
+    width: 1280, height: 800, url: 'https://example.test/' })
+  const path = '**/v1/agent-sessions/sess-seed/browser'
+  await page.route(path, route => route.fulfill({ json: status() }))
+  await page.route(path + '/takeover', route => {
+    takeover = route.request().postDataJSON().enabled
+    return route.fulfill({ json: status() })
+  })
+  await page.route(path + '/screenshot*', route => route.fulfill({
+    contentType: 'image/svg+xml',
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800"><rect width="1280" height="800"/></svg>',
+  }))
+  await page.route(path + '/input', async route => {
+    const action = route.request().postDataJSON()
+    peak = Math.max(peak, ++inFlight)
+    if (action.type === 'click') await new Promise(resolve => setTimeout(resolve, 180))
+    calls.push(action.key ?? action.text ?? action.type)
+    inFlight--
+    await route.fulfill({ json: { ok: true } })
+  })
+  await openRuns(page)
+  await page.getByRole('button', { name: '浏览器', exact: true }).click()
+  const frame = page.getByRole('img', { name: 'Agent browser' })
+  await expect(frame).toBeVisible()
+  await page.getByRole('button', { name: 'Takeover', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Resume agent' })).toBeVisible()
+  await frame.hover()
+  await expect.poll(() => calls.includes('move')).toBe(true)
+  await frame.click()
+  await page.keyboard.type('test')
+  await page.keyboard.press('Enter')
+  await expect.poll(() => calls.filter(c => c !== 'move').join('')).toBe('clicktestEnter')
+  await page.locator('.agent-browser-panel').evaluate(panel => {
+    const data = new DataTransfer()
+    data.setData('text/plain', '中文')
+    panel.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true }))
+  })
+  await expect.poll(() => calls.includes('中文')).toBe(true)
+  expect(peak).toBe(1)
+  attached = false
+  await expect(frame).toHaveCount(0)
+  await page.getByRole('button', { name: 'Resume agent' }).click()
+  await expect.poll(() => takeover).toBe(false)
+})

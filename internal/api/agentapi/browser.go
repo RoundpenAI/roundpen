@@ -54,7 +54,7 @@ func (h *Handler) hubKey(r *http.Request, sess *agentsession.Session) string {
 		}
 		// Ask the provider first: a stale sandbox mapping must not shadow the
 		// key EnsureBrowser hands out for external providers.
-		if h.Envs.Provider() != config.CDPProviderDocker {
+		if h.Envs.BrowserSourceFor(userID).EffectiveProvider() != config.CDPProviderDocker {
 			return userenv.BrowserKey(userID)
 		}
 		if id, err := h.Envs.BrowserSandboxID(r.Context(), userID); err == nil && id != "" {
@@ -86,7 +86,7 @@ func (h *Handler) ensureHubKey(r *http.Request, sess *agentsession.Session) stri
 		}
 		// EnsureBrowser failed: only the docker provider has a managed container
 		// to fall back to. External providers keep their stable user key.
-		if h.Envs.Provider() != config.CDPProviderDocker {
+		if h.Envs.BrowserSourceFor(userID).EffectiveProvider() != config.CDPProviderDocker {
 			return userenv.BrowserKey(userID)
 		}
 		if id, err := h.Envs.BrowserSandboxID(r.Context(), userID); err == nil && id != "" {
@@ -161,8 +161,9 @@ func (h *Handler) browserTakeover(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErr(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	key := h.ensureHubKey(r, sess)
+	key := h.hubKey(r, sess)
 	if req.Enabled {
+		key = h.ensureHubKey(r, sess)
 		bs, err := h.Hub.Ensure(r.Context(), key)
 		if err != nil {
 			httpx.WriteErr(w, http.StatusBadGateway, err.Error())
@@ -207,9 +208,9 @@ func (h *Handler) browserInput(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErr(w, http.StatusServiceUnavailable, "browser hub not configured")
 		return
 	}
-	key := h.ensureHubKey(r, sess)
-	if !h.Hub.Takeover(key) {
-		httpx.WriteErr(w, http.StatusConflict, "takeover not enabled")
+	engine, err := h.Hub.TakeoverEngine(h.hubKey(r, sess))
+	if err != nil {
+		httpx.WriteErr(w, http.StatusConflict, err.Error())
 		return
 	}
 	var req browserInputReq
@@ -217,30 +218,25 @@ func (h *Handler) browserInput(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErr(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	bs, err := h.Hub.Ensure(r.Context(), key)
-	if err != nil {
-		httpx.WriteErr(w, http.StatusBadGateway, err.Error())
-		return
-	}
 	switch strings.ToLower(strings.TrimSpace(req.Type)) {
 	case "click":
-		err = bs.Engine.InputClick(r.Context(), req.X, req.Y)
+		err = engine.InputClick(r.Context(), req.X, req.Y)
 	case "move":
-		err = bs.Engine.InputMove(r.Context(), req.X, req.Y)
+		err = engine.InputMove(r.Context(), req.X, req.Y)
 	case "wheel":
-		err = bs.Engine.InputWheel(r.Context(), req.X, req.Y, req.DeltaX, req.DeltaY)
+		err = engine.InputWheel(r.Context(), req.X, req.Y, req.DeltaX, req.DeltaY)
 	case "type":
 		if req.Text == "" {
 			httpx.WriteErr(w, http.StatusBadRequest, "text is required")
 			return
 		}
-		err = bs.Engine.InputType(r.Context(), req.Text)
+		err = engine.InputType(r.Context(), req.Text)
 	case "key":
 		if strings.TrimSpace(req.Key) == "" {
 			httpx.WriteErr(w, http.StatusBadRequest, "key is required")
 			return
 		}
-		err = bs.Engine.InputKey(r.Context(), req.Key)
+		err = engine.InputKey(r.Context(), req.Key)
 	default:
 		httpx.WriteErr(w, http.StatusBadRequest, "type must be click|move|wheel|type|key")
 		return
@@ -249,5 +245,5 @@ func (h *Handler) browserInput(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErr(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "url": bs.Engine.URL()})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "url": engine.URL()})
 }

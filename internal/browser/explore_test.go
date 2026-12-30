@@ -3,6 +3,7 @@ package browser
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -82,6 +83,15 @@ func (e *scriptEngine) Hover(_ context.Context, ref string) error {
 func (e *scriptEngine) Click(_ context.Context, ref string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	found := false
+	for _, n := range e.visible() {
+		if n.Ref == ref {
+			found = true
+		}
+	}
+	if !found {
+		return fmt.Errorf("ref %s is not visible", ref)
+	}
 	e.clicks = append(e.clicks, ref)
 	p := e.page()
 	if p != nil && p.next[ref] != "" {
@@ -118,7 +128,7 @@ func TestExplore_hoverRevealAndDeadClick(t *testing.T) {
 					{Ref: "e3", Role: "button", Name: "Sign out", Tag: "button"},
 				},
 				revealed: map[string][]SnapNode{
-					"e1": {{Ref: "e9", Role: "button", Name: "Delete chat", Tag: "button"}},
+					"e1": {{Ref: "e9", Role: "button", Name: "More", Tag: "button"}, {Ref: "e10", Role: "button", Name: "Delete chat", Tag: "button"}},
 				},
 				dead: map[string]bool{"e9": true},
 				next: map[string]string{"e2": "http://ui.test/registry"},
@@ -150,7 +160,7 @@ func TestExplore_hoverRevealAndDeadClick(t *testing.T) {
 	for _, f := range rep.Findings {
 		switch f.Kind {
 		case "dead_click":
-			if strings.Contains(f.Target, "Delete chat") {
+			if strings.Contains(f.Target, "More") {
 				dead = true
 			}
 		case "hover_reveal":
@@ -167,14 +177,14 @@ func TestExplore_hoverRevealAndDeadClick(t *testing.T) {
 		t.Fatalf("expected hover_reveal of Delete chat: %+v", rep.Findings)
 	}
 	if !dead {
-		t.Fatalf("expected dead_click on Delete chat: %+v", rep.Findings)
+		t.Fatalf("expected dead_click on More: %+v", rep.Findings)
 	}
 	if !skipped {
 		t.Fatalf("expected Sign out skipped: %+v", rep.Findings)
 	}
 	for _, c := range eng.clicks {
-		if c == "e3" {
-			t.Fatal("clicked Sign out")
+		if c == "e3" || c == "e10" {
+			t.Fatal("clicked Sign out or Delete chat")
 		}
 	}
 }
@@ -188,5 +198,45 @@ func TestValidateStartURL(t *testing.T) {
 	}
 	if err := ValidateStartURL("/relative"); err == nil {
 		t.Fatal("expected reject")
+	}
+}
+
+func TestCurrentTarget(t *testing.T) {
+	want := SnapNode{Ref: "e1", Role: "button", Name: "Save"}
+	other := SnapNode{Ref: "e1", Role: "button", Name: "Delete"}
+	newRef := SnapNode{Ref: "e2", Role: "button", Name: "Save"}
+	if n, ok := currentTarget(want, []SnapNode{want}, []SnapNode{other, newRef}); !ok || n != newRef {
+		t.Fatalf("did not match new ref: %+v", n)
+	}
+	duplicate := SnapNode{Ref: "e3", Role: "button", Name: "Save"}
+	if _, ok := currentTarget(want, []SnapNode{want}, []SnapNode{newRef, duplicate}); ok {
+		t.Fatal("ambiguous after reload")
+	}
+	if _, ok := currentTarget(want, []SnapNode{want, duplicate}, []SnapNode{newRef}); ok {
+		t.Fatal("ambiguous before reload")
+	}
+	checked := true
+	if fingerprint(Snapshot{Nodes: []SnapNode{want}}) == fingerprint(Snapshot{Nodes: []SnapNode{{Role: want.Role, Name: want.Name, Checked: &checked}}}) {
+		t.Fatal("checked state change must count as a response")
+	}
+}
+
+func TestExploreStopsWhenUserTakesOver(t *testing.T) {
+	const start = "http://ui.test/"
+	eng := &scriptEngine{pages: map[string]*scriptPage{start: {
+		url: start, nodes: []SnapNode{{Ref: "e1", Role: "button", Name: "Open"}},
+	}}}
+	stop := fmt.Errorf("human takeover")
+	_, err := Explore(t.Context(), eng, ExploreOpts{
+		StartURL: start,
+		CheckControl: func() error {
+			if len(eng.hovers) != 0 {
+				return stop
+			}
+			return nil
+		},
+	})
+	if err != stop || len(eng.clicks) != 0 {
+		t.Fatalf("walk continued after takeover: err=%v clicks=%v", err, eng.clicks)
 	}
 }
