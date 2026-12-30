@@ -115,7 +115,7 @@ func RegisterBrowser(r *Registry, binder *BrowserBinder) {
 	})
 	r.Register(Tool{
 		Name:        "browser_snapshot",
-		Description: "Read current controls and their exact refs. Refresh after a page change, before retrying a stale ref, or to verify the outcome of a click or submit. If about:blank after reconnect, navigate to the intended page first.",
+		Description: "Read current controls, their exact refs and an excerpt of visible page text. Refresh after a page change, before retrying a stale ref, or to verify the outcome of a click or submit. If about:blank after reconnect, navigate to the intended page first.",
 		Parameters:  objectSchema(map[string]any{}),
 		Call: func(ctx context.Context, actor Actor, _ json.RawMessage) (string, error) {
 			sess, err := binder.ensure(ctx, actor, false)

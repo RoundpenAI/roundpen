@@ -104,5 +104,18 @@ async ({ prefix, settle }) => {
     return true
   }
   window.__rpSnapshot = { ids, url: location.href, document, resolve }
-  return { url: location.href, title: document.title, nodes }
+  // Receipts, validation messages and other results often have no control.
+  // Read rendered text only. innerText on an unrendered body falls back to
+  // textContent, which can include hidden elements and scripts.
+  let visibleText = ''
+  if (document.body?.getClientRects().length) {
+    const labels = new Set(nodes.map(node => node.name))
+    visibleText = document.body.innerText.split('\n').map(normalize)
+      .filter(line => line && !labels.has(line)).join('\n')
+    // Keep the end as well: submission errors often follow a long form.
+    if (visibleText.length > 4000) {
+      visibleText = visibleText.slice(0, 3000) + '\n…\n' + visibleText.slice(-1000)
+    }
+  }
+  return { url: location.href, title: document.title, nodes, visibleText }
 }

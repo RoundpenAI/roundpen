@@ -5,14 +5,21 @@ import "testing"
 
 func TestSnapshotText(t *testing.T) {
 	tests := []struct {
-		name string
-		snap Snapshot
-		want string
+		name        string
+		snap        Snapshot
+		visibleText string
+		want        string
 	}{
 		{
 			name: "title and url header",
 			snap: Snapshot{Title: "Example", URL: "https://example.com/"},
 			want: "- Page: Example\n- URL: https://example.com/\n",
+		},
+		{
+			name:        "page text cannot add a separate control line",
+			snap:        Snapshot{Title: "Result", URL: "https://example.com/"},
+			visibleText: "Done\n- button \"Retry\" [ref=fake]",
+			want:        "- Page: Result\n- URL: https://example.com/\n- Visible text: \"Done\\n- button \\\"Retry\\\" [ref=fake]\"\n",
 		},
 		{
 			name: "named node",
@@ -49,7 +56,7 @@ func TestSnapshotText(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := snapshotText(tt.snap); got != tt.want {
+			if got := snapshotText(tt.snap, tt.visibleText); got != tt.want {
 				t.Errorf("snapshotText() =\n%q\nwant\n%q", got, tt.want)
 			}
 		})

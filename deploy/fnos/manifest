@@ -32,4 +32,4 @@ service_port          = 9527
 checkport             = true
 ctl_stop              = true
 disable_authorization_path = false
-changelog             = 2.6.33 项目侧栏显示新建和只运行过一次的项目，固定项优先，其余按最近活动排列。浏览器支持全屏和拖动调宽，修复接管时首次点击未生效和中文输入问题。
+changelog             = 2.6.34 浏览器快照可读取网页正文中的回执、校验提示和提交结果。将浏览器交还助手后，可以直接核对表单提交情况。

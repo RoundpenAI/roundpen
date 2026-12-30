@@ -135,7 +135,7 @@ func mcpTools() []map[string]any {
 		toolSchema("browser_navigate", "Open a URL in the sandbox browser.", map[string]any{
 			"url": map[string]any{"type": "string", "description": "Absolute URL to open"},
 		}, []string{"url"}),
-		toolSchema("browser_snapshot", "Accessibility-style snapshot of the current page (refs for click/type).", nil, nil),
+		toolSchema("browser_snapshot", "Read controls with refs and an excerpt of visible page text, including results and validation messages.", nil, nil),
 		toolSchema("browser_click", "Click an element from the last snapshot.", map[string]any{
 			"ref": map[string]any{"type": "string", "description": "Exact ref from the latest snapshot (e.g. e1_3)"},
 		}, []string{"ref"}),

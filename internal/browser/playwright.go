@@ -286,16 +286,20 @@ func (e *PlaywrightEngine) Snapshot(ctx context.Context) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	var out Snapshot
-	if err := json.Unmarshal(body, &out); err != nil {
+	var result struct {
+		Snapshot
+		VisibleText string `json:"visibleText"`
+	}
+	if err := json.Unmarshal(body, &result); err != nil {
 		return Snapshot{}, err
 	}
+	out := result.Snapshot
 	e.saveSoon()
 	e.mu.Lock()
 	out.Width = e.width
 	out.Height = e.height
 	e.mu.Unlock()
-	out.Text = snapshotText(out)
+	out.Text = snapshotText(out, result.VisibleText)
 	return out, nil
 }
 

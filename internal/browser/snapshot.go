@@ -34,9 +34,8 @@ const stealthInitJS = `(() => {
   } catch (e) {}
 })()`
 
-// snapshotText renders a compact text view of a snapshot (same shape the
-// previous CDP engine produced; mcp.go returns this text to tool callers).
-func snapshotText(s Snapshot) string {
+// snapshotText keeps page prose separate from the actionable refs.
+func snapshotText(s Snapshot, visibleText string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "- Page: %s\n- URL: %s\n", s.Title, s.URL)
 	for _, n := range s.Nodes {
@@ -55,6 +54,9 @@ func snapshotText(s Snapshot) string {
 			fmt.Fprintf(&b, " [checked=%t]", *n.Checked)
 		}
 		b.WriteByte('\n')
+	}
+	if visibleText != "" {
+		fmt.Fprintf(&b, "- Visible text: %q\n", visibleText)
 	}
 	return b.String()
 }

@@ -96,6 +96,23 @@ func TestChromeInteractions(t *testing.T) {
 			t.Fatalf("edit: %v", err)
 		}
 	})
+	t.Run("receipt after takeover", func(t *testing.T) {
+		s := open(t, `<h1>提交成功</h1><p>测试名称　NAS</p><div>回执 <span>AB1234</span></div>
+			<p hidden>private</p><input type="password" value="private"><a href="#retry">再试一次</a>`)
+		// Exclude the data: URL, which contains the entire source of the fixture.
+		text := strings.Replace(s.Text, s.URL, "", 1)
+		if !strings.Contains(text, "测试名称 NAS") || !strings.Contains(text, "回执 AB1234") ||
+			strings.Contains(text, "private") || strings.Count(text, "提交成功") != 1 ||
+			len(s.Nodes) != 3 || s.Nodes[2].Role != "link" {
+			t.Fatalf("unexpected receipt snapshot: %s", text)
+		}
+		eval(t, `document.body.innerHTML = '<p>结果 ' + '字'.repeat(10000) + ' 完成</p>'`)
+		after, err := eng.Snapshot(ctx)
+		if err != nil || len(after.Nodes) != 0 || !strings.Contains(after.Text, "结果") ||
+			!strings.Contains(after.Text, "完成") || len([]rune(after.Text)) > 5000 {
+			t.Fatalf("expected bounded text on a page without controls: %d bytes, %v", len(after.Text), err)
+		}
+	})
 	t.Run("cancelled operation", func(t *testing.T) {
 		s := open(t, `<button onclick="document.title='bad'">Go</button>`)
 		aborted, cancel := context.WithCancel(ctx)
