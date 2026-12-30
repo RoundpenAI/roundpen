@@ -276,12 +276,33 @@ html.keyboard-open .chat-composer-dock {
 }
 
 .agent-browser-panel {
+  height: 100%;
   display: flex;
   min-height: 0;
   min-width: 0;
   flex: 1;
   flex-direction: column;
   overflow: hidden;
+  box-sizing: border-box;
+  position: relative;
+}
+
+.agent-browser-panel.expanded {
+  position: fixed;
+  inset: var(--vv-offset-top, 0px) 0 auto;
+  height: var(--app-height, 100dvh);
+  z-index: 2000;
+  padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
+}
+.browser-keyboard {
+  position: absolute;
+  height: 1px;
+  width: 1px;
+  opacity: 0;
+  pointer-events: none;
+  padding: 0;
+  border: 0;
+  font-size: 16px;
 }
 
 .wb-root {
@@ -349,17 +370,38 @@ html.keyboard-open .chat-composer-dock {
 @media (min-width: 1024px) {
   .chat-browser-split.is-open {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(280px, 40%);
+    grid-template-rows: minmax(0, 1fr);
   }
 }
 
 .chat-browser-side {
+  position: relative;
   min-height: 200px;
   min-width: 0;
   border-top: 1px solid var(--semi-color-border);
 }
+.chat-browser-divider { display: none; }
 
 @media (min-width: 1024px) {
+  .chat-browser-divider {
+    display: grid;
+    place-items: center;
+    position: absolute;
+    z-index: 1;
+    inset: 0 auto 0 -5px;
+    width: 10px;
+    touch-action: none;
+    cursor: col-resize;
+    user-select: none;
+  }
+  .chat-browser-divider::before {
+    content: '';
+    width: 4px;
+    height: 48px;
+    border-radius: 3px;
+    background: var(--semi-color-text-3);
+  }
+  .chat-browser-divider:is(:hover, :focus-visible, :active)::before { background: var(--semi-color-primary); }
   .chat-browser-side {
     max-height: none;
     border-top: 0;
@@ -369,7 +411,9 @@ html.keyboard-open .chat-composer-dock {
 
 @media (max-width: 1023px) {
   .chat-browser-side {
-    max-height: 42vh;
+    height: 42vh;
+    max-height: 60%;
+    flex-shrink: 0;
   }
 }
 

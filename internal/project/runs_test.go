@@ -98,6 +98,13 @@ func TestProjectRuns(t *testing.T) {
 	if len(all) != 2 || all[0].Name != name || !all[0].Pinned {
 		t.Fatal(all)
 	}
+	fresh, err := st.Create(ctx, owner, CreateInput{Name: "New project"}, "")
+	check(err)
+	recent, err := st.List(ctx, owner, ListFilter{Status: StatusActive, Limit: 2})
+	check(err)
+	if len(recent) != 2 || recent[0].ID != p.ID || recent[1].ID != fresh.ID {
+		t.Fatalf("expected pinned project followed by new project without runs, got %+v", recent)
+	}
 	if _, err = st.RunSession(ctx, other, p.Key, a.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatal(err)
 	}

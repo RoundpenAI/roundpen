@@ -6,6 +6,7 @@ import {
   type KeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from 'react'
+import { createPortal } from 'react-dom'
 import { Banner, Button, Typography } from '@douyinfe/semi-ui-19'
 import { agents, type AgentBrowserStatus, ApiError } from '../api'
 import { Loading } from './Loading'
@@ -48,8 +49,6 @@ function mapPointerToViewport(
 const panelStyle: CSSProperties = {
   display: 'flex',
   flexDirection: 'column',
-  height: '100%',
-  minHeight: 320,
   overflow: 'hidden',
   borderRadius: 'var(--semi-border-radius-medium)',
   border: '1px solid var(--semi-color-border)',
@@ -76,7 +75,11 @@ export function AgentBrowserPanel({
   const [frameUrl, setFrameUrl] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [takeoverBusy, setTakeoverBusy] = useState(false)
-  const panelRef = useRef<HTMLDivElement | null>(null)
+  const [expanded, setExpanded] = useState(false)
+  const [inputError, setInputError] = useState<string | null>(null)
+  const keyboard = useRef<HTMLTextAreaElement | null>(null)
+  const taking = useRef(false)
+  const touch = useRef<{ x: number; y: number } | null>(null)
   const imgRef = useRef<HTMLImageElement | null>(null)
   const frameUrlRef = useRef<string | null>(null)
   const pageId = useRef('')
@@ -100,7 +103,6 @@ export function AgentBrowserPanel({
   }
 
   const refreshFrame = async () => {
-    if (sending.current) return
     const revision = ++frameRevision.current
     try {
       const blob = await agents.browserScreenshotBlob(sessionId, pageId.current)
@@ -120,6 +122,8 @@ export function AgentBrowserPanel({
   const stopInput = () => {
     epoch.current++
     frameRevision.current++
+    taking.current = false
+    touch.current = null
     queue.current = []
     sending.current = false
     window.clearTimeout(refreshTimer.current)
@@ -166,30 +170,55 @@ export function AgentBrowserPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, sessionId, busy, takeover, takeoverBusy])
 
-  const setTakeover = async (enabled: boolean, reopen = false) => {
-    if (takeoverBusy || !status?.pageId) return
+  const focusKeyboard = () => keyboard.current?.focus({ preventScroll: true })
+
+  // Moving the preview into or out of the full-screen portal remounts its keyboard.
+  useEffect(() => {
+    if (takeover && attached) focusKeyboard()
+  }, [expanded, takeover, attached])
+
+  const setTakeover = async (enabled: boolean, reopen = false, click?: BrowserInput) => {
+    if (takeoverBusy || taking.current || !status?.pageId) return
     stopInput()
     const current = epoch.current
     setTakeoverBusy(true)
+    setInputError(null)
     setError(null)
+    if (enabled && !reopen) {
+      // Acquire keyboard focus during the user gesture so mobile keyboards
+      // work too. Buffer typing behind the first click until control is granted.
+      taking.current = true
+      if (click) queue.current.push(click)
+      focusKeyboard()
+    }
     try {
       const res = await agents.setBrowserTakeover(sessionId, status.pageId, enabled, reopen)
       if (current !== epoch.current) return
       if (!res.attached || res.pageId !== pageId.current) clearFrame()
       pageId.current = res.pageId
       setStatus(res)
-      if (res.takeover) panelRef.current?.focus()
+      if (res.takeover && res.attached) {
+        if (res.pageId !== status.pageId) queue.current = []
+        focusKeyboard()
+        if (queue.current.length) void drainQueue()
+      }
     } catch (e) {
-      if (current === epoch.current) setError(e instanceof ApiError ? e.message : String(e))
+      if (current === epoch.current) {
+        queue.current = []
+        setError(e instanceof ApiError ? e.message : String(e))
+      }
     } finally {
-      if (current === epoch.current) setTakeoverBusy(false)
+      if (current === epoch.current) {
+        taking.current = false
+        setTakeoverBusy(false)
+      }
     }
   }
 
   // A click must establish focus before the first character, and Enter must
   // follow the last one. Never replay input after an uncertain response.
-  const send = async (input: BrowserInput) => {
-    if (!takeover || takeoverBusy || !attached || !frameUrlRef.current) return
+  const send = (input: BrowserInput) => {
+    if ((!taking.current && (!takeover || takeoverBusy)) || !attached || !frameUrlRef.current) return
     window.clearTimeout(moveTimer.current)
     const pending = queue.current
     const last = pending.at(-1)
@@ -204,9 +233,13 @@ export function AgentBrowserPanel({
     } else {
       pending.push(input)
     }
+    if (!taking.current) void drainQueue()
+  }
+
+  const drainQueue = async () => {
     if (sending.current) return
+    const pending = queue.current
     window.clearTimeout(refreshTimer.current)
-    frameRevision.current++
     sending.current = true
     const current = epoch.current
     try {
@@ -214,12 +247,12 @@ export function AgentBrowserPanel({
         await agents.browserInput(sessionId, pending.shift()!, pageId.current)
       }
       if (current !== epoch.current) return
-      setError(null)
+      setInputError(null)
       refreshTimer.current = window.setTimeout(() => void refreshFrame(), 90)
     } catch (e) {
       if (current !== epoch.current) return
       pending.length = 0
-      setError(e instanceof ApiError ? e.message : String(e))
+      setInputError(e instanceof ApiError ? e.message : String(e))
     } finally {
       if (current === epoch.current) sending.current = false
     }
@@ -241,13 +274,17 @@ export function AgentBrowserPanel({
     el.addEventListener('wheel', onWheel, { passive: false })
     return () => el.removeEventListener('wheel', onWheel)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [takeover, takeoverBusy, sessionId, width, height, frameUrl, attached])
+  }, [takeover, takeoverBusy, sessionId, width, height, frameUrl, attached, expanded])
 
   const sendClick = (ev: ReactMouseEvent<HTMLImageElement>) => {
     const pt = mapPointerToViewport(ev, width, height)
     if (!pt) return
-    panelRef.current?.focus({ preventScroll: true })
-    void send({ type: 'click', ...pt })
+    if (!takeover) {
+      void setTakeover(true, false, { type: 'click', ...pt })
+      return
+    }
+    focusKeyboard()
+    send({ type: 'click', ...pt })
   }
 
   const sendMove = (ev: ReactMouseEvent<HTMLImageElement>) => {
@@ -259,28 +296,48 @@ export function AgentBrowserPanel({
     moveTimer.current = window.setTimeout(() => void send({ type: 'move', ...pt }), 60)
   }
 
-  const onKeyDown = (ev: KeyboardEvent<HTMLDivElement>) => {
-    if (!takeover || !attached || takeoverBusy || ev.target !== ev.currentTarget || ev.nativeEvent.isComposing) return
-    if (ev.metaKey || ev.ctrlKey || ev.altKey) return
-    if (ev.key.length === 1) {
+  useEffect(() => {
+    if (!expanded) return
+    const exit = (ev: globalThis.KeyboardEvent) => {
+      if (ev.key !== 'Escape' || ev.isComposing) return
       ev.preventDefault()
-      void send({ type: 'type', text: ev.key })
-    } else if (['Enter', 'Backspace', 'Delete', 'Escape', 'Tab', 'ArrowUp', 'ArrowDown',
+      ev.stopPropagation()
+      setExpanded(false)
+    }
+    window.addEventListener('keydown', exit, true)
+    return () => window.removeEventListener('keydown', exit, true)
+  }, [expanded])
+
+  const onKeyDown = (ev: KeyboardEvent<HTMLDivElement>) => {
+    if (ev.nativeEvent.isComposing || ev.keyCode === 229) return
+    if (ev.target !== keyboard.current || (!takeover && !taking.current)) return
+    if (ev.metaKey || ev.ctrlKey || ev.altKey) {
+      if ((ev.metaKey || ev.ctrlKey) && ['a', 'z', 'y'].includes(ev.key.toLowerCase())) {
+        ev.preventDefault()
+        send({ type: 'key', key: 'ControlOrMeta+' + ev.key.toLowerCase() })
+      }
+      return
+    }
+    if (['Enter', 'Backspace', 'Delete', 'Escape', 'Tab', 'ArrowUp', 'ArrowDown',
       'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End'].includes(ev.key)) {
       ev.preventDefault()
-      void send({ type: 'key', key: ev.shiftKey ? 'Shift+' + ev.key : ev.key })
+      send({ type: 'key', key: ev.shiftKey ? 'Shift+' + ev.key : ev.key })
     }
   }
 
-  return (
+  const flushText = (el: HTMLTextAreaElement) => {
+    const text = el.value
+    el.value = ''
+    if (text) send(text === '\n' ? { type: 'key', key: 'Enter' } : { type: 'type', text })
+  }
+
+  const panel = (
     <div
-      ref={panelRef}
-      className="agent-browser-panel"
+      className={expanded ? 'agent-browser-panel expanded' : 'agent-browser-panel'}
       style={panelStyle}
-      tabIndex={takeover ? 0 : -1}
       onKeyDown={onKeyDown}
       onPaste={(ev) => {
-        if (!takeover || !attached || takeoverBusy || ev.target !== ev.currentTarget) return
+        if (!takeover && !taking.current) return
         const text = ev.clipboardData?.getData('text/plain')
         if (text) {
           ev.preventDefault()
@@ -288,6 +345,26 @@ export function AgentBrowserPanel({
         }
       }}
     >
+      <textarea
+        ref={keyboard}
+        className="browser-keyboard"
+        aria-label="网页键盘输入"
+        tabIndex={-1}
+        autoComplete="off"
+        autoCapitalize="off"
+        autoCorrect="off"
+        spellCheck={false}
+        onInput={ev => {
+          const input = ev.nativeEvent as InputEvent
+          if (!input.isComposing) flushText(ev.currentTarget)
+        }}
+        onCompositionEnd={ev => {
+          const el = ev.currentTarget
+          // Browsers differ on whether the final input event precedes or
+          // follows compositionend. Consume the committed text only once.
+          requestAnimationFrame(() => { if (keyboard.current === el) flushText(el) })
+        }}
+      />
       <div style={barStyle}>
         <Typography.Text
           size="small"
@@ -315,6 +392,10 @@ export function AgentBrowserPanel({
         >
           {status?.url || reopenUrl || '等待助手打开页面'}
         </Typography.Text>
+        <Button theme="borderless" size="small" aria-pressed={expanded}
+          onClick={() => setExpanded(!expanded)}>
+          {expanded ? '退出全屏' : '全屏'}
+        </Button>
         {onClose && (
           <Button theme="borderless" type="tertiary" size="small" onClick={onClose}>
             收起
@@ -333,19 +414,22 @@ export function AgentBrowserPanel({
           >
             {takeover ? '交还助手' : '接管当前页'}
           </Button>
+          {takeover && attached && (
+            <Button size="small" onClick={focusKeyboard}>键盘</Button>
+          )}
           <Typography.Text type={takeover ? 'warning' : 'tertiary'} size="small">
             {takeover
               ? attached ? '可在预览中点击、滚动、输入或粘贴。' : '助手仍暂停操作。'
-              : '接管后，助手会暂停操作此浏览器。'}
+              : '点击预览即可接管并操作该位置。'}
           </Typography.Text>
         </div>
       )}
 
-      {error && (
+      {(inputError || error) && (
         <Banner
           fullMode={false}
           type="danger"
-          description={error}
+          description={inputError || error}
           closeIcon={null}
           style={{ margin: 0, borderRadius: 0 }}
         />
@@ -356,7 +440,7 @@ export function AgentBrowserPanel({
           position: 'relative',
           display: 'flex',
           flex: 1,
-          minHeight: 220,
+          minHeight: 0,
           alignItems: 'center',
           justifyContent: 'center',
           overflow: 'hidden',
@@ -370,38 +454,33 @@ export function AgentBrowserPanel({
               src={frameUrl}
               alt="Agent browser"
               style={{
-                maxHeight: '100%',
-                maxWidth: '100%',
+                position: 'absolute',
+                width: '100%',
+                height: '100%',
+                touchAction: takeover ? 'none' : 'auto',
                 userSelect: 'none',
                 objectFit: 'contain',
-                cursor: takeover ? 'crosshair' : undefined,
+                cursor: takeover ? 'crosshair' : 'pointer',
               }}
               draggable={false}
-              onClick={(e) => {
-                if (!takeover) {
-                  void setTakeover(true)
-                  return
-                }
-                void sendClick(e)
-              }}
+              onClick={sendClick}
               onMouseMove={sendMove}
+              onTouchStart={ev => {
+                const first = ev.touches[0]
+                touch.current = { x: first.clientX, y: first.clientY }
+              }}
+              onTouchMove={ev => {
+                const prev = touch.current
+                if (!takeover || !prev || ev.touches.length !== 1) return
+                const first = ev.touches[0]
+                const pt = mapPointerToViewport({
+                  clientX: first.clientX, clientY: first.clientY, currentTarget: ev.currentTarget,
+                }, width, height)
+                if (!pt) return
+                send({ type: 'wheel', ...pt, deltaX: prev.x - first.clientX, deltaY: prev.y - first.clientY })
+                touch.current = { x: first.clientX, y: first.clientY }
+              }}
             />
-            {!takeover && (
-              <Button
-                theme="solid"
-                type="tertiary"
-                size="small"
-                style={{
-                  position: 'absolute',
-                  left: '50%',
-                  bottom: 12,
-                  transform: 'translateX(-50%)',
-                }}
-                onClick={() => void setTakeover(true)}
-              >
-                点击预览接管当前页
-              </Button>
-            )}
           </>
         ) : (
           <div
@@ -436,4 +515,6 @@ export function AgentBrowserPanel({
       </div>
     </div>
   )
+  // The chat column is a CSS container, so render outside its clipping area.
+  return expanded ? createPortal(panel, document.body) : panel
 }

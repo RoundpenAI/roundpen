@@ -128,3 +128,34 @@ for (const width of [1280, 390]) {
     expect(run.projectKey).toBe(created.key)
   })
 }
+
+for (const width of [1280, 390]) {
+  test('project sidebar includes new and single-run projects and scrolls at ' + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 })
+    await loginViaApi(page)
+    // The API orders pinned projects first, then by most recent activity.
+    const projects = [1, 8, 7, 6, 5, 4, 3, 2].map(n => ({
+      id: 'p' + n, key: 'PRJ-' + n, name: '工作区 ' + n, repoPath: 'projects/p' + n,
+      status: 'active', pinned: n === 1, runCount: n === 8 ? 0 : n === 2 ? 3 : 1,
+      parentKey: n === 5 ? 'PRJ-4' : undefined,
+    }))
+    await page.route('**/v1/projects?status=active', r => r.fulfill({ json: { projects } }))
+    await page.route('**/v1/projects', r => r.fulfill({ json: { projects } }))
+    await page.route('**/v1/projects/PRJ-2', r => r.fulfill({ json: { project: projects.at(-1) } }))
+    await page.route('**/v1/projects/PRJ-2/recap?*', r => r.fulfill({ json: { summary: '', notes: [] } }))
+    await page.goto('/projects')
+    const mobile = width < 768
+    if (mobile) await page.getByRole('button', { name: '打开菜单' }).click()
+    const nav = page.locator('.rp-project-nav:visible')
+    const rows = nav.locator('.rp-recent-project')
+    await expect(rows.locator('.rp-truncate')).toHaveText([1, 8, 7, 6, 4, 3, 2].map(n => '工作区 ' + n))
+    await expect(rows.first().locator('.project-pin')).toBeVisible()
+    await expect(rows.nth(1)).toBeInViewport()
+    await expect(rows.last()).not.toBeInViewport()
+    await rows.last().click()
+    await expect(page).toHaveURL(/projects\/PRJ-2$/)
+    if (mobile) await page.getByRole('button', { name: '打开菜单' }).click()
+    await expect(nav.locator('[aria-current="page"]')).toContainText('工作区 2')
+    await expect(rows.last()).toBeInViewport()
+  })
+}

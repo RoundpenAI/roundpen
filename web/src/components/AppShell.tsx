@@ -65,6 +65,10 @@ function faviconSrc() {
   return publicAsset('favicon.svg')
 }
 
+function revealProject(button: HTMLButtonElement | null) {
+  if (button) requestAnimationFrame(() => button.scrollIntoView({ block: 'nearest' }))
+}
+
 export function AppShell() {
   const auth = useAuth()
   const t = useT()
@@ -84,6 +88,7 @@ export function AppShell() {
   const [reviewTicket, setReviewTicket] = useState<AssistTicket | null>(null)
   const active = matchPrimaryMenu(location.pathname)
   const menus = visiblePrimaryMenus(user?.role === 'admin')
+  const topProjects = projectList.filter(p => !p.parentKey && p.status === 'active')
 
   useEffect(() => {
     document.body.classList.add('chat-lock')
@@ -180,13 +185,19 @@ export function AppShell() {
           onClick={() => go('/projects')}>
           <IconApps />{!compact && t('nav.projects')}
         </button>
-        {!compact && projectList.filter(p => !p.parentKey && (p.pinned || (p.runCount ?? 0) > 1))
-          .slice(0, 5).map(p => <button key={p.key} className="rp-nav-item rp-recent-project"
-            title={p.name + ' · ' + p.repoPath} aria-current={key === p.key ? 'page' : undefined}
-            onClick={() => go('/projects/' + p.key)}>
-            {p.pinned ? <span className="project-pin">★</span> : <IconFolder />}
-            <span className="rp-truncate">{p.name}</span>
-          </button>)}
+        {!compact && topProjects.length > 0 && (
+          <div className="rp-project-list">
+            {topProjects.map(p => (
+              <button key={p.key} className="rp-nav-item rp-recent-project"
+                ref={key === p.key ? revealProject : undefined}
+                title={p.name + ' · ' + p.repoPath} aria-current={key === p.key ? 'page' : undefined}
+                onClick={() => go('/projects/' + p.key)}>
+                {p.pinned ? <span className="project-pin">★</span> : <IconFolder />}
+                <span className="rp-truncate">{p.name}</span>
+              </button>
+            ))}
+          </div>
+        )}
       </div>
       <div className="rp-nav-group rp-assistants">
         {!compact && <div className="rp-nav-label">{t('nav.agents')}</div>}

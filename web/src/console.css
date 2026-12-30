@@ -772,7 +772,8 @@ body[theme-mode=dark] {
 /* Project sessions reuse the Run layout and the same history rows. */
 .rp-nav { overflow-y: auto; }
 .rp-project-nav { border-top: 1px solid var(--line); }
-.rp-project-nav .rp-recent-project { padding-left: 22px; min-height: 32px; font-size: 13px; }
+.rp-project-list { display: flex; flex-direction: column; overflow-y: auto; max-height: 170px; }
+.rp-project-list .rp-recent-project { padding-left: 22px; height: 34px; font-size: 13px; }
 .project-pin { color: var(--accent); width: 16px; text-align: center; }
 .project-runs { container: pane / inline-size; margin: 4px 0 26px; }
 .project-actions, .project-launch, .run-project-link, .project-history-filter, .project-context {

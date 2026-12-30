@@ -111,7 +111,8 @@ func (s *Store) List(ctx context.Context, userID string, f ListFilter) ([]*Proje
 		q += fmt.Sprintf(` AND status = $%d`, len(args))
 	}
 	args = append(args, limit)
-	q += fmt.Sprintf(` ORDER BY pinned DESC, last_run_at DESC NULLS LAST, updated_at DESC LIMIT $%d`, len(args))
+	// Include new projects before applying the limit, even without a first Run.
+	q += fmt.Sprintf(` ORDER BY pinned DESC, GREATEST(last_run_at, updated_at) DESC, created_at DESC, key DESC LIMIT $%d`, len(args))
 
 	rows, err := s.DB.QueryContext(ctx, q, args...)
 	if err != nil {

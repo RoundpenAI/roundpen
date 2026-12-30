@@ -2,8 +2,11 @@ package agentapi
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/RoundpenAI/roundpen/internal/agentsession"
@@ -104,5 +107,62 @@ func TestHubKeyFollowsPersonalBrowserSource(t *testing.T) {
 	req, sess := requestWithUser("alice"), &agentsession.Session{ID: "s", UserID: "alice"}
 	if key := h.hubKey(req, sess); key != userenv.BrowserKey("alice") || key != h.ensureHubKey(req, sess) {
 		t.Fatalf("status and input disagree about user browser: %s", key)
+	}
+}
+
+// Exercise the actual HTTP handlers, ownership checks and CDP input against
+// an isolated local page. No external sites, credentials or model are needed.
+func TestChromeBrowserPanelInput(t *testing.T) {
+	if os.Getenv("CHROME_PATH") == "" {
+		t.Skip("set CHROME_PATH to test browser input")
+	}
+	runner, _ := commandTestRunner(t)
+	h, chat := runner.handler, runner.session
+	h.Hub = browser.NewHub(t.TempDir(), nil)
+	t.Cleanup(h.Hub.Close)
+	key := browser.AgentBrowserID(chat.ID)
+	h.Hub.SetSource(key, browser.Source{Provider: "host"})
+	session, err := h.Hub.EnsureAgent(t.Context(), key, chat.ID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = session.Engine.Navigate(t.Context(), "data:text/html;charset=utf-8,"+
+		`<input style="position:absolute;left:300px;top:180px" onkeydown="if(event.key==='Enter')document.title=this.value">`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	h.mountBrowser(mux)
+	call := func(path, body string, code int) *httptest.ResponseRecorder {
+		t.Helper()
+		method := http.MethodGet
+		if body != "" {
+			method = http.MethodPost
+		}
+		req := httptest.NewRequest(method, "/v1/agent-sessions/"+chat.ID+"/browser"+path, strings.NewReader(body))
+		req = req.WithContext(requestWithUser(chat.UserID).Context())
+		res := httptest.NewRecorder()
+		mux.ServeHTTP(res, req)
+		if res.Code != code {
+			t.Fatalf("%s: code %d, want %d: %s", path, res.Code, code, res.Body.String())
+		}
+		return res
+	}
+	var st browser.AgentPageStatus
+	if err := json.Unmarshal(call("", "", 200).Body.Bytes(), &st); err != nil || !st.Attached || st.PageID == "" {
+		t.Fatalf("missing preview: %+v, %v", st, err)
+	}
+	call("/screenshot?pageId="+st.PageID, "", 200)
+	body := func(fields string) string { return `{"pageId":"` + st.PageID + `",` + fields + `}` }
+	click := body(`"type":"click","x":315,"y":190`)
+	call("/input", click, 409)
+	call("/takeover", body(`"enabled":true`), 200)
+	call("/input", click, 200)
+	call("/input", body(`"type":"type","text":"Roundpen 中文测试"`), 200)
+	call("/input", body(`"type":"key","key":"Enter"`), 200)
+	call("/takeover", body(`"enabled":false`), 200)
+	call("/input", click, 409)
+	if title, err := session.Engine.Title(t.Context()); err != nil || title != "Roundpen 中文测试" {
+		t.Fatalf("page did not receive submitted text, title=%q err=%v", title, err)
 	}
 }

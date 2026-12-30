@@ -1529,3 +1529,71 @@ test('browser takeover requires an explicit reopen after losing the preview', as
   expect(frames.at(-1)).toBe('new')
   expect(requests[1]).toEqual({ pageId: 'old', enabled: true, reopen: true })
 })
+
+for (const width of [1280, 390]) {
+  test('browser takeover clicks the first field, types and submits after resizing at ' + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: 820 })
+    const target = await page.context().newPage()
+    await target.setViewportSize({ width: 1280, height: 800 })
+    await target.setContent(`<style>
+        input, button { position:absolute; left:240px; top:160px; width:160px; height:80px }
+        button { top:560px; left:880px }
+      </style>
+      <form onsubmit="event.preventDefault(); document.title=this.elements.entry.value">
+      <input name="entry"><button>Submit</button></form>`)
+    let takeover = false
+    const status = () => ({ sessionId: 'sess-seed', hubId: 'browser-a', pageId: 'test-page',
+      attached: true, takeover, width: 1280, height: 800, url: 'https://example.test/form' })
+    const path = '**/v1/agent-sessions/sess-seed/browser'
+    await page.route(path, route => route.fulfill({ json: status() }))
+    await page.route(path + '/screenshot*', async route =>
+      route.fulfill({ contentType: 'image/png', body: await target.screenshot() }))
+    await page.route(path + '/takeover', async route => {
+      await new Promise(resolve => setTimeout(resolve, 200))
+      takeover = route.request().postDataJSON().enabled
+      await route.fulfill({ json: status() })
+    })
+    await page.route(path + '/input', async route => {
+      expect(takeover).toBe(true)
+      const action = route.request().postDataJSON()
+      if (action.type === 'click') await target.mouse.click(action.x, action.y)
+      if (action.type === 'type') await target.keyboard.type(action.text)
+      if (action.type === 'key') await target.keyboard.press(action.key)
+      await route.fulfill({ json: { ok: true } })
+    })
+    await openRuns(page)
+    await page.bringToFront()
+    await page.getByRole('button', { name: '浏览器', exact: true }).click()
+    const frame = page.getByRole('img', { name: 'Agent browser' })
+    await expect(frame).toBeVisible()
+    const clickPoint = async (fraction: number) => {
+      const box = (await frame.boundingBox())!
+      const scale = Math.min(box.width / 1280, box.height / 800)
+      await page.mouse.click(box.x + box.width / 2 + (fraction - 0.5) * 1280 * scale,
+        box.y + box.height / 2 + (fraction - 0.5) * 800 * scale)
+    }
+    if (width > 1024) {
+      const divider = page.getByRole('separator', { name: '调整浏览器宽度' })
+      const before = (await frame.boundingBox())!.width
+      await divider.hover()
+      await page.mouse.down()
+      await page.mouse.move((await divider.boundingBox())!.x - 120, 350, { steps: 5 })
+      await page.mouse.up()
+      await expect.poll(async () => (await frame.boundingBox())!.width).toBeGreaterThan(before + 95)
+    }
+    await clickPoint(0.25)
+    await page.keyboard.type('hello')
+    await page.keyboard.insertText('中文')
+    await expect(target.locator('input')).toHaveValue('hello中文')
+    await page.getByRole('button', { name: '全屏', exact: true }).click()
+    await expect.poll(async () => (await frame.boundingBox())!.width).toBeGreaterThan(width - 6)
+    await clickPoint(0.75)
+    await expect(target).toHaveTitle('hello中文')
+    if (width > 1024) await page.keyboard.press('Escape')
+    else await page.getByRole('button', { name: '退出全屏' }).click()
+    await expect(page.getByRole('button', { name: '全屏', exact: true })).toBeVisible()
+    await page.getByRole('button', { name: '交还助手' }).click()
+    await expect.poll(() => takeover).toBe(false)
+    await expect(target.locator('input')).toHaveValue('hello中文')
+  })
+}

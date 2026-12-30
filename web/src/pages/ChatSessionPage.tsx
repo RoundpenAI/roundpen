@@ -40,6 +40,8 @@ function Session({ id }: { id: string }) {
   const [project, setProject] = useState<Project>()
   const [projectError, setProjectError] = useState(false)
   const [showBrowser, setShowBrowser] = useState(false)
+  const [browserWidth, setBrowserWidth] = useState(40)
+  const resizeBrowser = (percent: number) => setBrowserWidth(Math.min(72, Math.max(30, Math.round(percent))))
   const live = useRunSession(id, refreshPending, { onRejected(text, options) {
     if (!options.retryOf) {
       setDraft(prev => [text, prev].filter(Boolean).join('\n'))
@@ -252,7 +254,8 @@ function Session({ id }: { id: string }) {
       </header>
       {error && current?.error !== error && <div role="alert"><Banner type="danger" description={error} /></div>}
       {messages.length >= 2000 && <p className="run-quiet-note">{t('run.historyLimit')}</p>}
-      <div className={showBrowser ? 'chat-browser-split is-open' : 'chat-browser-split'}>
+      <div className={showBrowser ? 'chat-browser-split is-open' : 'chat-browser-split'}
+        style={showBrowser ? { gridTemplateColumns: `minmax(0, 1fr) minmax(280px, ${browserWidth}%)` } : undefined}>
         <div className="chat-pane">
           {state && current?.state === state && current !== run && (
             reviewApproval ? (
@@ -295,6 +298,29 @@ function Session({ id }: { id: string }) {
         </div>
         {showBrowser && (
           <div className="chat-browser-side">
+            <div
+              className="chat-browser-divider"
+              role="separator"
+              aria-label="调整浏览器宽度"
+              aria-orientation="vertical"
+              aria-valuemin={30}
+              aria-valuemax={72}
+              aria-valuenow={browserWidth}
+              tabIndex={0}
+              title="拖动调整宽度，双击复原"
+              onDoubleClick={() => setBrowserWidth(40)}
+              onPointerDown={e => e.currentTarget.setPointerCapture(e.pointerId)}
+              onPointerMove={e => {
+                if (!e.currentTarget.hasPointerCapture(e.pointerId)) return
+                const split = e.currentTarget.closest('.chat-browser-split')?.getBoundingClientRect()
+                if (split?.width) resizeBrowser((split.right - e.clientX) * 100 / split.width)
+              }}
+              onKeyDown={e => {
+                if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+                e.preventDefault()
+                resizeBrowser(browserWidth + (e.key === 'ArrowLeft' ? 5 : -5))
+              }}
+            />
             <AgentBrowserPanel key={id} sessionId={id} active busy={busy || live.browserSeen} onClose={() => setShowBrowser(false)} />
           </div>
         )}
