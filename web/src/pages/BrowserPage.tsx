@@ -19,6 +19,7 @@ import {
   type EnvironmentView,
   type SlotChoice,
 } from '../api'
+import { AgentBrowserPanel } from '../components/AgentBrowserPanel'
 import { PageShell } from '../components/PageShell'
 
 const sectionGap: CSSProperties = {
@@ -40,6 +41,7 @@ const fieldLabel: CSSProperties = {
 
 export function BrowserPage() {
   const navigate = useNavigate()
+  const [liveSession, setLiveSession] = useState('')
   const [envs, setEnvs] = useState<EnvironmentView[]>([])
   const [tasks, setTasks] = useState<BrowserTask[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -129,6 +131,20 @@ export function BrowserPage() {
   }
 
   async function openLive() {
+    setBusy(true)
+    setError(null)
+    try {
+      const { sessionId } = await environments.browserAgentSession()
+      setLiveSession(sessionId)
+      if (!sessionId) setError('暂无助手浏览器会话，请先让助手打开目标网址。')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '无法读取助手浏览器会话')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function openDebugger() {
     setBusy(true)
     setError(null)
     try {
@@ -276,6 +292,11 @@ export function BrowserPage() {
                   Open live view
                 </Button>
               </div>
+              {liveSession && (
+                <div style={{ height: '65vh', marginTop: 16 }}>
+                  <AgentBrowserPanel key={liveSession} sessionId={liveSession} active onClose={() => setLiveSession('')} />
+                </div>
+              )}
               {proxyOptions.length > 0 && (
                 <div style={{ marginTop: 16 }}>
                   <Typography.Text
@@ -443,7 +464,11 @@ export function BrowserPage() {
           Managed mode starts the browserless Chrome image seeded as the{' '}
           <code style={{ fontFamily: 'var(--semi-font-family-code)' }}>browser</code>{' '}
           template. Configure LAN / cloud CDP sources in Settings → Browser.
-          The live view proxies the container debugger through this console.
+          {browser?.provider !== 'host' && (
+            <Button theme="borderless" type="tertiary" size="small" disabled={busy} onClick={() => void openDebugger()}>
+              Open provider debugger (separate session)
+            </Button>
+          )}
         </Typography.Text>
       </section>
     </PageShell>

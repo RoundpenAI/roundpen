@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -177,7 +178,7 @@ func TestCDPConnectRespectsCallerDeadline(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	if _, err := connectCandidate(ctx, pw, srv.URL, ""); err == nil || time.Since(start) > 2*time.Second {
+	if _, err := connectCandidate(ctx, pw, srv.URL, "", false); err == nil || time.Since(start) > 2*time.Second {
 		t.Fatalf("deadline exceeded across CDP paths: %s, %v", time.Since(start), err)
 	}
 }
@@ -196,5 +197,91 @@ func TestDriverRetryAfterInstallFailure(t *testing.T) {
 	t.Setenv("PLAYWRIGHT_CLI_PATH", cli)
 	if _, err := d.get(); err != nil {
 		t.Fatalf("failed to recover after the driver became available: %v", err)
+	}
+}
+
+func TestChromeTakeoverKeepsAgentPage(t *testing.T) {
+	if os.Getenv("CHROME_PATH") == "" {
+		t.Skip("set CHROME_PATH to run with a local Chrome")
+	}
+	var visits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/start" {
+			http.Redirect(w, r, "/form?q=test", http.StatusFound)
+			return
+		}
+		if r.URL.Path == "/form" {
+			visits.Add(1)
+		}
+		_, _ = w.Write([]byte("<title>test</title><input>"))
+	}))
+	defer srv.Close()
+	ctx := t.Context()
+	h := NewHub(t.TempDir(), nil)
+	defer h.Close()
+	const key, chat = "browser-a", "chat-a"
+	src := Source{Provider: "host"}
+	// The HTTP fixture is on loopback, so only use a local test endpoint.
+	if endpoint := os.Getenv("ROUNDPEN_TEST_BROWSER_WS"); strings.HasPrefix(endpoint, "ws://127.0.0.1:") {
+		src = Source{Provider: "remote", Endpoint: endpoint}
+	}
+	h.SetSource(key, src)
+	s, err := h.EnsureAgent(ctx, key, chat, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Engine.Navigate(ctx, srv.URL+"/start"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Engine.Evaluate(ctx, "document.querySelector('input').value='unsaved'"); err != nil {
+		t.Fatal(err)
+	}
+	st := h.AgentStatus(key, chat)
+	if st.URL != srv.URL+"/form?q=test" {
+		t.Fatalf("status did not follow redirect: %+v", st)
+	}
+	if _, err := h.SetAgentTakeover(ctx, key, chat, st.PageID, true, false); err != nil {
+		t.Fatal(err)
+	}
+	e, err := h.AgentEngine(key, chat, st.PageID, true)
+	if err != nil || e != s.Engine {
+		t.Fatalf("takeover changed engine: %v", err)
+	}
+	if got, err := e.Evaluate(ctx, "document.querySelector('input').value"); err != nil || string(got) != `"unsaved"` || visits.Load() != 1 {
+		t.Fatalf("form lost during handoff: %s, %v, visits=%d", got, err, visits.Load())
+	}
+	if err := e.(*PlaywrightEngine).browser.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if lost := h.AgentStatus(key, chat); lost.ReopenURL != st.URL || lost.Attached {
+		t.Fatalf("lost last page: %+v", lost)
+	}
+	next, err := h.SetAgentTakeover(ctx, key, chat, st.PageID, true, true)
+	if err != nil || next.URL != st.URL || visits.Load() != 2 || !next.Takeover {
+		t.Fatalf("explicit reopen: %+v, %v, visits=%d", next, err, visits.Load())
+	}
+}
+
+func TestBrowserlessRejectedTimeoutFallsBack(t *testing.T) {
+	if os.Getenv("PLAYWRIGHT_DRIVER_PATH") == "" && os.Getenv("PLAYWRIGHT_CLI_PATH") == "" {
+		t.Skip("requires a local Playwright driver")
+	}
+	queries := make(chan string, 3)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		queries <- r.URL.Query().Get("timeout")
+		http.Error(w, "Bad Request", http.StatusBadRequest)
+	}))
+	defer srv.Close()
+	d := &pwDriver{}
+	defer d.stop()
+	pw, err := d.get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = connectCandidate(t.Context(), pw, srv.URL+"/chrome", "", true); err == nil {
+		t.Fatal("server rejected both handshakes")
+	}
+	if len(queries) != 2 || <-queries != "600000" || <-queries != "" {
+		t.Fatalf("expected one retry without the session timeout: %v", err)
 	}
 }

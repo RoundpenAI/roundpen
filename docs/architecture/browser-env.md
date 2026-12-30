@@ -29,7 +29,7 @@ Browser 槽位是每个用户一个浏览器来源：默认由 Roundpen 托管�
 | `docker` | Roundpen 托管容器（browserless/chrome，每用户一个） | 每用户一容器：`user_environments.slot=browser`、命名 `browser-<user>`、TTL 24h | `Backend.Dial(id, ROUNDPEN_CDP_PORT)` → 本地 TCP 转发 → Playwright `ConnectOverCDP`（`ws://127.0.0.1:<proxy>/<path>?token=<browserToken>`） |
 | `remote` | 局域网 / 自建 browserless（含 v1 老部署） | 外部，Roundpen 不管理 | 直连 `ROUNDPEN_CDP_ENDPOINT`（+ 可选 token） |
 | `cloud` | 商业 browserless 云 | 外部 | 同 `remote` |
-| `host` | roundpend 主机上的 Chrome | 外部（进程由 Playwright 拉起） | `Launch(ExecutablePath=…)`，headless；**无实时视图** |
+| `host` | roundpend 主机上的 Chrome | 外部（进程由 Playwright 拉起） | `Launch(ExecutablePath=…)`，headless，可通过助手面板接管 |
 
 endpoint 规约（`remote` / `cloud`）：
 
@@ -58,7 +58,7 @@ endpoint 规约（`remote` / `cloud`）：
 |------|----|------|
 | `TOKEN` | 32 位 hex 随机 | browserless 鉴权（同一 bridge 上其它容器理论上可摸到 :3000，必须开鉴权） |
 | `MAX_CONCURRENT_SESSIONS` | `3` | 每容器并发会话上限 |
-| `CONNECTION_TIMEOUT` | `600000` | 会话超时（ms） |
+| `TIMEOUT` / `CONNECTION_TIMEOUT` | `600000` | 会话时长上限（毫秒），兼容 browserless v2 和 v1 |
 | `ENABLE_DEBUGGER` | `true` | 打开 browserless 自带 debugger（实时视图依赖） |
 | `DEFAULT_LAUNCH_ARGS` | `["--window-size=1280,800","--hide-scrollbars","--mute-audio","--disable-dev-shm-usage"]` | Docker 默认 `/dev/shm` 只有 64MB，Chrome 会崩，故禁用 shm |
 | `ROUNDPEN_SLOT` / `ROUNDPEN_USER_ID` | `browser` / 用户名 | 槽位标识 |
@@ -75,8 +75,9 @@ endpoint 规约（`remote` / `cloud`）：
 
 - 快照会短暂等待页面渲染，最长等待 500 ms。调用方应原样使用最新快照中的 `ref`。页面重排时，未改变的控件保留编号。原控件被替换后，只有同一文档、同一 URL 下有稳定标识且前后都唯一匹配的控件才能使用旧编号。失效或有歧义时，先调 `browser_snapshot` 核对状态，再决定下一步。浏览器不会自动重放点击或提交。
 - 托管浏览器启动时，若 Docker 明确报告容器不存在，且沙箱元数据与当前用户的浏览器槽位一致，会自动重建。普通连接错误仍会返回给调用方。
-- 并发连接请求共享同一个浏览器会话。页面加载或交互后，控制端会合并短时间内的保存请求，原子更新该用户的 Cookie 和 localStorage。断线后可恢复最近保存的状态，活动标签页、未提交的表单和 sessionStorage 不会恢复。新页面为 `about:blank` 时，需重新打开目标网址。
-- 人工接管期间，面板按顺序发送输入。断线后会清空待发送的操作，重新连接同一浏览器仍保留人工接管。点击 **Resume agent** 将控制权交还给助手。
+- 并发连接请求共享同一个浏览器会话。页面加载或交互后，控制端会合并短时间内的保存请求，原子更新该用户的 Cookie 和 localStorage。托管和自建来源的 `/chrome`、`/chromium` 连接默认请求 10 分钟的会话时长。保留端点提供的 `timeout`，服务端拒绝该参数时按原地址重试一次。
+- 预览和「接管当前页」只访问当前对话正在使用的页面。截图、接管、输入请求使用状态接口返回的 `pageId`，会话替换、对话切换或助手跳转后，旧请求会收到 409。人工接管期间按顺序发送输入，断线后清空待发送的操作，点击「交还助手」释放控制权。
+- 服务器在内存中保留断线页面的 HTTP(S) 地址，含用户名或密码的地址除外。只有用户选择「重新打开并接管」才会重新加载该地址。重新打开可以使用已保存的登录状态，无法还原未提交的表单和 sessionStorage。服务重启、删除对话或销毁浏览器后，需要助手重新打开目标页面。
 
 ### 驱动安装
 
@@ -96,14 +97,11 @@ make browser-driver            # = go run ./cmd/browserdriver
 
 自建镜像可仿照 `deploy/Dockerfile` 在构建阶段跑 `go run ./cmd/browserdriver`（配 `PLAYWRIGHT_DRIVER_PATH=/opt/playwright` 与 `PLAYWRIGHT_NODEJS_PATH`），运行时用同一组环境变量复用。
 
-## 实时视图（替代 VNC 桌面）
+## 实时视图与调试器
 
-| 来源 | 观看方式 |
-|------|----------|
-| `docker` | 控制面反代容器内 browserless debugger：`GET /v1/me/environments/browser/live/`（会话 Cookie 鉴权，与其它 `/v1/me` 相同） |
-| `remote` / `cloud` | UI 直接打开上游 `<origin>/debugger/`（配置了 token 则带上）；是否可达取决于用户浏览器到该来源的网络 |
-| `host` | 无实时视图，`live-link` 返回 `hint` 提示改用截图接管面板 |
-| 全部来源 | **截图 + 像素输入接管面板**（headless CDP 截图流）是通用兜底 |
+所有来源都使用会话截图和输入面板。聊天页面直接使用当前对话 ID。独立 Browser 页的 **Open live view** 通过 `GET /v1/me/environments/browser/agent-session` 读取该用户当前浏览器对应的对话 ID，在页内展示同一面板。没有助手页面时不启动新浏览器。
+
+上游调试器可能会新建独立会话，仅用于单独调试。托管模式通过控制面反代，远程和云模式直接访问上游的 `/debugger/`，仅管理员可获得带实例令牌的链接。host 模式没有上游调试器。
 
 `GET /v1/me/environments/browser/live-link` 返回 `{mode, url, hint?}`：
 
@@ -168,7 +166,8 @@ make browser-driver            # = go run ./cmd/browserdriver
 
 - `GET /v1/me/environments` — 槽位状态（browser 槽含 `provider`；外部来源 `status=external`）
 - `POST /v1/me/environments/browser/ensure` — 启动/恢复 Browser 环境
-- `GET /v1/me/environments/browser/live-link` — 实时视图入口 `{mode,url,hint?}`
+- `GET /v1/me/environments/browser/agent-session` — 当前助手浏览器对应的对话
+- `GET /v1/me/environments/browser/live-link` — 独立调试器入口 `{mode,url,hint?}`
 - `GET /v1/me/environments/browser/live/*` — 托管容器 debugger 反代（含 WS）
 - `POST /v1/admin/settings/browser/test` — 连接测试（admin）
 

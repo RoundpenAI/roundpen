@@ -56,6 +56,19 @@ func buildWSURL(endpoint, wsPath, token string) (string, error) {
 	return u.String(), nil
 }
 
+// Match the managed browser's ten-minute window for a person to pick up
+// the page. Preserve explicit limits and custom CDP paths.
+func browserlessSessionURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Path != "/chrome" && u.Path != "/chromium") || u.Query().Has("timeout") {
+		return raw
+	}
+	if u.RawQuery != "" {
+		return raw + "&timeout=600000"
+	}
+	return raw + "?timeout=600000"
+}
+
 // ProbeResult describes a reachable browserless endpoint.
 type ProbeResult struct {
 	Endpoint   string   `json:"endpoint"`

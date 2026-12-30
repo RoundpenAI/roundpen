@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -51,7 +50,7 @@ func (b *BrowserBinder) ensure(ctx context.Context, actor Actor, control bool) (
 		return nil, WrapBrowserEnsure(err)
 	}
 	if control && b.Hub.Takeover(id) {
-		return nil, errBrowserTakeover
+		return nil, browser.ErrTakeover
 	}
 	if b.Slots != nil && strings.TrimSpace(actor.Username) != "" {
 		src := b.Slots.BrowserSourceFor(actor.Username)
@@ -62,17 +61,12 @@ func (b *BrowserBinder) ensure(ctx context.Context, actor Actor, control bool) (
 			b.Hub.Bind(id, src, profile)
 		}
 	}
-	sess, err := b.Hub.Ensure(ctx, id)
+	sess, err := b.Hub.EnsureAgent(ctx, id, b.SessionID, control)
 	if err != nil {
 		return nil, WrapBrowserEnsure(err)
 	}
-	if control && b.Hub.Takeover(id) {
-		return nil, errBrowserTakeover
-	}
 	return sess, nil
 }
-
-var errBrowserTakeover = errors.New("browser under human takeover. Wait for the user to select Resume agent in the browser panel before continuing")
 
 // RegisterBrowser adds browser_* tools (aligned with Browser MCP).
 // Mutating tools: navigate, click, type, evaluate.
@@ -190,7 +184,7 @@ func RegisterBrowser(r *Registry, binder *BrowserBinder) {
 				MaxPages:  in.MaxPages,
 				CheckControl: func() error {
 					if binder.Hub.Takeover(sess.ID) {
-						return errBrowserTakeover
+						return browser.ErrTakeover
 					}
 					return nil
 				},

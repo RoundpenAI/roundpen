@@ -718,7 +718,8 @@ func (s *Service) createSlot(ctx context.Context, userID, slot, templateID, cate
 		}
 		env["TOKEN"] = token
 		env["MAX_CONCURRENT_SESSIONS"] = "3"
-		env["CONNECTION_TIMEOUT"] = "600000"
+		env["TIMEOUT"] = "600000"
+		env["CONNECTION_TIMEOUT"] = env["TIMEOUT"] // browserless v1
 		env["ENABLE_DEBUGGER"] = "true"
 		env["DEFAULT_LAUNCH_ARGS"] = browserLaunchArgs(proxyURL, agentenv.HostOf(s.Config.PublicURL))
 		meta["browserToken"] = token

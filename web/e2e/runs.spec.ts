@@ -1439,11 +1439,12 @@ test('browser takeover delivers focus, text and Enter in order and stops on disc
   let attached = true
   let inFlight = 0
   let peak = 0
-  const status = () => ({ sessionId: 'sess-seed', hubId: 'browser-alice', attached, takeover,
+  const status = () => ({ sessionId: 'sess-seed', hubId: 'browser-alice', pageId: 'main-live', attached, takeover,
     width: 1280, height: 800, url: 'https://example.test/' })
   const path = '**/v1/agent-sessions/sess-seed/browser'
   await page.route(path, route => route.fulfill({ json: status() }))
   await page.route(path + '/takeover', route => {
+    expect(route.request().postDataJSON()).toMatchObject({ pageId: 'main-live', reopen: false })
     takeover = route.request().postDataJSON().enabled
     return route.fulfill({ json: status() })
   })
@@ -1453,6 +1454,7 @@ test('browser takeover delivers focus, text and Enter in order and stops on disc
   }))
   await page.route(path + '/input', async route => {
     const action = route.request().postDataJSON()
+    expect(action.pageId).toBe('main-live')
     peak = Math.max(peak, ++inFlight)
     if (action.type === 'click') await new Promise(resolve => setTimeout(resolve, 180))
     calls.push(action.key ?? action.text ?? action.type)
@@ -1463,8 +1465,8 @@ test('browser takeover delivers focus, text and Enter in order and stops on disc
   await page.getByRole('button', { name: '浏览器', exact: true }).click()
   const frame = page.getByRole('img', { name: 'Agent browser' })
   await expect(frame).toBeVisible()
-  await page.getByRole('button', { name: 'Takeover', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Resume agent' })).toBeVisible()
+  await page.getByRole('button', { name: '接管当前页', exact: true }).click()
+  await expect(page.getByRole('button', { name: '交还助手' })).toBeVisible()
   await frame.hover()
   await expect.poll(() => calls.includes('move')).toBe(true)
   await frame.click()
@@ -1480,6 +1482,50 @@ test('browser takeover delivers focus, text and Enter in order and stops on disc
   expect(peak).toBe(1)
   attached = false
   await expect(frame).toHaveCount(0)
-  await page.getByRole('button', { name: 'Resume agent' }).click()
+  await page.getByRole('button', { name: '交还助手' }).click()
   await expect.poll(() => takeover).toBe(false)
+})
+
+test('browser takeover requires an explicit reopen after losing the preview', async ({ page }) => {
+  const path = '**/v1/agent-sessions/sess-seed/browser'
+  const target = 'https://example.test/form'
+  let status = { sessionId: 'sess-seed', hubId: 'browser-alice', pageId: '', attached: false,
+    url: '', reopenUrl: '', width: 1280, height: 800, takeover: false }
+  const requests: unknown[] = []
+  const frames: string[] = []
+  await page.route(path, route => route.fulfill({ json: status }))
+  await page.route(path + '/screenshot*', route => {
+    frames.push(new URL(route.request().url()).searchParams.get('pageId') ?? '')
+    return route.fulfill({ contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800"/>' })
+  })
+  await page.route(path + '/takeover', route => {
+    requests.push(route.request().postDataJSON())
+    if (requests.length === 1) {
+      status = { ...status, attached: false, url: '', reopenUrl: target }
+      return route.fulfill({ status: 409, json: { error: '页面已断开' } })
+    }
+    status = { ...status, pageId: 'new', attached: true, url: target, reopenUrl: '', takeover: true }
+    return route.fulfill({ json: status })
+  })
+  await openRuns(page)
+  await page.getByRole('button', { name: '浏览器', exact: true }).click()
+  await expect(page.getByText(/当前对话暂无可接管的页面/)).toBeVisible()
+  await expect(page.getByRole('button', { name: /接管/ })).toHaveCount(0)
+  expect(frames).toEqual([])
+  status = { ...status, pageId: 'old', attached: true, url: target }
+  const frame = page.getByRole('img', { name: 'Agent browser' })
+  await expect(frame).toBeVisible()
+  await frame.click()
+  const reopen = page.getByRole('button', { name: '重新打开并接管' })
+  await expect(reopen).toBeVisible()
+  await expect(frame).toHaveCount(0)
+  await expect(page.getByText(/未提交的内容可能丢失/)).toBeVisible()
+  await expect(page.locator('.agent-browser-panel')).toContainText(target)
+  expect(requests).toEqual([{ pageId: 'old', enabled: true, reopen: false }])
+  await reopen.click()
+  await expect(frame).toBeVisible()
+  await expect(page.getByRole('button', { name: '交还助手' })).toBeVisible()
+  expect(frames.at(-1)).toBe('new')
+  expect(requests[1]).toEqual({ pageId: 'old', enabled: true, reopen: true })
 })

@@ -19,7 +19,7 @@ const cdpReadyWait = 45 * time.Second
 type Hub struct {
 	mu        sync.Mutex
 	sessions  map[string]*Session
-	takeovers map[string]bool // a remote disconnect does not release human control
+	pages     map[string]*agentPage // survives an upstream disconnect
 	attaching map[string]chan struct{}
 	dataDir   string
 	logger    *slog.Logger
@@ -68,7 +68,7 @@ func NewHub(dataDir string, logger *slog.Logger) *Hub {
 	}
 	return &Hub{
 		sessions:  map[string]*Session{},
-		takeovers: make(map[string]bool),
+		pages:     make(map[string]*agentPage),
 		attaching: make(map[string]chan struct{}),
 		dataDir:   dataDir,
 		logger:    logger,
@@ -208,7 +208,7 @@ func (h *Hub) CloseSandbox(id string) {
 	delete(h.attaching, id)
 	sess := h.sessions[id]
 	delete(h.sessions, id)
-	delete(h.takeovers, id)
+	delete(h.pages, id)
 	h.mu.Unlock()
 	disposeSession(sess)
 }
@@ -270,14 +270,14 @@ func (h *Hub) StatusEx(id string) SessionStatus {
 	defer h.mu.Unlock()
 	sess := h.sessions[id]
 	if sess == nil || sess.Engine == nil || !engineConnected(sess.Engine) {
-		return SessionStatus{Takeover: h.takeovers[id]}
+		return SessionStatus{Takeover: h.pausedLocked(id)}
 	}
 	return SessionStatus{
 		Attached:  true,
 		URL:       sess.Engine.URL(),
 		Width:     sess.Width,
 		Height:    sess.Height,
-		Takeover:  h.takeovers[id],
+		Takeover:  h.pausedLocked(id),
 		Runtime:   sess.Runtime.Kind,
 		ProfileID: sess.Profile.ID,
 		ActiveTab: sess.ActiveTab,
@@ -303,48 +303,16 @@ func (h *Hub) Takeover(id string) bool {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.takeovers[id]
-}
-
-// SetTakeover enables or disables human takeover for an existing session.
-// If the session is not attached yet, Ensure is required first when enabling.
-func (h *Hub) SetTakeover(id string, on bool) error {
-	if h == nil {
-		return fmt.Errorf("browser hub not configured")
-	}
-	if id == "" {
-		return fmt.Errorf("session id is required")
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if !on {
-		delete(h.takeovers, id)
-		return nil
-	}
-	if sess := h.sessions[id]; sess == nil || !engineConnected(sess.Engine) {
-		return fmt.Errorf("browser session not attached")
-	}
-	h.takeovers[id] = true
-	return nil
-}
-
-// TakeoverEngine never starts a new browser for input meant for a lost page.
-func (h *Hub) TakeoverEngine(id string) (Engine, error) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if !h.takeovers[id] {
-		return nil, fmt.Errorf("takeover not enabled")
-	}
-	sess := h.sessions[id]
-	if sess == nil || !engineConnected(sess.Engine) {
-		return nil, fmt.Errorf("browser disconnected, reopen the preview")
-	}
-	return sess.Engine, nil
+	return h.pausedLocked(id)
 }
 
 // Ensure serializes attachment per key. Concurrent screenshot and agent
 // requests must not open competing contexts writing the same profile.
 func (h *Hub) Ensure(ctx context.Context, id string) (*Session, error) {
+	return h.ensure(ctx, id, nil)
+}
+
+func (h *Hub) ensure(ctx context.Context, id string, restoring *agentPage) (*Session, error) {
 	if id == "" {
 		return nil, fmt.Errorf("session id is required")
 	}
@@ -353,6 +321,10 @@ func (h *Hub) Ensure(ctx context.Context, id string) (*Session, error) {
 			return nil, err
 		}
 		h.mu.Lock()
+		if restoring != nil && h.pages[id] != restoring {
+			h.mu.Unlock()
+			return nil, ErrPageChanged
+		}
 		sess := h.sessions[id]
 		if sess != nil && sess.Engine != nil && engineConnected(sess.Engine) {
 			h.mu.Unlock()
@@ -366,6 +338,9 @@ func (h *Hub) Ensure(ctx context.Context, id string) (*Session, error) {
 			case <-wait:
 				continue
 			}
+		}
+		if p := h.pages[id]; p != nil && sess != nil {
+			p.remember(sess.Engine.URL())
 		}
 		delete(h.sessions, id)
 		done := make(chan struct{})
@@ -388,6 +363,9 @@ func (h *Hub) Ensure(ctx context.Context, id string) (*Session, error) {
 		}
 		if err == nil {
 			h.sessions[id] = sess
+			if p := h.pages[id]; p != nil {
+				p.renew()
+			}
 		}
 		delete(h.attaching, id)
 		close(done)
@@ -545,6 +523,7 @@ func (h *Hub) attach(ctx context.Context, id string) (*Session, error) {
 		Width:            width,
 		Height:           height,
 		StorageStatePath: profile.StatePath,
+		SelfHosted:       rt.Kind == RuntimeDocker || rt.Kind == RuntimeRemote,
 	}
 
 	sessBase := func(eng Engine, release func()) *Session {

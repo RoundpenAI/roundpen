@@ -57,6 +57,8 @@ export const environments = {
       '/v1/me/environments/agent/ensure',
       { method: 'POST', body: '{}' },
     ),
+  browserAgentSession: () =>
+    api<{ sessionId: string }>('/v1/me/environments/browser/agent-session'),
   browserLive: () =>
     api<LiveLink>('/v1/me/environments/browser/live-link'),
   upgradeAgent: (force = false) =>

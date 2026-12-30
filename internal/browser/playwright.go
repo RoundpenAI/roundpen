@@ -71,6 +71,7 @@ type pwAttach struct {
 	Token            string
 	LaunchPath       string // host mode: Chrome executable
 	Width, Height    int
+	SelfHosted       bool   // managed or LAN browserless
 	StorageStatePath string // optional Playwright storage state (Profile persistence)
 }
 
@@ -122,7 +123,7 @@ func newPlaywrightEngine(ctx context.Context, d *pwDriver, att pwAttach) (*Playw
 			return nil, fmt.Errorf("launch host chrome: %w", err)
 		}
 	} else {
-		browser, err = connectCandidate(ctx, pw, att.Endpoint, att.Token)
+		browser, err = connectCandidate(ctx, pw, att.Endpoint, att.Token, att.SelfHosted)
 		if err != nil {
 			return nil, fmt.Errorf("cdp attach: %w", err)
 		}
@@ -169,7 +170,7 @@ var cdpPathCache sync.Map // string -> string
 // connectCandidate connects over CDP, trying candidate paths in order. A
 // cached path is trusted first, but a failure evicts the entry and falls back
 // to the full sweep so a stale cache cannot poison the process for good.
-func connectCandidate(ctx context.Context, pw *playwright.Playwright, endpoint, token string) (playwright.Browser, error) {
+func connectCandidate(ctx context.Context, pw *playwright.Playwright, endpoint, token string, selfHosted bool) (playwright.Browser, error) {
 	endpoint = strings.TrimSpace(endpoint)
 	if endpoint == "" {
 		return nil, fmt.Errorf("cdp endpoint is required")
@@ -193,9 +194,21 @@ func connectCandidate(ctx context.Context, pw *playwright.Playwright, endpoint, 
 		if err != nil {
 			return nil, err
 		}
-		b, err := pw.Chromium.ConnectOverCDP(wsURL, playwright.BrowserTypeConnectOverCDPOptions{
-			Timeout: playwright.Float(timeoutMS(ctx, 30*time.Second)),
-		})
+		dial := func(endpoint string) (playwright.Browser, error) {
+			return pw.Chromium.ConnectOverCDP(endpoint, playwright.BrowserTypeConnectOverCDPOptions{
+				Timeout: playwright.Float(timeoutMS(ctx, 30*time.Second)),
+			})
+		}
+		target := wsURL
+		if selfHosted {
+			target = browserlessSessionURL(wsURL)
+		}
+		b, err := dial(target)
+		// Older providers and gateways can reject an unknown parameter or
+		// a duration above their limit. Retry only a rejected handshake.
+		if err != nil && target != wsURL && ctx.Err() == nil && strings.Contains(err.Error(), " 400") {
+			b, err = dial(wsURL)
+		}
 		if err == nil {
 			cdpPathCache.Store(cacheKey, p)
 			return b, nil

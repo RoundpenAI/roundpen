@@ -79,6 +79,7 @@ export function AgentBrowserPanel({
   const panelRef = useRef<HTMLDivElement | null>(null)
   const imgRef = useRef<HTMLImageElement | null>(null)
   const frameUrlRef = useRef<string | null>(null)
+  const pageId = useRef('')
   const frameRevision = useRef(0)
   const epoch = useRef(0)
   const queue = useRef<BrowserInput[]>([])
@@ -87,6 +88,7 @@ export function AgentBrowserPanel({
   const moveTimer = useRef(0)
   const takeover = status?.takeover === true
   const attached = status?.attached === true
+  const reopenUrl = status?.reopenUrl
   const width = status?.width || 1280
   const height = status?.height || 800
 
@@ -101,12 +103,13 @@ export function AgentBrowserPanel({
     if (sending.current) return
     const revision = ++frameRevision.current
     try {
-      const blob = await agents.browserScreenshotBlob(sessionId)
+      const blob = await agents.browserScreenshotBlob(sessionId, pageId.current)
       if (revision !== frameRevision.current) return
       const url = URL.createObjectURL(blob)
       if (frameUrlRef.current) URL.revokeObjectURL(frameUrlRef.current)
       frameUrlRef.current = url
       setFrameUrl(url)
+      setError(null)
     } catch (e) {
       if (revision === frameRevision.current) {
         setError(e instanceof ApiError ? e.message : String(e))
@@ -139,10 +142,13 @@ export function AgentBrowserPanel({
       try {
         const st = await agents.browserStatus(sessionId)
         if (cancelled || current !== epoch.current) return
-        if ((takeover && !st.takeover) || !st.attached) stopInput()
+        if (pageId.current !== st.pageId || (takeover && !st.takeover) || !st.attached) {
+          stopInput()
+          clearFrame()
+          pageId.current = st.pageId
+        }
         setStatus(st)
         if (st.attached) await refreshFrame()
-        else clearFrame()
       } catch (e) {
         if (!cancelled && current === epoch.current) {
           setError(e instanceof ApiError ? e.message : String(e))
@@ -160,23 +166,18 @@ export function AgentBrowserPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, sessionId, busy, takeover, takeoverBusy])
 
-  const setTakeover = async (enabled: boolean) => {
+  const setTakeover = async (enabled: boolean, reopen = false) => {
+    if (takeoverBusy || !status?.pageId) return
     stopInput()
     const current = epoch.current
     setTakeoverBusy(true)
     setError(null)
     try {
-      const res = await agents.setBrowserTakeover(sessionId, enabled)
+      const res = await agents.setBrowserTakeover(sessionId, status.pageId, enabled, reopen)
       if (current !== epoch.current) return
-      setStatus({
-        sessionId,
-        hubId: status?.hubId ?? '',
-        attached: res.attached !== false,
-        takeover: res.takeover,
-        url: res.url,
-        width: res.width || width,
-        height: res.height || height,
-      })
+      if (!res.attached || res.pageId !== pageId.current) clearFrame()
+      pageId.current = res.pageId
+      setStatus(res)
       if (res.takeover) panelRef.current?.focus()
     } catch (e) {
       if (current === epoch.current) setError(e instanceof ApiError ? e.message : String(e))
@@ -210,7 +211,7 @@ export function AgentBrowserPanel({
     const current = epoch.current
     try {
       while (pending.length && current === epoch.current) {
-        await agents.browserInput(sessionId, pending.shift()!)
+        await agents.browserInput(sessionId, pending.shift()!, pageId.current)
       }
       if (current !== epoch.current) return
       setError(null)
@@ -299,7 +300,7 @@ export function AgentBrowserPanel({
             flexShrink: 0,
           }}
         >
-          Browser
+          浏览器
         </Typography.Text>
         <Typography.Text
           ellipsis={{ showTooltip: true }}
@@ -312,56 +313,33 @@ export function AgentBrowserPanel({
             fontSize: 11,
           }}
         >
-          {status?.url || (attached ? '(blank)' : 'not attached')}
+          {status?.url || reopenUrl || '等待助手打开页面'}
         </Typography.Text>
         {onClose && (
           <Button theme="borderless" type="tertiary" size="small" onClick={onClose}>
-            Hide
+            收起
           </Button>
         )}
       </div>
 
-      <div
-        style={{
-          ...barStyle,
-          flexWrap: 'wrap',
-          background: 'var(--semi-color-fill-0)',
-        }}
-      >
-        {takeover ? (
-          <>
-            <Button
-              theme="solid"
-              type="warning"
-              size="small"
-              loading={takeoverBusy}
-              onClick={() => void setTakeover(false)}
-            >
-              Resume agent
-            </Button>
-            <Typography.Text type="warning" size="small">
-              {attached ? 'Click, hover, scroll, type or paste on the preview.' : 'Browser disconnected. Reopen it or resume the agent.'}
-            </Typography.Text>
-          </>
-        ) : (
-          <>
-            <Button
-              theme="solid"
-              type="primary"
-              size="small"
-              loading={takeoverBusy}
-              onClick={() => void setTakeover(true)}
-            >
-              {attached ? 'Takeover' : 'Open & Takeover'}
-            </Button>
-            <Typography.Text type="tertiary" size="small">
-              {attached
-                ? 'Pause the agent and solve captchas yourself.'
-                : 'Start the System Agent browser, then interact.'}
-            </Typography.Text>
-          </>
-        )}
-      </div>
+      {(attached || takeover) && (
+        <div style={{ ...barStyle, flexWrap: 'wrap', background: 'var(--semi-color-fill-0)' }}>
+          <Button
+            theme="solid"
+            type={takeover ? 'warning' : 'primary'}
+            size="small"
+            loading={takeoverBusy}
+            onClick={() => void setTakeover(!takeover)}
+          >
+            {takeover ? '交还助手' : '接管当前页'}
+          </Button>
+          <Typography.Text type={takeover ? 'warning' : 'tertiary'} size="small">
+            {takeover
+              ? attached ? '可在预览中点击、滚动、输入或粘贴。' : '助手仍暂停操作。'
+              : '接管后，助手会暂停操作此浏览器。'}
+          </Typography.Text>
+        </div>
+      )}
 
       {error && (
         <Banner
@@ -421,7 +399,7 @@ export function AgentBrowserPanel({
                 }}
                 onClick={() => void setTakeover(true)}
               >
-                Click preview or Takeover to interact
+                点击预览接管当前页
               </Button>
             )}
           </>
@@ -436,22 +414,23 @@ export function AgentBrowserPanel({
               textAlign: 'center',
             }}
           >
-            {takeoverBusy ? (
-              <Loading tip="Starting browser…" />
+            {takeoverBusy || !status || attached ? (
+              <Loading tip={takeoverBusy && reopenUrl ? '正在重新打开页面…' : '正在获取预览…'} />
+            ) : reopenUrl ? (
+              <>
+                <span style={{ color: '#fff' }}>原页面已断开</span>
+                <span style={{ color: '#ccc', fontSize: 13 }}>
+                  将重新访问上方网址，未提交的内容可能丢失。
+                </span>
+                <Button theme="solid" type="primary" onClick={() => void setTakeover(true, true)}>
+                  重新打开并接管
+                </Button>
+              </>
             ) : (
-              <Typography.Text type="tertiary" size="small">
-                No live frame yet. Open the browser to start.
-              </Typography.Text>
+              <span style={{ color: '#ccc', fontSize: 13 }}>
+                当前对话暂无可接管的页面，请让助手打开目标网址。
+              </span>
             )}
-            <Button
-              theme="solid"
-              type="primary"
-              size="small"
-              loading={takeoverBusy}
-              onClick={() => void setTakeover(true)}
-            >
-              Open &amp; Takeover
-            </Button>
           </div>
         )}
       </div>

@@ -198,6 +198,9 @@ func TestBrowserSlotEnvCarriesTokenAndLaunchArgs(t *testing.T) {
 	if env["MAX_CONCURRENT_SESSIONS"] != "3" {
 		t.Fatalf("MAX_CONCURRENT_SESSIONS = %q", env["MAX_CONCURRENT_SESSIONS"])
 	}
+	if env["TIMEOUT"] != "600000" {
+		t.Fatalf("TIMEOUT = %q", env["TIMEOUT"])
+	}
 	if env["CONNECTION_TIMEOUT"] != "600000" {
 		t.Fatalf("CONNECTION_TIMEOUT = %q", env["CONNECTION_TIMEOUT"])
 	}

@@ -15,6 +15,7 @@ import (
 )
 
 func (h *Handler) mountBrowser(mux *http.ServeMux) {
+	mux.HandleFunc("GET /v1/me/environments/browser/agent-session", h.activeBrowserSession)
 	mux.HandleFunc("GET /v1/agent-sessions/{id}/browser", h.browserStatus)
 	mux.HandleFunc("GET /v1/agent-sessions/{id}/browser/screenshot", h.browserScreenshot)
 	mux.HandleFunc("POST /v1/agent-sessions/{id}/browser/takeover", h.browserTakeover)
@@ -96,6 +97,35 @@ func (h *Handler) ensureHubKey(r *http.Request, sess *agentsession.Session) stri
 	return browser.AgentBrowserID(sess.ID)
 }
 
+// The standalone browser page uses the same session panel as chat. Opening
+// the provider's debugger can create an unrelated browser session.
+func (h *Handler) activeBrowserSession(w http.ResponseWriter, r *http.Request) {
+	user := auth.GetUser(r.Context())
+	if user == nil {
+		httpx.WriteErr(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	var id string
+	if h.Hub != nil && h.Envs != nil {
+		key := h.hubKey(r, &agentsession.Session{UserID: user.Username})
+		id = h.Hub.AgentSessionID(key)
+		if id != "" {
+			s, err := h.Store.Get(r.Context(), id)
+			if err != nil || s.UserID != user.Username {
+				id = ""
+			}
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]string{"sessionId": id})
+}
+
+type browserResponse struct {
+	browser.AgentPageStatus
+	SessionID string `json:"sessionId"`
+	HubID     string `json:"hubId"`
+	OK        bool   `json:"ok"`
+}
+
 func (h *Handler) browserStatus(w http.ResponseWriter, r *http.Request) {
 	sess, ok := h.loadOwnedSession(w, r)
 	if !ok {
@@ -106,16 +136,7 @@ func (h *Handler) browserStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key := h.hubKey(r, sess)
-	st := h.Hub.StatusEx(key)
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"sessionId": sess.ID,
-		"hubId":     key,
-		"attached":  st.Attached,
-		"url":       st.URL,
-		"width":     st.Width,
-		"height":    st.Height,
-		"takeover":  st.Takeover,
-	})
+	httpx.WriteJSON(w, http.StatusOK, browserResponse{h.Hub.AgentStatus(key, sess.ID), sess.ID, key, true})
 }
 
 func (h *Handler) browserScreenshot(w http.ResponseWriter, r *http.Request) {
@@ -127,12 +148,12 @@ func (h *Handler) browserScreenshot(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErr(w, http.StatusServiceUnavailable, "browser hub not configured")
 		return
 	}
-	bs, err := h.Hub.Ensure(r.Context(), h.ensureHubKey(r, sess))
+	engine, err := h.Hub.AgentEngine(h.hubKey(r, sess), sess.ID, r.URL.Query().Get("pageId"), false)
 	if err != nil {
-		httpx.WriteErr(w, http.StatusBadGateway, err.Error())
+		httpx.WriteErr(w, http.StatusConflict, err.Error())
 		return
 	}
-	png, err := bs.Engine.Screenshot(r.Context())
+	png, err := engine.Screenshot(r.Context())
 	if err != nil {
 		httpx.WriteErr(w, http.StatusBadGateway, err.Error())
 		return
@@ -144,7 +165,9 @@ func (h *Handler) browserScreenshot(w http.ResponseWriter, r *http.Request) {
 }
 
 type takeoverReq struct {
-	Enabled bool `json:"enabled"`
+	PageID  string `json:"pageId"`
+	Reopen  bool   `json:"reopen"`
+	Enabled bool   `json:"enabled"`
 }
 
 func (h *Handler) browserTakeover(w http.ResponseWriter, r *http.Request) {
@@ -162,34 +185,27 @@ func (h *Handler) browserTakeover(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key := h.hubKey(r, sess)
-	if req.Enabled {
-		key = h.ensureHubKey(r, sess)
-		bs, err := h.Hub.Ensure(r.Context(), key)
-		if err != nil {
-			httpx.WriteErr(w, http.StatusBadGateway, err.Error())
+	if req.Enabled && req.Reopen {
+		st := h.Hub.AgentStatus(key, sess.ID)
+		if st.PageID != req.PageID || st.ReopenURL == "" || h.ensureHubKey(r, sess) != key {
+			httpx.WriteErr(w, http.StatusConflict, browser.ErrPageChanged.Error())
 			return
 		}
-		// Ensure there is a real page frame to screenshot (fresh Chrome is blank).
-		if strings.TrimSpace(bs.Engine.URL()) == "" {
-			_ = bs.Engine.Navigate(r.Context(), "about:blank")
-		}
 	}
-	if err := h.Hub.SetTakeover(key, req.Enabled); err != nil {
+	st, err := h.Hub.SetAgentTakeover(r.Context(), key, sess.ID, req.PageID, req.Enabled, req.Reopen)
+	if errors.Is(err, browser.ErrPageChanged) {
 		httpx.WriteErr(w, http.StatusConflict, err.Error())
 		return
 	}
-	st := h.Hub.StatusEx(key)
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"ok":       true,
-		"attached": st.Attached,
-		"takeover": st.Takeover,
-		"url":      st.URL,
-		"width":    st.Width,
-		"height":   st.Height,
-	})
+	if err != nil {
+		httpx.WriteErr(w, http.StatusBadGateway, "无法重新打开上次页面，请重试或让助手重新访问目标网址")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, browserResponse{st, sess.ID, key, true})
 }
 
 type browserInputReq struct {
+	PageID string  `json:"pageId"`
 	Type   string  `json:"type"` // click | move | wheel | type | key
 	X      float64 `json:"x"`
 	Y      float64 `json:"y"`
@@ -208,14 +224,14 @@ func (h *Handler) browserInput(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErr(w, http.StatusServiceUnavailable, "browser hub not configured")
 		return
 	}
-	engine, err := h.Hub.TakeoverEngine(h.hubKey(r, sess))
-	if err != nil {
-		httpx.WriteErr(w, http.StatusConflict, err.Error())
-		return
-	}
 	var req browserInputReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		httpx.WriteErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	engine, err := h.Hub.AgentEngine(h.hubKey(r, sess), sess.ID, req.PageID, true)
+	if err != nil {
+		httpx.WriteErr(w, http.StatusConflict, err.Error())
 		return
 	}
 	switch strings.ToLower(strings.TrimSpace(req.Type)) {

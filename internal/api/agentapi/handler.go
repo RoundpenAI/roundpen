@@ -528,6 +528,9 @@ func (h *Handler) deleteSession(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErrOrInternal(w, r, err, nil)
 		return
 	}
+	if h.Hub != nil {
+		h.Hub.ForgetAgent(id)
+	}
 	if h.DestroySbx && sess.SandboxID != "" && h.Sandboxes != nil {
 		_ = h.Sandboxes.Delete(r.Context(), sess.SandboxID)
 	}

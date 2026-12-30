@@ -79,6 +79,8 @@ export type AgentCommand = {
 export type AgentBrowserStatus = {
   sessionId: string
   hubId: string
+  pageId: string
+  reopenUrl?: string
   attached: boolean
   url: string
   width: number
@@ -162,24 +164,13 @@ export const agents = {
     }),
   browserStatus: (id: string) =>
     api<AgentBrowserStatus>(`/v1/agent-sessions/${id}/browser`),
-  browserScreenshotUrl: (id: string, bust?: number) =>
-    apiUrl(
-      `/v1/agent-sessions/${id}/browser/screenshot${bust != null ? `?t=${bust}` : ''}`,
-    ),
-  setBrowserTakeover: (id: string, enabled: boolean) =>
-    api<{
-      ok: boolean
-      attached?: boolean
-      takeover: boolean
-      url: string
-      width: number
-      height: number
-    }>(`/v1/agent-sessions/${id}/browser/takeover`, {
+  setBrowserTakeover: (id: string, pageId: string, enabled: boolean, reopen = false) =>
+    api<AgentBrowserStatus>(`/v1/agent-sessions/${id}/browser/takeover`, {
       method: 'POST',
-      body: JSON.stringify({ enabled }),
+      body: JSON.stringify({ enabled, reopen, pageId }),
     }),
-  browserScreenshotBlob: async (id: string): Promise<Blob> => {
-    const shotPath = `/v1/agent-sessions/${id}/browser/screenshot?t=${Date.now()}`
+  browserScreenshotBlob: async (id: string, pageId: string): Promise<Blob> => {
+    const shotPath = `/v1/agent-sessions/${id}/browser/screenshot?pageId=${encodeURIComponent(pageId)}&t=${Date.now()}`
     const res = await fetch(apiUrl(shotPath), {
       credentials: 'include',
     })
@@ -202,9 +193,10 @@ export const agents = {
       | { type: 'wheel'; x: number; y: number; deltaX: number; deltaY: number }
       | { type: 'type'; text: string }
       | { type: 'key'; key: string },
+    pageId: string,
   ) =>
     api<{ ok: boolean; url?: string }>(`/v1/agent-sessions/${id}/browser/input`, {
       method: 'POST',
-      body: JSON.stringify(body),
+      body: JSON.stringify({ ...body, pageId }),
     }),
 }
