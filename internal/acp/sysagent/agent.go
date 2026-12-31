@@ -717,6 +717,10 @@ func (a *Agent) askToolPermission(ctx context.Context, sid, callID, toolName, ti
 		{OptionId: acp.PermissionOptionId("reject_tool"), Name: "Reject this tool for this Run", Kind: acp.PermissionOptionKindRejectAlways},
 	}
 	grants := promptGrants(ctx)
+	once := strings.HasPrefix(toolName, "browser_") && automode.RequiresConfirm(toolName)
+	if once {
+		opts = []acp.PermissionOption{opts[0], opts[3]}
+	}
 	repeat := grants != nil && repeatableTest(ctx, toolName, args)
 	if repeat {
 		opts = slices.Insert(opts, 1, acp.PermissionOption{OptionId: "allow_run_command", Name: "Allow repeats of this command in this Run", Kind: acp.PermissionOptionKindAllowOnce})
@@ -739,7 +743,7 @@ func (a *Agent) askToolPermission(ctx context.Context, sid, callID, toolName, ti
 		Meta:      metaArg,
 		ToolCall: acp.ToolCallUpdate{
 			ToolCallId: acp.ToolCallId(callID),
-			RawInput:   args,
+			RawInput:   tools.BrowserInputForDisplay(toolName, args),
 			Title:      &title,
 		},
 		Options: opts,
@@ -754,6 +758,9 @@ func (a *Agent) askToolPermission(ctx context.Context, sid, callID, toolName, ti
 	if repeat && opt == "allow_run_command" {
 		grants.allowRepeat(args)
 		return true, nil
+	}
+	if once {
+		return opt == "allow", nil
 	}
 	return grants.apply(toolName, opt), nil
 }

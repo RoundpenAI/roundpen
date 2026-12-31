@@ -34,18 +34,19 @@ import (
 
 // Handler serves /v1/agents and /v1/agent-sessions.
 type Handler struct {
-	Log         *slog.Logger
-	Store       *agentsession.Store
-	ACP         *manager.Manager
-	OpenCode    *opencode.Accounts
-	Provisioner *agentenv.Provisioner
-	Sandboxes   sandbox.Manager
-	LLMGW       *llmgw.Gateway
-	Hub         *browser.Hub
-	Envs        *userenv.Service
-	Tasks       *browsetask.Store
-	Tickets     *assistticket.Store
-	DestroySbx  bool // delete sandbox on session delete
+	Log              *slog.Logger
+	Store            *agentsession.Store
+	ACP              *manager.Manager
+	OpenCode         *opencode.Accounts
+	Provisioner      *agentenv.Provisioner
+	Sandboxes        sandbox.Manager
+	LLMGW            *llmgw.Gateway
+	Hub              *browser.Hub
+	Envs             *userenv.Service
+	Tasks            *browsetask.Store
+	BrowserAssistant func(context.Context, string, string) (string, error)
+	Tickets          *assistticket.Store
+	DestroySbx       bool // delete sandbox on session delete
 
 	// Push delivers Web Push notifications for turn_done / permission events.
 	Push webpush.Notifier
@@ -335,6 +336,11 @@ func (h *Handler) StartWorkerRuntime(ctx context.Context, user *storage.User, se
 }
 
 func (h *Handler) profileFor(ctx context.Context, user *storage.User, sess *agentsession.Session) string {
+	if h.Tasks != nil && sess != nil && sess.Kind == "chat" {
+		if active, err := h.Tasks.IsInspection(ctx, sess.ID); err == nil && active {
+			return "browser-inspect"
+		}
+	}
 	if h.Profiles == nil || user == nil || sess == nil {
 		return ""
 	}

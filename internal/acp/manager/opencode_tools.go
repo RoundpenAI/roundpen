@@ -15,6 +15,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/RoundpenAI/roundpen/internal/acp/opencode"
+	"github.com/RoundpenAI/roundpen/internal/acp/sysagent"
 	"github.com/RoundpenAI/roundpen/internal/acp/sysagent/tools"
 	"github.com/RoundpenAI/roundpen/internal/authz"
 	"github.com/RoundpenAI/roundpen/internal/policy"
@@ -45,8 +46,12 @@ func approveTool(ask opencode.Ask, provider, name string, args json.RawMessage) 
 		return false
 	}
 	title := provider + " · " + name
-	resp, err := ask(acp.RequestPermissionRequest{
-		ToolCall: acp.ToolCallUpdate{ToolCallId: acp.ToolCallId(uuid.NewString()), Title: &title, RawInput: args},
+	var meta map[string]any
+	if strings.HasPrefix(name, "browser_") {
+		meta = map[string]any{sysagent.PermissionMetaAskHumanKey: true}
+	}
+	resp, err := ask(acp.RequestPermissionRequest{Meta: meta,
+		ToolCall: acp.ToolCallUpdate{ToolCallId: acp.ToolCallId(uuid.NewString()), Title: &title, RawInput: tools.BrowserInputForDisplay(name, args)},
 		Options: []acp.PermissionOption{
 			{Kind: acp.PermissionOptionKindAllowOnce, OptionId: "allow", Name: "允许一次"},
 			{Kind: acp.PermissionOptionKindRejectOnce, OptionId: "reject", Name: "拒绝"},
@@ -147,7 +152,19 @@ func (m *Manager) toolServer(rt *Runtime, routine RoutineStart, job *OpenCodeJob
 					}
 				}
 			}
-			if routine.RunKey == "" && !approveTool(ask, scope.provider, t.Name, args) {
+			provider := scope.provider
+			if t.PrepareTarget != nil {
+				if routine.RunKey != "" {
+					return nil, errors.New("requires interactive approval")
+				}
+				label, bind, err := t.PrepareTarget(ctx, rt.actor, args)
+				if err != nil {
+					return nil, err
+				}
+				provider += " · " + label
+				ctx = bind(ctx)
+			}
+			if routine.RunKey == "" && !approveTool(ask, provider, t.Name, args) {
 				return nil, errors.New("Roundpen did not approve this action")
 			}
 			ctx = authz.WithActor(ctx, rt.actor.Authz())

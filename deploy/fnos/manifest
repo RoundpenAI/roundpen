@@ -32,4 +32,4 @@ service_port          = 9527
 checkport             = true
 ctl_stop              = true
 disable_authorization_path = false
-changelog             = 2.6.42 修复旧版本升级后模型网关无法保存调用明细的问题。保留原有记录，恢复新请求的用量记录。
+changelog             = 2.6.43 浏览器任务提交后可关页继续，遇到登录、验证码或人机验证会暂停并提醒你接管。登录态加密保存，也可选择临时会话，点击和提交前需单次确认。

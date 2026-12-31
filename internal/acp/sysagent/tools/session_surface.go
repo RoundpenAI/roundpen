@@ -48,6 +48,9 @@ func RegisterSession(reg *Registry, s SessionSurface) {
 	}
 	routine := s.RunKey != ""
 	profile := s.Profile
+	if profile == "browser-inspect" {
+		return
+	}
 
 	if s.Roundpen != nil {
 		RegisterRoundpen(reg, s.Roundpen)
@@ -194,8 +197,7 @@ func registerReviewerTools(reg *Registry, s SessionSurface) {
 }
 
 func registerTesterTools(reg *Registry, s SessionSurface) {
-	// Browser is required for UI / e2e verification (ModeAll on worker sessions
-	// auto-approves L2 browser_click/type/evaluate; HardDeny still applies).
+	// Workers can inspect pages. Submission requires an interactive session.
 	if s.Browser != nil {
 		RegisterBrowser(reg, s.Browser)
 	}

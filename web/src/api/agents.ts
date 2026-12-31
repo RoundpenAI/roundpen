@@ -90,6 +90,11 @@ export type AgentBrowserStatus = {
   width: number
   height: number
   takeover: boolean
+  reason?: 'login' | 'otp' | 'device' | 'challenge' | 'denied'
+  temporary?: boolean
+  saveFailed?: boolean
+  tab?: number
+  tabCount?: number
 }
 
 export type OpenCodeService = {
@@ -166,6 +171,8 @@ export const agents = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  clearBrowserProfile: (id: string) =>
+    api<{ ok: boolean }>(`/v1/agent-sessions/${id}/browser/profile`, { method: 'DELETE' }),
   browserStatus: (id: string) =>
     api<AgentBrowserStatus>(`/v1/agent-sessions/${id}/browser`),
   setBrowserTakeover: (id: string, pageId: string, enabled: boolean, reopen = false) =>
@@ -190,10 +197,18 @@ export const agents = {
     }
     return res.blob()
   },
+  browserUpload: (id: string, pageId: string, target: string, file: File) => {
+    const body = new FormData()
+    body.append('file', file)
+    return api<{ ok: boolean }>(`/v1/agent-sessions/${id}/browser/upload`, {
+      method: 'POST', body, headers: { 'X-Browser-Page': pageId, 'X-Browser-Target': target },
+    })
+  },
   browserInput: (
     id: string,
     body:
-      | { type: 'click' | 'move'; x: number; y: number }
+      | { type: 'next_tab' }
+      | { type: 'click' | 'move' | 'down' | 'up'; x: number; y: number }
       | { type: 'wheel'; x: number; y: number; deltaX: number; deltaY: number }
       | { type: 'type'; text: string }
       | { type: 'key'; key: string },

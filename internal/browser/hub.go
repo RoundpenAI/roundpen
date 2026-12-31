@@ -11,12 +11,17 @@ import (
 	"time"
 
 	"github.com/RoundpenAI/roundpen/internal/config"
+	"github.com/RoundpenAI/roundpen/internal/secretbox"
 )
 
 const cdpReadyWait = 45 * time.Second
 
 // Hub owns per-key browser Sessions attached via a Runtime (CDP provider).
 type Hub struct {
+	OnVerification func(user, assistant, chat, reason string) func(bool)
+	box            *secretbox.Box
+	locks          sync.Map
+
 	mu        sync.Mutex
 	sessions  map[string]*Session
 	pages     map[string]*agentPage // survives an upstream disconnect
@@ -150,6 +155,11 @@ func (h *Hub) browserToken(sandboxID string) string {
 // record falls back to the process config / sourceResolver.
 func (h *Hub) SetSource(key string, src Source) {
 	h.mu.Lock()
+	// A settings refresh cannot rebind a paused attachment to another provider.
+	if h.pages[key] != nil {
+		h.mu.Unlock()
+		return
+	}
 	if h.sources == nil {
 		h.sources = map[string]Source{}
 	}
@@ -208,6 +218,9 @@ func (h *Hub) CloseSandbox(id string) {
 	delete(h.attaching, id)
 	sess := h.sessions[id]
 	delete(h.sessions, id)
+	if p := h.pages[id]; p != nil {
+		p.signal()
+	}
 	delete(h.pages, id)
 	h.mu.Unlock()
 	disposeSession(sess)
@@ -274,7 +287,7 @@ func (h *Hub) StatusEx(id string) SessionStatus {
 	}
 	return SessionStatus{
 		Attached:  true,
-		URL:       sess.Engine.URL(),
+		URL:       PublicURL(sess.Engine.URL()),
 		Width:     sess.Width,
 		Height:    sess.Height,
 		Takeover:  h.pausedLocked(id),
@@ -309,6 +322,12 @@ func (h *Hub) Takeover(id string) bool {
 // Ensure serializes attachment per key. Concurrent screenshot and agent
 // requests must not open competing contexts writing the same profile.
 func (h *Hub) Ensure(ctx context.Context, id string) (*Session, error) {
+	if h.Takeover(id) {
+		return nil, ErrTakeover
+	}
+	if h.AgentSessionID(id) != "" {
+		return nil, ErrBusy
+	}
 	return h.ensure(ctx, id, nil)
 }
 
@@ -376,7 +395,6 @@ func (h *Hub) ensure(ctx context.Context, id string, restoring *agentPage) (*Ses
 		h.logger.Info("browser session started",
 			slog.String("sandbox", id),
 			slog.String("runtime", string(sess.Runtime.Kind)),
-			slog.String("profile", sess.Profile.ID),
 			slog.String("tab", sess.ActiveTab),
 		)
 		return sess, nil
@@ -407,7 +425,7 @@ func (h *Hub) attachReady(ctx context.Context, id string) (*Session, error) {
 			return nil, err
 		}
 		if h.logger != nil {
-			h.logger.Info("waiting for guest chrome CDP", slog.String("sandbox", id), slog.Any("err", err))
+			h.logger.Info("waiting for guest chrome CDP", slog.String("sandbox", id))
 		}
 		select {
 		case <-ctx.Done():
@@ -522,8 +540,8 @@ func (h *Hub) attach(ctx context.Context, id string) (*Session, error) {
 	att := pwAttach{
 		Width:            width,
 		Height:           height,
-		StorageStatePath: profile.StatePath,
-		SelfHosted:       rt.Kind == RuntimeDocker || rt.Kind == RuntimeRemote,
+		StorageStatePath: profile.StatePath, box: h.box, scope: profile.ID,
+		SelfHosted: rt.Kind == RuntimeDocker || rt.Kind == RuntimeRemote,
 	}
 
 	sessBase := func(eng Engine, release func()) *Session {

@@ -3,6 +3,8 @@ package browser
 import (
 	_ "embed"
 	"fmt"
+	"net/url"
+	"regexp"
 	"strings"
 )
 
@@ -60,3 +62,25 @@ func snapshotText(s Snapshot, visibleText string) string {
 	}
 	return b.String()
 }
+
+// PublicURL strips credentials, query strings, fragments and opaque payloads
+// before browser information reaches a transcript or a status response.
+func PublicURL(raw string) string {
+	if raw == "about:blank" {
+		return raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return ""
+	}
+	u.User = nil
+	u.RawQuery = ""
+	u.ForceQuery = false
+	u.Fragment = ""
+	u.RawFragment = ""
+	return u.String()
+}
+
+var renderedLink = regexp.MustCompile(`https?://[^\s<>"']+`)
+
+func safeText(s string) string { return renderedLink.ReplaceAllStringFunc(s, PublicURL) }

@@ -51,7 +51,8 @@ type Handler struct {
 	Dial  SandboxDialer
 	// BrowserBind records Runtime source + Profile for a hub key so the
 	// browser hub attaches with the same binding. nil = the hub uses config.
-	BrowserBind func(userID, key string)
+	BrowserBind    func(userID, key string)
+	BrowserPrivate func(ctx context.Context, user string) bool
 
 	liveMu    sync.Mutex
 	liveCache map[string]liveTarget // username -> resolved browser container

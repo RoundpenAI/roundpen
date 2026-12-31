@@ -168,6 +168,10 @@ func main() {
 	}
 
 	browserHub := browser.NewHub(dataRoot, logger)
+	if err := browserHub.ConfigureStorage(secretBox); err != nil {
+		logger.Error("browser profile encryption failed", "err", err)
+		os.Exit(1)
+	}
 	browserHub.SetConfig(cfg)
 	defer browserHub.Close()
 
@@ -231,21 +235,18 @@ func main() {
 	setupSvc.PlanLLM = newLLMPlanner(cfg, publicURL, gw, itemsCat)
 
 	proxyForUser := wireEnvService(envSvc, publicURL, gw, userVKey, itemsCat)
-	// The hub attaches with whatever Source + Profile the control plane
-	// resolved for a key, so bind both whenever a browser environment is
-	// resolved.
+	// REST and MCP use ephemeral contexts. Agent calls bind scoped storage.
+	envHandler.BrowserPrivate = func(ctx context.Context, user string) bool {
+		if browserHub.AgentSessionID(userenv.BrowserKey(user)) != "" {
+			return true
+		}
+		id, _ := envSvc.BrowserSandboxID(ctx, user)
+		return id != "" && browserHub.AgentSessionID(id) != ""
+	}
 	envHandler.BrowserBind = func(userID, key string) {
-		if key == "" {
-			return
+		if key != "" {
+			browserHub.SetSource(key, envSvc.BrowserSourceFor(userID))
 		}
-		src := envSvc.BrowserSourceFor(userID)
-		profile, err := browser.EnsureProfile(browserHub.ProfileRoot(), userID)
-		if err != nil {
-			logger.Warn("browser profile ensure failed", "user", userID, "err", err)
-			browserHub.SetSource(key, src)
-			return
-		}
-		browserHub.Bind(key, src, profile)
 	}
 	// Safety net: when a hub key has no recorded source (e.g. the agent tool
 	// path calls Hub.Ensure before Bind), resolve from the settings catalog so
@@ -257,18 +258,6 @@ func main() {
 		}
 		return browser.Source{}, false
 	})
-	browserHub.SetProfileResolver(func(key string) (browser.Profile, bool) {
-		uid := ""
-		if u, ok := strings.CutPrefix(key, "browser-"); ok {
-			uid = u
-		}
-		profile, err := browser.EnsureProfile(browserHub.ProfileRoot(), uid)
-		if err != nil {
-			return browser.Profile{}, false
-		}
-		return profile, true
-	})
-
 	agentStore := &agentsession.Store{DB: db.SQL}
 	assistantStore := &assistant.Store{DB: db.SQL}
 	loopback := sysagent.LoopbackBase(cfg.HTTPAddr)
@@ -318,6 +307,18 @@ func main() {
 		logger.Warn("mark interrupted runs", slog.Any("err", err))
 	}
 
+	agentHandler.BrowserAssistant = func(ctx context.Context, user, target string) (string, error) {
+		a, err := assistantStore.EnsureSystem(ctx, user)
+		if err != nil {
+			return "", fmt.Errorf("无法获取系统助手")
+		}
+		p := assistant.PolicyProfile(a)
+		if !policy.CheckCapability(p, "browser").Allowed || !policy.CheckNetwork(p, target).Allowed {
+			return "", fmt.Errorf("请先在系统助手设置中允许浏览器并授权目标网站")
+		}
+		return a.ID, nil
+	}
+	browserHub.OnVerification = agentHandler.BrowserVerification
 	agentHandler.Mount(mux)
 	issueStore := &issue.Store{DB: db.SQL}
 	projectStore := &project.Store{DB: db.SQL}
@@ -527,6 +528,7 @@ func main() {
 		},
 		Log: logger,
 	}
+	go agentHandler.RunBrowserTasks(ctx, userStore)
 	if pushSvc != nil {
 		proactiveRunner.Push = pushSvc
 	}

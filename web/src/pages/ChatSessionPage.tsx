@@ -1,8 +1,8 @@
-import { lazy, Suspense, useContext, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { Banner, Spin } from '@douyinfe/semi-ui-19'
 import { IconArrowLeft, IconChevronRight, IconDesktop, IconSetting } from '@douyinfe/semi-icons'
-import { runsApi, projects, type AgentMessage, type Project } from '../api'
+import { agents, runsApi, projects, type AgentMessage, type Project } from '../api'
 import { AgentBrowserPanel } from '../components/AgentBrowserPanel'
 import { RunApproval } from '../components/RunApproval'
 import { useAssistantLayout } from '../components/AssistantLayout'
@@ -41,7 +41,7 @@ function Session({ id }: { id: string }) {
   const [choice, setRepository] = useState<string | null | undefined>()
   const [project, setProject] = useState<Project>()
   const [projectError, setProjectError] = useState(false)
-  const [showBrowser, setShowBrowser] = useState(false)
+  const [showBrowser, setShowBrowser] = useState(() => params.get('browser') === '1')
   const [browserWidth, setBrowserWidth] = useState(40)
   const resizeBrowser = (percent: number) => setBrowserWidth(Math.min(72, Math.max(30, Math.round(percent))))
   const scroller = useRef<HTMLDivElement>(null)
@@ -61,7 +61,6 @@ function Session({ id }: { id: string }) {
   } })
   const { session, messages, perm, queued, busy, wsOpen, error, histReady } = live
   const assistant = assistants.find(a => a.id === session?.assistantId)
-  const pendingHandled = useRef(false)
   const [dismissedTicket, setDismissedTicket] = useState<string | null>(null)
   const reviewingApproval = !!perm && dismissedTicket !== perm.ticketId
   const reviewApproval = perm ? () => setDismissedTicket(null) : undefined
@@ -159,27 +158,20 @@ function Session({ id }: { id: string }) {
     return true
   }
 
-  const submitPending = useEffectEvent((text: string) => {
-    // Let the user review the handoff before sending it to an external service.
-    if (openCode) {
-      const body = images.restore(text)
-      setDraft(prev => [prev, body].filter(Boolean).join('\n'))
-    } else submit(text, true)
-  })
-
-  // Browser tasks hand off an explicit prompt when entering this route.
   useEffect(() => {
-    if (!histReady || pendingHandled.current || busy || queued) return
-    const key = 'roundpen.pendingPrompt.' + id
-    let pending = (location.state as { pendingPrompt?: string } | null)?.pendingPrompt
-    try {
-      pending ||= sessionStorage.getItem(key) ?? ''
-      sessionStorage.removeItem(key)
-    } catch { /* storage may be disabled */ }
-    if (!pending?.trim()) return
-    pendingHandled.current = true
-    submitPending(pending.trim())
-  }, [histReady, busy, queued, id, location.state])
+    if (params.get('browser') === '1') setShowBrowser(true)
+  }, [id, params])
+
+  useEffect(() => {
+    if (!busy || !live.browserSeen || showBrowser) return
+    let stopped = false
+    const check = () => void agents.browserStatus(id).then(st => {
+      if (!stopped && st.reason && st.takeover) setShowBrowser(true)
+    }).catch(() => {})
+    check()
+    const timer = window.setInterval(check, 3000)
+    return () => { stopped = true; window.clearInterval(timer) }
+  }, [id, busy, live.browserSeen, showBrowser])
 
   useEffect(() => {
     scroller.current?.scrollTo(0, 0)

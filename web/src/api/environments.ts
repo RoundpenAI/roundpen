@@ -155,6 +155,8 @@ export type BrowserTask = {
   url: string
   brief: string
   sessionId?: string
+  assistantId?: string
+  report?: { matched?: boolean; expectedText?: string; url?: string; http?: number; controls: number; observedAt: string; note?: string }
   status: string
   createdAt: string
   updatedAt: string
@@ -162,11 +164,11 @@ export type BrowserTask = {
 
 export const browserTasks = {
   list: () => api<{ tasks: BrowserTask[] }>('/v1/browser-tasks'),
-  create: (body: { kind: 'explore' | 'verify'; url: string; brief?: string }) =>
+  create: (body: { requestId: string; expectedText?: string; temporary?: boolean; kind: 'explore' | 'verify'; url: string; brief?: string }) =>
     api<{
       task: BrowserTask
       sessionId: string
-      prompt: string
+      assistantId: string
     }>('/v1/browser-tasks', {
       method: 'POST',
       body: JSON.stringify(body),

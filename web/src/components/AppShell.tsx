@@ -108,6 +108,10 @@ export function AppShell() {
       setReviewTicket(ticket)
       return
     }
+    if (ticket.kind === 'captcha' && ticket.sessionId && ticket.assistantId) {
+      go(`/a/${ticket.assistantId}/s/${ticket.sessionId}?browser=1`)
+      return
+    }
     go(ticketSessionPath(ticket) ?? `/a/${ticket.assistantId}`)
   }
 

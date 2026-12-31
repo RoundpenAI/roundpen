@@ -221,7 +221,7 @@ func TestTakeoverSurvivesDisconnect(t *testing.T) {
 		t.Fatal(err)
 	}
 	first.Engine.(*droppableEngine).connected.Store(false)
-	if st := h.AgentStatus(key, chat); st.Attached || !st.Takeover || st.ReopenURL != target {
+	if st := h.AgentStatus(key, chat); st.Attached || !st.Takeover || st.ReopenURL != PublicURL(target) {
 		t.Fatalf("disconnected status: %+v", st)
 	}
 	if _, err := h.EnsureAgent(ctx, key, chat, false); err != ErrTakeover {
@@ -236,7 +236,7 @@ func TestTakeoverSurvivesDisconnect(t *testing.T) {
 		t.Fatalf("lost page implicitly replaced: %v attaches=%d", err, attaches)
 	}
 	st, err := h.SetAgentTakeover(ctx, key, chat, page.PageID, true, true)
-	if err != nil || attaches != 2 || !st.Attached || !st.Takeover || st.URL != target || page.PageID == st.PageID {
+	if err != nil || attaches != 2 || !st.Attached || !st.Takeover || st.URL != PublicURL(target) || page.PageID == st.PageID {
 		t.Fatalf("reopen failed: %+v, %v attaches=%d", st, err, attaches)
 	}
 	if _, err := h.AgentEngine(key, chat, page.PageID, true); err == nil {
@@ -313,9 +313,15 @@ func TestAgentPageTracksConversationAndPreview(t *testing.T) {
 		t.Fatalf("stale preview accepted: %v", err)
 	}
 	st = h.AgentStatus(key, "first")
-	if _, err := h.EnsureAgent(ctx, key, "second", true); err != nil {
+	if _, err := h.EnsureAgent(ctx, key, "second", true); err != ErrBusy {
+		t.Fatal("unclaimed context reused across chats")
+	}
+	h.newEngine = func(string, int, int) (Engine, error) { return newDroppableEngine(), nil }
+	next, err := h.Claim(ctx, key, "second", Source{}, Profile{ID: "ephemeral"})
+	if err != nil {
 		t.Fatal(err)
 	}
+	_ = next.Engine.Navigate(ctx, "https://example.test/second")
 	if h.AgentSessionID(key) != "second" || h.AgentStatus(key, "first") != (AgentPageStatus{}) {
 		t.Fatal("old conversation sees new page")
 	}
@@ -356,7 +362,7 @@ func TestAgentReopenAfterBlankReplacement(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := h.AgentStatus(key, chat)
-	if st.Attached || st.ReopenURL != target {
+	if st.Attached || st.ReopenURL != PublicURL(target) {
 		t.Fatalf("forgot original URL on agent reconnect: %+v", st)
 	}
 	if got, err := h.SetAgentTakeover(ctx, key, chat, st.PageID, true, true); err != nil || got.URL != target {

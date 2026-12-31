@@ -79,6 +79,9 @@ export function AgentBrowserPanel({
   const [inputError, setInputError] = useState<string | null>(null)
   const keyboard = useRef<HTMLTextAreaElement | null>(null)
   const taking = useRef(false)
+  const [dragMode, setDragMode] = useState(false)
+  const dragging = useRef<{ x: number; y: number } | null>(null)
+  const upload = useRef<HTMLInputElement>(null)
   const touch = useRef<{ x: number; y: number } | null>(null)
   const imgRef = useRef<HTMLImageElement | null>(null)
   const frameUrlRef = useRef<string | null>(null)
@@ -124,6 +127,8 @@ export function AgentBrowserPanel({
     frameRevision.current++
     taking.current = false
     touch.current = null
+    dragging.current = null
+    setDragMode(false)
     queue.current = []
     sending.current = false
     window.clearTimeout(refreshTimer.current)
@@ -179,6 +184,10 @@ export function AgentBrowserPanel({
 
   const setTakeover = async (enabled: boolean, reopen = false, click?: BrowserInput) => {
     if (takeoverBusy || taking.current || !status?.pageId) return
+    if (!enabled && (dragging.current || sending.current || queue.current.length)) {
+      setInputError('请等输入完成后再交还助手')
+      return
+    }
     stopInput()
     const current = epoch.current
     setTakeoverBusy(true)
@@ -277,6 +286,7 @@ export function AgentBrowserPanel({
   }, [takeover, takeoverBusy, sessionId, width, height, frameUrl, attached, expanded])
 
   const sendClick = (ev: ReactMouseEvent<HTMLImageElement>) => {
+    if (dragMode) return
     const pt = mapPointerToViewport(ev, width, height)
     if (!pt) return
     if (!takeover) {
@@ -288,7 +298,7 @@ export function AgentBrowserPanel({
   }
 
   const sendMove = (ev: ReactMouseEvent<HTMLImageElement>) => {
-    if (!takeover || takeoverBusy) return
+    if (!takeover || takeoverBusy || dragMode) return
     const pt = mapPointerToViewport(ev, width, height)
     if (!pt) return
     // Send the final pointer position, even after a fast sweep across a menu.
@@ -396,6 +406,23 @@ export function AgentBrowserPanel({
           onClick={() => setExpanded(!expanded)}>
           {expanded ? '退出全屏' : '全屏'}
         </Button>
+        <Button size="small" type="tertiary" theme="borderless" disabled={takeoverBusy}
+          onClick={async () => {
+            if (!window.confirm(status?.temporary ? '关闭临时会话并中断等待中的任务？' : '关闭当前页面并清除该助手在当前浏览器来源保存的所有登录态？正在等待的任务会中断。网站端的其他会话不受影响。')) return
+            stopInput()
+            setTakeoverBusy(true)
+            try {
+              await agents.clearBrowserProfile(sessionId)
+              setStatus(null)
+              clearFrame()
+              setError(null)
+              setInputError(null)
+            } catch (e) {
+              setError(e instanceof Error ? e.message : '登录态清除失败')
+            } finally {
+              setTakeoverBusy(false)
+            }
+          }}>{status?.temporary ? '关闭临时会话' : '清除登录态'}</Button>
         {onClose && (
           <Button theme="borderless" type="tertiary" size="small" onClick={onClose}>
             收起
@@ -403,6 +430,11 @@ export function AgentBrowserPanel({
         )}
       </div>
 
+      {status?.saveFailed && <Banner type="warning" closeIcon={null} description="登录态保存失败，下次可能需要重新登录。" />}
+      {takeover && <Banner type="warning" closeIcon={null} description={
+        (status?.reason ? { login: '需要登录或填写敏感信息', otp: '需要验证码', device: '请在设备上确认', challenge: '请完成人机验证', denied: '网站拒绝访问，请检查权限' }[status.reason] : '私密接管中') +
+        '。助手已暂停读写。请先核对域名，只在网页里输入凭证。完成后交还助手。自动验证等待上限为 10 分钟。'
+      } />}
       {(attached || takeover) && (
         <div style={{ ...barStyle, flexWrap: 'wrap', background: 'var(--semi-color-fill-0)' }}>
           <Button
@@ -414,8 +446,37 @@ export function AgentBrowserPanel({
           >
             {takeover ? '交还助手' : '接管当前页'}
           </Button>
+          {takeover && (status?.tabCount ?? 0) > 1 && (
+            <Button size="small" onClick={() => send({ type: 'next_tab' })}>切换标签 {status?.tab}/{status?.tabCount}</Button>
+          )}
           {takeover && attached && (
-            <Button size="small" onClick={focusKeyboard}>键盘</Button>
+            <>
+              <Button size="small" onClick={focusKeyboard}>键盘</Button>
+              <Button size="small" aria-pressed={dragMode} onClick={() => setDragMode(v => !v)}>
+                {dragMode ? '结束拖动' : '拖动'}
+              </Button>
+              {status?.url.startsWith('https://') && (
+                <>
+                  <Button size="small" disabled={takeoverBusy} onClick={() => upload.current?.click()}>选择文件</Button>
+                  <input type="file" hidden ref={upload} onChange={async ev => {
+                    const file = ev.target.files?.[0]
+                    ev.target.value = ''
+                    if (!file) return
+                    if (file.size > 16 * 1024 * 1024) return setInputError('请选择不超过 16 MiB 的文件')
+                    if (!window.confirm(`允许 ${new URL(status.url).origin} 读取 ${file.name}？网页可能会立即上传。`)) return
+                    setTakeoverBusy(true)
+                    try {
+                      await agents.browserUpload(sessionId, status.pageId, status.url, file)
+                      setInputError(null)
+                    } catch (e) {
+                      setInputError(e instanceof Error ? e.message : '请检查上传结果')
+                    } finally {
+                      setTakeoverBusy(false)
+                    }
+                  }} />
+                </>
+              )}
+            </>
           )}
           <Typography.Text type={takeover ? 'warning' : 'tertiary'} size="small">
             {takeover
@@ -465,13 +526,34 @@ export function AgentBrowserPanel({
               draggable={false}
               onClick={sendClick}
               onMouseMove={sendMove}
+              onPointerDown={ev => {
+                if (!dragMode || !takeover || !ev.isPrimary) return
+                const pt = mapPointerToViewport(ev, width, height)
+                if (!pt) return
+                ev.currentTarget.setPointerCapture(ev.pointerId)
+                dragging.current = pt
+                send({ type: 'down', ...pt })
+              }}
+              onPointerMove={ev => {
+                if (!ev.isPrimary || !dragging.current) return
+                const pt = mapPointerToViewport(ev, width, height)
+                if (!pt) return
+                dragging.current = pt
+                send({ type: 'move', ...pt })
+              }}
+              onLostPointerCapture={ev => {
+                if (!dragging.current || !ev.isPrimary) return
+                send({ type: 'up', ...dragging.current })
+                dragging.current = null
+              }}
               onTouchStart={ev => {
+                if (dragMode) return
                 const first = ev.touches[0]
                 touch.current = { x: first.clientX, y: first.clientY }
               }}
               onTouchMove={ev => {
                 const prev = touch.current
-                if (!takeover || !prev || ev.touches.length !== 1) return
+                if (dragMode || !takeover || !prev || ev.touches.length !== 1) return
                 const first = ev.touches[0]
                 const pt = mapPointerToViewport({
                   clientX: first.clientX, clientY: first.clientY, currentTarget: ev.currentTarget,

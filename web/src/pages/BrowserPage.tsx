@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useState, useRef, type CSSProperties } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   Banner,
@@ -41,6 +41,7 @@ const fieldLabel: CSSProperties = {
 
 export function BrowserPage() {
   const navigate = useNavigate()
+  const request = useRef({ key: '', id: '' })
   const [liveSession, setLiveSession] = useState('')
   const [envs, setEnvs] = useState<EnvironmentView[]>([])
   const [tasks, setTasks] = useState<BrowserTask[]>([])
@@ -54,6 +55,8 @@ export function BrowserPage() {
       : '',
   )
   const [brief, setBrief] = useState('')
+  const [expectedText, setExpectedText] = useState('')
+  const [temporary, setTemporary] = useState(false)
   const [proxyOptions, setProxyOptions] = useState<SlotChoice[]>([])
   const [browserProxy, setBrowserProxy] = useState('')
 
@@ -84,6 +87,14 @@ export function BrowserPage() {
   useEffect(() => {
     void load()
   }, [load])
+
+  useEffect(() => {
+    if (!tasks.some(task => ['queued', 'running', 'waiting_user'].includes(task.status))) return
+    const timer = window.setInterval(() => {
+      void browserTasks.list().then(res => setTasks(res.tasks ?? [])).catch(() => {})
+    }, 3000)
+    return () => window.clearInterval(timer)
+  }, [tasks])
 
   const browser = envs.find((e) => e.slot === 'browser')
 
@@ -167,22 +178,19 @@ export function BrowserPage() {
     setBusy(true)
     setError(null)
     try {
+      const key = JSON.stringify([kind, startURL, brief.trim(), expectedText, temporary])
+      if (request.current.key !== key) {
+        request.current = { key, id: crypto.getRandomValues(new Uint32Array(4)).join('-') }
+      }
       const created = await browserTasks.create({
+        requestId: request.current.id,
+        temporary,
+        expectedText: kind === 'verify' ? expectedText.trim() : undefined,
         kind,
         url: startURL,
         brief: brief.trim() || undefined,
       })
-      try {
-        sessionStorage.setItem(
-          `roundpen.pendingPrompt.${created.sessionId}`,
-          created.prompt,
-        )
-      } catch {
-        /* ignore */
-      }
-      navigate(`/a`, {
-        state: { pendingPrompt: created.prompt },
-      })
+      navigate(`/a/${created.assistantId}/s/${created.sessionId}?browser=1`)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'task failed')
       setBusy(false)
@@ -332,9 +340,7 @@ export function BrowserPage() {
             Explore & verify
           </Typography.Title>
           <Typography.Text type="tertiary" size="small" style={{ display: 'block', marginTop: 4 }}>
-            Hand the agent a site. It first walks interactive controls (including
-            hover-revealed actions), then probes whatever looks off. Results stay
-            in a chat session.
+            只读检查指定页面，不点击或提交表单。登录或验证时请在浏览器面板接管。任务提交后可关闭页面，结果保存在对应会话里。请勿填写凭证或带令牌的网址。
           </Typography.Text>
 
           <div
@@ -385,13 +391,24 @@ export function BrowserPage() {
               onChange={setBrief}
               placeholder={
                 kind === 'verify'
-                  ? 'e.g. hovering a chat and clicking × removes it from the list'
-                  : 'e.g. login as yourself, skip billing'
+                  ? '例如，页面上能看到订单号和已付款状态'
+                  : '例如，列出可用入口和页面上的错误提示'
               }
               disabled={busy}
             />
           </div>
 
+          {kind === 'verify' && (
+            <div style={{ marginTop: 12 }}>
+              <Typography.Text size="small" type="tertiary" style={fieldLabel}>需匹配的可见文字（可选）</Typography.Text>
+              <Input value={expectedText} onChange={setExpectedText} disabled={busy}
+                placeholder="例如，订单已完成。留空时由你核对报告。" />
+            </div>
+          )}
+          <label style={{ display: 'block', marginTop: 12, fontSize: 13 }}>
+            <input type="checkbox" checked={temporary} disabled={busy} onChange={e => setTemporary(e.target.checked)} />
+            使用临时会话，不读取或保存已有登录态
+          </label>
           <Button
             theme="solid"
             type="primary"
@@ -443,16 +460,17 @@ export function BrowserPage() {
                   >
                     {t.url}
                   </Typography.Text>
-                  {t.sessionId ? (
-                    <Link to={`/a`} style={{ flexShrink: 0 }}>
+                  <Typography.Text size="small" type="tertiary" title={t.report?.note || t.report?.url}>
+                    {({ queued: '排队中', running: '检查中', waiting_user: '待你验证', interrupted: '已中断', failed: '失败', cancelled: '已取消', review: '待核对', finished: '检查完成', open: '历史任务' } as Record<string, string>)[t.status] ?? t.status}
+                    {t.report?.matched && ' · 文字匹配'}
+                    {t.report?.url && ` · ${t.report.http ? `HTTP ${t.report.http} · ` : ''}${t.report.controls} 个控件`}
+                  </Typography.Text>
+                  {t.sessionId && t.assistantId && (
+                    <Link to={`/a/${t.assistantId}/s/${t.sessionId}?browser=1`} style={{ flexShrink: 0 }}>
                       <Typography.Text link size="small">
-                        Open chat
+                        {t.status === 'waiting_user' ? '去验证' : '查看会话'}
                       </Typography.Text>
                     </Link>
-                  ) : (
-                    <Typography.Text type="tertiary" size="small" style={{ flexShrink: 0 }}>
-                      {t.status}
-                    </Typography.Text>
                   )}
                 </li>
               ))}

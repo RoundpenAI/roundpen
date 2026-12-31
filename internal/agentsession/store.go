@@ -210,6 +210,19 @@ func (s *Store) Create(ctx context.Context, userID, title, providerID, sandboxID
 // CreateKind inserts a session of kind "chat", "routine", or "worker".
 // Routine and worker sessions are hidden from the primary-chat lookup.
 func (s *Store) CreateKind(ctx context.Context, userID, title, providerID, sandboxID, assistantID, kind string) (*Session, error) {
+	return insertSession(ctx, s.DB, userID, title, providerID, sandboxID, assistantID, kind)
+}
+
+// CreateChatTx binds a new session to the durable job which owns it.
+func CreateChatTx(ctx context.Context, tx *sql.Tx, userID, title, providerID, assistantID string) (*Session, error) {
+	return insertSession(ctx, tx, userID, title, providerID, "", assistantID, "chat")
+}
+
+type sessionWriter interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+func insertSession(ctx context.Context, db sessionWriter, userID, title, providerID, sandboxID, assistantID, kind string) (*Session, error) {
 	if kind != "chat" && kind != "routine" && kind != "worker" {
 		return nil, fmt.Errorf("invalid session kind %q", kind)
 	}
@@ -226,7 +239,7 @@ func (s *Store) CreateKind(ctx context.Context, userID, title, providerID, sandb
 		CreatedAt:   now,
 		UpdatedAt:   now,
 	}
-	_, err := s.DB.ExecContext(ctx, `
+	_, err := db.ExecContext(ctx, `
 		INSERT INTO agent_sessions (id, user_id, title, provider_id, sandbox_id, assistant_id, kind, status, created_at, updated_at)
 		VALUES ($1,$2,$3,$4,$5,NULLIF($6,''),$7,$8,$9,$10)`,
 		sess.ID, sess.UserID, sess.Title, sess.ProviderID, sess.SandboxID, sess.AssistantID, sess.Kind, sess.Status, sess.CreatedAt, sess.UpdatedAt,

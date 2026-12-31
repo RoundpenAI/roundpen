@@ -1,6 +1,6 @@
 // Evaluated in the active document. A ref belongs to one logical control,
 // never to a position in the document or a caller-provided selector.
-async ({ prefix, settle }) => {
+async ({ prefix, settle, classifyOnly }) => {
   const selector = [
     'a', 'button', 'input', 'select', 'textarea', 'summary', 'h1', 'h2', 'h3', 'label',
     '[contenteditable]:not([contenteditable="false"])', '[onclick]', '[tabindex="0"]',
@@ -56,6 +56,27 @@ async ({ prefix, settle }) => {
     return { tag, role, name, href, key }
   }
 
+  // Classify before collecting text or assigning any actionable references.
+  const visible = el => el.getClientRects().length && getComputedStyle(el).visibility === 'visible'
+  const body = document.body?.innerText || ''
+  const fields = [...document.querySelectorAll('input,textarea,[contenteditable=true]')].filter(visible)
+  const hints = fields.map(el => [el.autocomplete,el.name,el.id,el.placeholder,el.getAttribute('aria-label'),el.labels?.[0]?.innerText].join(' ')).join(' ')
+  const challenge = [...document.querySelectorAll('iframe,img,canvas,[data-sitekey]')].some(el =>
+    visible(el) && /captcha|turnstile|challenges\.cloudflare|人机验证|滑块验证/i.test([el.src,el.id,el.title,el.alt,el.className].join(' ')))
+  let needsUser = ''
+  if (challenge || /verify (?:that )?you(?: are|'re) (?:a )?human|checking your browser|are you a robot|人机验证|拖动.{0,12}滑块|请完成安全验证/i.test(body)) needsUser = 'challenge'
+  else if (/(?:验证码|动态码|verification code|one.time code|security code)[^0-9\n]{0,16}[0-9]{4,8}\b/i.test(body) ||
+    /one-time-code|(?:^|[^a-z])otp|验证码|verification.?code|security.?code|auth.?code|短信口令|动态码|captcha/i.test(hints) ||
+    fields.length && /输入.{0,12}(?:验证码|动态码)|enter.{0,20}(?:verification|security) code/i.test(body)) needsUser = 'otp'
+  else if (/扫码登录|请.{0,8}扫码.{0,8}(确认|授权)|approve (?:the )?(?:sign.in|request) on|use your passkey|请在手机.{0,12}确认/i.test(body)) needsUser = 'device'
+  else if (fields.some(el => el.type==='password') || /current-password|new-password|密码|password|api.?key|access.?token|cc-(?:number|csc)/i.test(hints) ||
+    fields.length && /sign in to continue|登录后继续|请先登录/i.test(body) ||
+    /(?:^|\n)(?:API[ _-]?key|access[ _-]?token|password|密码)\s*[:：]\s*\S+/i.test(body)) needsUser = 'login'
+  if (classifyOnly) return needsUser
+  if (needsUser) {
+    delete window.__rpSnapshot
+    return { needsUser, url: location.origin, nodes: [] }
+  }
   const state = window.__rpSnapshot
   const samePage = state?.url === location.href && state?.document === document
   const ids = samePage ? state.ids : new WeakMap()
@@ -76,9 +97,6 @@ async ({ prefix, settle }) => {
       ref, role, name: name.slice(0, 120), tag, href,
       x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2),
       w: Math.round(rect.width), h: Math.round(rect.height),
-    }
-    if (typeof el.value === 'string' && el.type !== 'password' && el.type !== 'file') {
-      node.value = el.value.slice(0, 80)
     }
     if (['checkbox', 'radio', 'switch'].includes(role)) {
       node.checked = el.checked ?? el.getAttribute('aria-checked') === 'true'

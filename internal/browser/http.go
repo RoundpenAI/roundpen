@@ -66,6 +66,21 @@ type browserCtx struct {
 
 type handlerFunc func(http.ResponseWriter, *http.Request, browserCtx)
 
+func (h *Handler) isolated(w http.ResponseWriter, r *http.Request, next handlerFunc, bc browserCtx) {
+	if r.Method != "GET" || !strings.HasSuffix(r.URL.Path, "/mcp") {
+		unlock, err := h.Hub.Lock(r.Context(), bc.id)
+		if err != nil {
+			return
+		}
+		defer unlock()
+	}
+	if h.Hub.AgentSessionID(bc.id) != "" || h.Hub.resolveProfile(bc.id).StatePath != "" {
+		httpx.WriteErr(w, http.StatusConflict, "private browser session")
+		return
+	}
+	next(w, r, bc)
+}
+
 func (h *Handler) withSandbox(next handlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
@@ -82,7 +97,7 @@ func (h *Handler) withSandbox(next handlerFunc) http.HandlerFunc {
 			httpx.WriteErr(w, http.StatusConflict, "sandbox is "+string(sb.Status))
 			return
 		}
-		next(w, r, browserCtx{id: id, sb: sb})
+		h.isolated(w, r, next, browserCtx{id: id, sb: sb})
 	}
 }
 
@@ -108,7 +123,7 @@ func (h *Handler) withDefault(next handlerFunc) http.HandlerFunc {
 			httpx.WriteErr(w, http.StatusConflict, "sandbox is "+string(sb.Status))
 			return
 		}
-		next(w, r, browserCtx{id: sb.ID, sb: sb})
+		h.isolated(w, r, next, browserCtx{id: sb.ID, sb: sb})
 	}
 }
 

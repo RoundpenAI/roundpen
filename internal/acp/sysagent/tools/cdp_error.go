@@ -35,7 +35,7 @@ func WrapBrowserEnsure(err error) error {
 			Kind: "browser_image_pulling",
 			Msg: "Browser Docker image is not ready yet (still downloading or pull failed). " +
 				"This is an environment problem, not a page problem. " +
-				"Wait for the image preload to finish, then retry browser_* once. (" + shortInfra(msg) + ")",
+				"Wait for the image preload to finish, then retry browser_* once.",
 		}
 	}
 	if !isCDPInfraMessage(msg) {
@@ -46,7 +46,7 @@ func WrapBrowserEnsure(err error) error {
 		Msg: "Browser Chrome DevTools is not reachable. " +
 			"This is an environment problem, not a page problem. " +
 			"Do not keep retrying page tools; wait briefly and try browser_* once more, " +
-			"or report that the Browser is not ready. (" + shortInfra(msg) + ")",
+			"or report that the Browser is not ready.",
 	}
 }
 
@@ -70,17 +70,6 @@ func isCDPInfraMessage(msg string) bool {
 	default:
 		return false
 	}
-}
-
-func shortInfra(msg string) string {
-	msg = strings.TrimSpace(msg)
-	if i := strings.Index(msg, "Get \""); i >= 0 {
-		msg = strings.TrimSpace(msg[:i])
-	}
-	if len(msg) > 160 {
-		return msg[:160]
-	}
-	return msg
 }
 
 // InfraKind extracts a stable class from a tool result string.

@@ -292,7 +292,7 @@ func (s *Service) BrowserSourceFor(userID string) browser.Source {
 func (s *Service) Provider() string { return s.browserSource("").EffectiveProvider() }
 
 // BrowserKey is the hub session key for an externally provided browser.
-func BrowserKey(userID string) string { return "browser-" + sanitizeUser(userID) }
+func BrowserKey(userID string) string { return "browser-" + userID }
 
 func (s *Service) browserTemplate() string {
 	t := strings.TrimSpace(s.Config.BrowserTemplate)

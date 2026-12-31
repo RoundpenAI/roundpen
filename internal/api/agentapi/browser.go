@@ -3,7 +3,9 @@ package agentapi
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
+	"path/filepath"
 	"strings"
 
 	"github.com/RoundpenAI/roundpen/internal/agentsession"
@@ -20,12 +22,18 @@ func (h *Handler) mountBrowser(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/agent-sessions/{id}/browser/screenshot", h.browserScreenshot)
 	mux.HandleFunc("POST /v1/agent-sessions/{id}/browser/takeover", h.browserTakeover)
 	mux.HandleFunc("POST /v1/agent-sessions/{id}/browser/input", h.browserInput)
+	mux.HandleFunc("POST /v1/agent-sessions/{id}/browser/upload", h.browserUpload)
+	mux.HandleFunc("DELETE /v1/agent-sessions/{id}/browser/profile", h.clearBrowserProfile)
 }
 
 func (h *Handler) loadOwnedSession(w http.ResponseWriter, r *http.Request) (*agentsession.Session, bool) {
 	user := auth.GetUser(r.Context())
 	if user == nil {
 		httpx.WriteErr(w, http.StatusUnauthorized, "unauthorized")
+		return nil, false
+	}
+	if auth.GetAPIKey(r.Context()) != "" && auth.GetSessionID(r.Context()) == "" {
+		httpx.WriteErr(w, http.StatusForbidden, "请通过登录会话使用私密浏览器面板")
 		return nil, false
 	}
 	id := r.PathValue("id")
@@ -38,7 +46,7 @@ func (h *Handler) loadOwnedSession(w http.ResponseWriter, r *http.Request) (*age
 		httpx.WriteErrOrInternal(w, r, err, nil)
 		return nil, false
 	}
-	if sess.UserID != user.Username && user.Role != "admin" {
+	if sess.UserID != user.Username {
 		httpx.WriteErr(w, http.StatusForbidden, "forbidden")
 		return nil, false
 	}
@@ -76,12 +84,7 @@ func (h *Handler) ensureHubKey(r *http.Request, sess *agentsession.Session) stri
 		if target, err := h.Envs.EnsureBrowser(r.Context(), userID); err == nil && target != nil {
 			if h.Hub != nil {
 				src := h.Envs.BrowserSourceFor(userID)
-				profile, err := browser.EnsureProfile(h.Hub.ProfileRoot(), userID)
-				if err != nil {
-					h.Hub.SetSource(target.Key, src)
-				} else {
-					h.Hub.Bind(target.Key, src, profile)
-				}
+				h.Hub.SetSource(target.Key, src)
 			}
 			return target.Key
 		}
@@ -148,14 +151,20 @@ func (h *Handler) browserScreenshot(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErr(w, http.StatusServiceUnavailable, "browser hub not configured")
 		return
 	}
-	engine, err := h.Hub.AgentEngine(h.hubKey(r, sess), sess.ID, r.URL.Query().Get("pageId"), false)
+	key := h.hubKey(r, sess)
+	unlock, err := h.Hub.Lock(r.Context(), key)
+	if err != nil {
+		return
+	}
+	defer unlock()
+	engine, err := h.Hub.AgentEngine(key, sess.ID, r.URL.Query().Get("pageId"), false)
 	if err != nil {
 		httpx.WriteErr(w, http.StatusConflict, err.Error())
 		return
 	}
 	png, err := engine.Screenshot(r.Context())
 	if err != nil {
-		httpx.WriteErr(w, http.StatusBadGateway, err.Error())
+		httpx.WriteErr(w, http.StatusBadGateway, "浏览器操作失败，请检查当前页面")
 		return
 	}
 	w.Header().Set("Content-Type", "image/png")
@@ -180,11 +189,16 @@ func (h *Handler) browserTakeover(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req takeoverReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
 		httpx.WriteErr(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	key := h.hubKey(r, sess)
+	unlock, err := h.Hub.Lock(r.Context(), key)
+	if err != nil {
+		return
+	}
+	defer unlock()
 	if req.Enabled && req.Reopen {
 		st := h.Hub.AgentStatus(key, sess.ID)
 		if st.PageID != req.PageID || st.ReopenURL == "" || h.ensureHubKey(r, sess) != key {
@@ -193,7 +207,7 @@ func (h *Handler) browserTakeover(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	st, err := h.Hub.SetAgentTakeover(r.Context(), key, sess.ID, req.PageID, req.Enabled, req.Reopen)
-	if errors.Is(err, browser.ErrPageChanged) {
+	if errors.Is(err, browser.ErrStillPrivate) || errors.Is(err, browser.ErrPageChanged) {
 		httpx.WriteErr(w, http.StatusConflict, err.Error())
 		return
 	}
@@ -225,16 +239,36 @@ func (h *Handler) browserInput(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req browserInputReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
 		httpx.WriteErr(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	engine, err := h.Hub.AgentEngine(h.hubKey(r, sess), sess.ID, req.PageID, true)
+	key := h.hubKey(r, sess)
+	unlock, err := h.Hub.Lock(r.Context(), key)
+	if err != nil {
+		return
+	}
+	defer unlock()
+	engine, err := h.Hub.AgentEngine(key, sess.ID, req.PageID, true)
 	if err != nil {
 		httpx.WriteErr(w, http.StatusConflict, err.Error())
 		return
 	}
 	switch strings.ToLower(strings.TrimSpace(req.Type)) {
+	case "down", "up":
+		e, ok := engine.(*browser.PlaywrightEngine)
+		if !ok {
+			httpx.WriteErr(w, 409, "拖动不可用")
+			return
+		}
+		err = e.InputButton(r.Context(), req.X, req.Y, req.Type == "down")
+	case "next_tab":
+		tabs, ok := engine.(interface{ NextTab() error })
+		if !ok {
+			httpx.WriteErr(w, 409, "标签页不可用")
+			return
+		}
+		err = tabs.NextTab()
 	case "click":
 		err = engine.InputClick(r.Context(), req.X, req.Y)
 	case "move":
@@ -258,8 +292,79 @@ func (h *Handler) browserInput(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		httpx.WriteErr(w, http.StatusBadGateway, err.Error())
+		httpx.WriteErr(w, http.StatusBadGateway, "浏览器操作失败，请检查当前页面")
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "url": engine.URL()})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "url": browser.PublicURL(engine.URL())})
+}
+
+func (h *Handler) clearBrowserProfile(w http.ResponseWriter, r *http.Request) {
+	sess, ok := h.loadOwnedSession(w, r)
+	if !ok {
+		return
+	}
+	if h.Hub == nil || h.Envs == nil {
+		httpx.WriteErr(w, 503, "浏览器不可用")
+		return
+	}
+	key := h.hubKey(r, sess)
+	unlock, err := h.Hub.Lock(r.Context(), key)
+	if err != nil {
+		return
+	}
+	defer unlock()
+	profile := browser.ScopedProfile(h.Hub.ProfileRoot(), sess.UserID, sess.AssistantID, "", h.Envs.BrowserSourceFor(sess.UserID))
+	if err := h.Hub.Revoke(key, sess.ID, profile); err != nil {
+		httpx.WriteErr(w, http.StatusConflict, "登录态未清除，请检查其他任务是否使用浏览器")
+		return
+	}
+	httpx.WriteJSON(w, 200, map[string]bool{"ok": true})
+}
+
+func (h *Handler) browserUpload(w http.ResponseWriter, r *http.Request) {
+	sess, ok := h.loadOwnedSession(w, r)
+	if !ok {
+		return
+	}
+	if h.Hub == nil {
+		httpx.WriteErr(w, 503, "浏览器不可用")
+		return
+	}
+	// A custom header also keeps cross-origin HTML forms off this endpoint.
+	pageID := r.Header.Get("X-Browser-Page")
+	if pageID == "" {
+		httpx.WriteErr(w, 400, "缺少页面标识")
+		return
+	}
+	const limit = 16 << 20
+	r.Body = http.MaxBytesReader(w, r.Body, limit+(64<<10))
+	mr, err := r.MultipartReader()
+	if err != nil {
+		httpx.WriteErr(w, 400, "请选择文件")
+		return
+	}
+	part, err := mr.NextPart()
+	if err != nil || part.FormName() != "file" || part.FileName() == "" {
+		httpx.WriteErr(w, 400, "请选择文件")
+		return
+	}
+	name := filepath.Base(part.FileName())
+	data, err := io.ReadAll(io.LimitReader(part, limit+1))
+	if err != nil || len(data) == 0 || len(data) > limit {
+		httpx.WriteErr(w, 400, "请选择不超过 16 MiB 的非空文件")
+		return
+	}
+	key := h.hubKey(r, sess)
+	unlock, err := h.Hub.Lock(r.Context(), key)
+	if err != nil {
+		return
+	}
+	defer unlock()
+	engine, err := h.Hub.AgentEngine(key, sess.ID, pageID, true)
+	e, ok := engine.(*browser.PlaywrightEngine)
+	if err != nil || !ok || e.SetUpload(r.Context(), r.Header.Get("X-Browser-Target"), name, http.DetectContentType(data), data) != nil {
+		httpx.WriteErr(w, 409, "请确认 HTTPS 页面仅有一个可见的同源文件选择框，并检查文件是否已上传")
+		return
+	}
+	httpx.WriteJSON(w, 200, map[string]bool{"ok": true})
 }

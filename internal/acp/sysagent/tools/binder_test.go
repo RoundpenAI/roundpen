@@ -2,6 +2,8 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/RoundpenAI/roundpen/internal/browser"
@@ -51,5 +53,21 @@ func TestBrowserBinderUsesSlotSandbox(t *testing.T) {
 	}
 	if fallback != browser.AgentBrowserID("sess-1") {
 		t.Fatalf("fallback=%q", fallback)
+	}
+}
+
+func TestBrowserDisplayIsRedacted(t *testing.T) {
+	for _, name := range []string{"browser_type", "browser_press", "browser_evaluate", "browser_navigate"} {
+		safe := BrowserInputForDisplay(name, json.RawMessage(`{"ref":"e1","text":"otp-secret","expression":"secret","url":"https://user:secret@site.test/?code=secret#secret","key":"9"}`))
+		if strings.Contains(string(safe), "secret") || strings.Contains(string(safe), "9") {
+			t.Errorf("unsafe metadata: %s", safe)
+		}
+	}
+	r := NewRegistry()
+	RegisterBrowser(r, &BrowserBinder{})
+	for _, name := range []string{"browser_evaluate", "browser_screenshot"} {
+		if _, ok := r.Get(name); ok {
+			t.Errorf("unrestricted agent tool %s", name)
+		}
 	}
 }

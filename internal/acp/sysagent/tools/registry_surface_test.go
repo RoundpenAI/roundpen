@@ -130,7 +130,7 @@ func TestWorkerToolSurfacesIncludeBrowser(t *testing.T) {
 	}{
 		{
 			profile: tools.ProfileTester,
-			need:    []string{"Bash", "browser_navigate", "browser_click", "browser_type", "browser_evaluate", "WebFetch", "Write"},
+			need:    []string{"Bash", "browser_navigate", "browser_click", "browser_type", "browser_press", "WebFetch", "Write"},
 			banned:  []string{"DelegateProjectWork"},
 		},
 		{

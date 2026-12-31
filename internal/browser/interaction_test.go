@@ -12,6 +12,10 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/mxschmitt/playwright-go"
+
+	"github.com/RoundpenAI/roundpen/internal/secretbox"
 )
 
 // CHROME_PATH lets these fixtures run locally without a CDP service, internet
@@ -87,7 +91,7 @@ func TestChromeInteractions(t *testing.T) {
 	})
 	t.Run("rendered controls and sensitive input", func(t *testing.T) {
 		s := open(t, `<body><script>setTimeout(()=>{document.body.innerHTML =
-			'<input><input><input type="password" value="secret-text"><div contenteditable="true" aria-label="Post">draft</div>'}, 60)</script>`)
+			'<input><input><input type="text" value="secret-text"><div contenteditable="true" aria-label="Post">draft</div>'}, 60)</script>`)
 		raw, _ := json.Marshal(s.Nodes)
 		if len(s.Nodes) != 4 || strings.Contains(string(raw), "secret-text") || s.Nodes[3].Role != "textbox" {
 			t.Fatalf("unexpected form snapshot: %s", raw)
@@ -96,9 +100,59 @@ func TestChromeInteractions(t *testing.T) {
 			t.Fatalf("edit: %v", err)
 		}
 	})
+	t.Run("private pages", func(t *testing.T) {
+		for reason, html := range map[string]string{"login": `<input type=password value="secret">`, "otp": `<input autocomplete="one-time-code" value="123456">`, "challenge": `<iframe title="hCaptcha"></iframe>`, "device": "扫码登录"} {
+			s := open(t, html+"<p>private</p>")
+			if s.NeedsUser != reason || s.Text != "" || len(s.Nodes) > 0 {
+				t.Fatalf("%s: %+v", reason, s)
+			}
+		}
+	})
+	t.Run("user upload binds an HTTPS file input", func(t *testing.T) {
+		const target = "https://upload.test/form"
+		if err := eng.active().Route(target, func(route playwright.Route) {
+			_ = route.Fulfill(playwright.RouteFulfillOptions{Body: `<input type="file">`, ContentType: playwright.String("text/html")})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := eng.Navigate(ctx, target); err != nil {
+			t.Fatal(err)
+		}
+		upload := func(s string) error { return eng.SetUpload(ctx, s, "bill.csv", "text/csv", []byte("ok")) }
+		if upload(target) == nil {
+			t.Fatal("upload accepted without takeover")
+		}
+		eng.private.Store(true)
+		defer eng.private.Store(false)
+		if upload("https://other.test/form") == nil {
+			t.Fatal("upload accepted for wrong origin")
+		}
+		if err := upload(target); err != nil {
+			t.Fatal(err)
+		}
+		if got := eval(t, `document.querySelector("input").files[0].name`); got != `"bill.csv"` {
+			t.Fatal("missing file")
+		}
+	})
+	t.Run("rendered code and link", func(t *testing.T) {
+		if s := open(t, `<p>您的验证码是 849276</p>`); s.NeedsUser != "otp" || s.Text != "" {
+			t.Fatal("rendered code exposed")
+		}
+		s := open(t, `<a href="https://example.test/?token=hidden">https://example.test/?token=hidden</a>`)
+		raw, _ := json.Marshal(s)
+		if strings.Contains(string(raw), "hidden") {
+			t.Fatal("link text exposed query")
+		}
+	})
+	t.Run("private iframe", func(t *testing.T) {
+		snap := open(t, `<button>pay</button><iframe srcdoc="<input type=password>"></iframe>`)
+		if snap.NeedsUser != "login" || len(snap.Nodes) > 0 {
+			t.Fatalf("unsafe embedded login %+v", snap)
+		}
+	})
 	t.Run("receipt after takeover", func(t *testing.T) {
 		s := open(t, `<h1>提交成功</h1><p>测试名称　NAS</p><div>回执 <span>AB1234</span></div>
-			<p hidden>private</p><input type="password" value="private"><a href="#retry">再试一次</a>`)
+			<p hidden>private</p><input value="private"><a href="#retry">再试一次</a>`)
 		// Exclude the data: URL, which contains the entire source of the fixture.
 		text := strings.Replace(s.Text, s.URL, "", 1)
 		if !strings.Contains(text, "测试名称 NAS") || !strings.Contains(text, "回执 AB1234") ||
@@ -136,8 +190,9 @@ func TestChromeProfileAfterDisconnect(t *testing.T) {
 	defer d.stop()
 	ctx := t.Context()
 	state := filepath.Join(t.TempDir(), "storage.json")
+	box, _ := secretbox.New(make([]byte, 32))
 	attached := func() *PlaywrightEngine {
-		e, err := newPlaywrightEngine(t.Context(), d, pwAttach{LaunchPath: chrome, StorageStatePath: state})
+		e, err := newPlaywrightEngine(t.Context(), d, pwAttach{LaunchPath: chrome, StorageStatePath: state, box: box, scope: "test"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -158,6 +213,9 @@ func TestChromeProfileAfterDisconnect(t *testing.T) {
 	for until := time.Now().Add(5 * time.Second); ; {
 		data, _ := os.ReadFile(state)
 		if strings.Contains(string(data), "kept") {
+			t.Fatal("plaintext storage")
+		}
+		if secretbox.IsSealed(string(data)) {
 			break
 		}
 		if time.Now().After(until) {
@@ -254,7 +312,7 @@ func TestChromeTakeoverKeepsAgentPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := h.AgentStatus(key, chat)
-	if st.URL != srv.URL+"/form?q=test" {
+	if st.URL != srv.URL+"/form" {
 		t.Fatalf("status did not follow redirect: %+v", st)
 	}
 	if _, err := h.SetAgentTakeover(ctx, key, chat, st.PageID, true, false); err != nil {
@@ -300,5 +358,131 @@ func TestBrowserlessRejectedTimeoutFallsBack(t *testing.T) {
 	}
 	if len(queries) != 2 || <-queries != "600000" || <-queries != "" {
 		t.Fatalf("expected one retry without the session timeout: %v", err)
+	}
+}
+
+func TestChromeBoundActionAndPopup(t *testing.T) {
+	if os.Getenv("CHROME_PATH") == "" {
+		t.Skip("requires local Chrome")
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if r.URL.Path == "/login" {
+			_, _ = w.Write([]byte(`<input type="password">`))
+			return
+		}
+		_, _ = w.Write([]byte(`<p>金额 10</p><button onclick="window.open('/login')">确认</button>`))
+	}))
+	defer srv.Close()
+	ctx := t.Context()
+	h := NewHub(t.TempDir(), nil)
+	defer h.Close()
+	src := Source{Provider: "host"}
+	profile := Profile{ID: "ephemeral"}
+	s, err := h.Claim(ctx, "key", "chat", src, profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := s.Engine.(*PlaywrightEngine)
+	if err = e.Navigate(ctx, srv.URL); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := e.Snapshot(ctx)
+	if err != nil || len(snap.Nodes) == 0 {
+		t.Fatal("missing button")
+	}
+	ref := snap.Nodes[0].Ref
+	_, bind, err := h.PrepareAction(ctx, "key", "chat", ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = e.Evaluate(ctx, `document.querySelector("p").textContent="金额 100"`)
+	called := false
+	_, err = h.WithAgent(bind(ctx), "key", "chat", "user", "assistant", src, profile, func(*Session) (string, error) { called = true; return "", nil })
+	if err != ErrPageChanged || called {
+		t.Fatal("approval survived amount change")
+	}
+	before := h.AgentStatus("key", "chat")
+	if err = e.Click(ctx, ref); err != nil {
+		t.Fatal(err)
+	}
+	for until := time.Now().Add(4 * time.Second); !strings.HasSuffix(e.URL(), "/login"); {
+		if time.Now().After(until) {
+			t.Fatal("missing login popup")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	st := h.AgentStatus("key", "chat")
+	if st.TabCount != 2 || st.PageID == before.PageID {
+		t.Fatalf("popup status %+v", st)
+	}
+	if snap, err = e.Snapshot(ctx); err != nil || snap.NeedsUser != "login" {
+		t.Fatalf("popup %+v %v", snap, err)
+	}
+	if err := e.active().Close(); err != nil {
+		t.Fatal(err)
+	}
+	if st := h.AgentStatus("key", "chat"); st.TabCount != 1 || !st.Attached || st.URL != srv.URL+"/" {
+		t.Fatalf("opener %+v", st)
+	}
+}
+
+func TestChromeDownloadReceipt(t *testing.T) {
+	if os.Getenv("CHROME_PATH") == "" {
+		t.Skip("requires local Chrome")
+	}
+	const invoice = "month,total\n2026-12,10\n"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/bill":
+			w.Header().Set("Content-Type", "text/csv")
+			w.Header().Set("Content-Disposition", "attachment; filename=secret-user.csv")
+			_, _ = w.Write([]byte(invoice))
+		default:
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<a download href="/bill?token=sensitive">Download</a>`))
+		}
+	}))
+	defer srv.Close()
+	d := &pwDriver{}
+	defer d.stop()
+	e, err := newPlaywrightEngine(t.Context(), d, pwAttach{LaunchPath: os.Getenv("CHROME_PATH")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	ctx := t.Context()
+	if err = e.Navigate(ctx, srv.URL); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := e.Snapshot(ctx)
+	if err != nil || len(snap.Nodes) == 0 {
+		t.Fatal("link unavailable")
+	}
+	if err = e.Click(ctx, snap.Nodes[0].Ref); err != nil {
+		t.Fatal(err)
+	}
+	for until := time.Now().Add(5 * time.Second); snap.Download == nil; {
+		if time.Now().After(until) {
+			t.Fatal("no download event")
+		}
+		snap, err = e.Snapshot(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw, _ := json.Marshal(snap)
+	if strings.Contains(string(raw), "secret-user") || strings.Contains(string(raw), "sensitive") {
+		t.Fatal("private file metadata in snapshot")
+	}
+	info, body, err := e.TakeDownload(ctx, snap.Download.ID)
+	if err != nil || string(body) != invoice || info.Extension != ".csv" {
+		t.Fatalf("download %v %v", info, err)
+	}
+	if _, _, err = e.TakeDownload(ctx, snap.Download.ID); err == nil {
+		t.Fatal("download replayed")
+	}
+	if validateDownload(".pdf", []byte("<html>login</html>")) || validateDownload(".csv", nil) {
+		t.Fatal("invalid receipt accepted")
 	}
 }

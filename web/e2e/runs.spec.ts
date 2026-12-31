@@ -281,21 +281,26 @@ test('a rejected reply stays in the draft and never queues a new prompt', async 
   expect(sent).toEqual([{ type: 'follow_up', runId: 'second', text: '继续' }])
 })
 
-test('a browser task hands off one prompt without replay on refresh', async ({ page }) => {
+test('a browser task opens the exact session without client replay', async ({ page }) => {
   const sent: string[] = []
   await openRuns(page, frame => {
     if (frame.type === 'prompt') sent.push(frame.text!)
   })
-  await page.goto('/workspace')
-  await page.evaluate(() => sessionStorage.setItem('roundpen.pendingPrompt.sess-seed', '检查首页'))
-  await page.goto(session)
-  await expect.poll(() => sent).toEqual(['检查首页'])
-  await pushChatFrame(page, { type: 'event', event: { type: 'agent_message', text: '完成检查' } })
-  await pushChatFrame(page, { type: 'done', stopReason: 'end_turn' })
-  await expect(page.getByText('完成检查', { exact: true })).toBeVisible()
+  let count = 0
+  await page.route('**/v1/browser-tasks', async route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { tasks: [] } })
+    count++
+    expect(route.request().postDataJSON().requestId).toBeTruthy()
+    return route.fulfill({ json: { sessionId: 'sess-seed', assistantId: agent.id } })
+  })
+  await page.goto('/browser')
+  await page.getByRole('button', { name: 'Start explore' }).click()
+  await expect(page).toHaveURL(session + '?browser=1')
+  await expect(page.locator('.agent-browser-panel')).toBeVisible()
   await page.reload()
   await expect(page.locator('.run-connection.open')).toBeAttached()
-  expect(sent).toEqual(['检查首页'])
+  expect(count).toBe(1)
+  expect(sent).toEqual([])
 })
 
 const stored = {
@@ -1145,7 +1150,7 @@ test('OpenCode Free in Model services saves a personal chat default without a ke
   expect(unexpected).toEqual([])
 })
 
-test('a personal Go default requires a model and keeps browser handoffs as drafts', async ({ page }) => {
+test('a personal Go default requires a model and ignores obsolete browser prompts', async ({ page }) => {
   const sent: ChatActionFrame[] = []
   const meter = { percent: 12, status: 'ok' }
   const writes = await mockChatDefault(page)
@@ -1164,7 +1169,8 @@ test('a personal Go default requires a model and keeps browser handoffs as draft
   expect(writes).toEqual([{ executor: 'opencode-go/kimi-k3' }])
   await page.evaluate(() => sessionStorage.setItem('roundpen.pendingPrompt.sess-seed', '检查网页'))
   await openRuns(page, frame => { if (frame.type === 'prompt') sent.push(frame) })
-  await expect(page.getByLabel('任务描述')).toHaveValue('检查网页')
+  await expect(page.getByLabel('任务描述')).toHaveValue('')
+  await page.getByLabel('任务描述').fill('检查网页')
   await expect(page.getByLabel('选择 Go 模型')).toHaveValue('kimi-k3')
   expect(sent).toHaveLength(0)
   await page.getByRole('button', { name: '开始 Run' }).click()

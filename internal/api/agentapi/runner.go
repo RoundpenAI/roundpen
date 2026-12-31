@@ -135,6 +135,7 @@ type runner struct {
 	runExecutor    string
 	openCodeCtx    context.Context
 	openCodeCancel context.CancelFunc
+	inspectCancel  context.CancelFunc
 }
 
 // subscribe attaches a stream client to the runner's broadcast.
@@ -620,8 +621,30 @@ func (r *runner) executeTurn(ctx context.Context, text string, job *manager.Open
 	r.mu.Lock()
 	interrupted := r.interrupting
 	r.mu.Unlock()
+	jobInspect, _ := ctx.Value(inspectionKey{}).(*inspection)
 	if interrupted {
 		stop = acp.StopReasonCancelled
+	} else if jobInspect != nil {
+		defer r.handler.Hub.ReleaseAgent(r.session.ID)
+		var input string
+		inspectCtx, stopInspect := context.WithCancel(ctx)
+		r.mu.Lock()
+		r.inspectCancel = stopInspect
+		if r.interrupting {
+			stopInspect()
+		}
+		r.mu.Unlock()
+		input, err = r.inspect(inspectCtx, jobInspect)
+		stopInspect()
+		r.mu.Lock()
+		r.inspectCancel = nil
+		if r.interrupting {
+			err = context.Canceled
+		}
+		r.mu.Unlock()
+		if err == nil {
+			stop, err = r.acp.PromptInRepository(ctx, r.session.ID, input, "")
+		}
 	} else if reviewOf != "" {
 		stop, err = r.acp.PromptReview(ctx, r.session.ID, reviewText, executor)
 	} else if openCodeCtx != nil {
@@ -671,6 +694,14 @@ func (r *runner) executeTurn(ctx context.Context, text string, job *manager.Open
 	r.persist(agentsession.RoleAssistant, assistant, meta)
 	r.notifyTurnDone()
 	r.finishTrackedRun(ctx, replyStatus(assistant, meta), string(stop))
+	if jobInspect != nil {
+		jobInspect.status = "review"
+		if stop == acp.StopReasonCancelled {
+			jobInspect.status = "cancelled"
+		} else if run, e := r.handler.Store.GetRun(ctx, r.session.UserID, runID); e == nil && run.Status == "finished" && jobInspect.report.Confirms(jobInspect.task.Kind) {
+			jobInspect.status = "finished"
+		}
+	}
 	return nil
 }
 
@@ -772,6 +803,12 @@ func (r *runner) autoResolve(req acp.RequestPermissionRequest, reqID string, tit
 		kind = string(*req.ToolCall.Kind)
 	}
 
+	if strings.HasPrefix(toolName, "browser_") && automode.RequiresConfirm(toolName) {
+		if r.session != nil && r.session.Kind != "chat" {
+			return acp.RequestPermissionResponse{Outcome: acp.RequestPermissionOutcome{Cancelled: &acp.RequestPermissionOutcomeCancelled{}}}, true
+		}
+		return acp.RequestPermissionResponse{}, false
+	}
 	// In-process agent already escalated SoftDeny/L2 — do not re-classify for
 	// interactive chats. Workers have no console operator; treat as ModeAll
 	// (L3 HardDeny still applied) so Bash is not cancelled into a fake reject.
@@ -1362,6 +1399,9 @@ func permissionOptionLabel(options any, optionID string) string {
 func (r *runner) cancelTurn() {
 	r.mu.Lock()
 	cancel := r.openCodeCancel
+	if r.inspectCancel != nil {
+		cancel = r.inspectCancel
+	}
 	r.mu.Unlock()
 	if cancel != nil {
 		cancel()

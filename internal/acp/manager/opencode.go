@@ -97,6 +97,7 @@ func (m *Manager) PromptOpenCode(ctx context.Context, parent *Runtime, t OpenCod
 		cancel()
 		return "", errors.New("OpenCode session busy")
 	}
+	defer m.sys.BrowserHub.ReleaseAgent(parent.SessionID)
 	parent.externalCancel = cancel
 	routine := parent.routine
 	parent.mu.Unlock()

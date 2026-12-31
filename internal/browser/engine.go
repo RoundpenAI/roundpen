@@ -45,12 +45,16 @@ func engineConnected(e Engine) bool {
 
 // Snapshot is a compact accessibility-ish view of the current page.
 type Snapshot struct {
-	URL    string     `json:"url"`
-	Title  string     `json:"title"`
-	Text   string     `json:"text"`
-	Nodes  []SnapNode `json:"nodes"`
-	Width  int        `json:"width,omitempty"`
-	Height int        `json:"height,omitempty"`
+	Download    *DownloadInfo `json:"download,omitempty"`
+	VisibleText string        `json:"visibleText,omitempty"`
+	NeedsUser   string        `json:"needsUser,omitempty"`
+	HTTPStatus  int           `json:"httpStatus,omitempty"`
+	URL         string        `json:"url"`
+	Title       string        `json:"title"`
+	Text        string        `json:"text"`
+	Nodes       []SnapNode    `json:"nodes"`
+	Width       int           `json:"width,omitempty"`
+	Height      int           `json:"height,omitempty"`
 }
 
 // SnapNode is one interactive or labelled element.

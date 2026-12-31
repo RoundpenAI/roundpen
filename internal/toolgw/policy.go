@@ -16,6 +16,9 @@ func checkPolicy(p *policy.Profile, name string, args json.RawMessage) (deny boo
 	}
 	name = strings.TrimSpace(name)
 
+	if name == "browser_download" && !policy.CheckCapability(p, "shell").Allowed {
+		return true, "capability:shell", "workspace access disabled"
+	}
 	if capName := capabilityForTool(name); capName != "" {
 		d := policy.CheckCapability(p, capName)
 		if !d.Allowed {
