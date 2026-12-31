@@ -48,6 +48,8 @@ Select **Approval cancelled**, **Question cancelled** or **Command failed** in t
 
 During a Run, press Enter, ⌘ / Ctrl + Enter or the send arrow to queue a message. Shift + Enter inserts a line break. Each message starts a separate Run in order with the current repository and executor. Queuing never grants permissions. Up to eight messages wait in memory until processed or the service restarts.
 
+**Tool approvals** apply to a single request or to the current Run. A Run decision covers steering and follow-ups on that Run. New Runs, including queued messages and retries, start without those decisions. Restarting the service or recreating the assistant runtime clears them. The toolbar’s auto-approval setting is independent.
+
 Each queued message has its own controls.
 
 - **Steer** sends that message to the active Run and removes it from the queue. This is unavailable during approvals and for standalone Codex or OpenCode CLI sessions.

@@ -5,9 +5,9 @@ import {
 } from '@douyinfe/semi-icons'
 import { meWorkspace, type AgentMessage } from '../api'
 import { useT } from '../i18n'
-import { localizePermissionTitle } from '../lib/localizePermission'
+import { localizePermissionOptionName, localizePermissionTitle } from '../lib/localizePermission'
 import { workspacePreviewHref } from '../lib/changeSet'
-import { approvalLabels, type Run, type RunWork, type WorkEntry } from '../lib/runs'
+import type { Run, RunWork, WorkEntry } from '../lib/runs'
 import { SentImages } from './RunImages'
 import { splitImagePrompt } from '../lib/runDrafts'
 import { downloadWorkspacePaths } from '../lib/workspaceDownload'
@@ -36,9 +36,8 @@ function ToolDetails({ message, hint }: { message: AgentMessage; hint?: string }
 function Decision({ message, issue, hint }: { message: AgentMessage; issue: boolean; hint?: string }) {
   const t = useT()
   const { title, optionId, options, outcome } = message.meta ?? {}
-  const choice = optionId && Object.hasOwn(approvalLabels, optionId)
-    ? t(approvalLabels[optionId as keyof typeof approvalLabels])
-    : options?.find(o => o.optionId === optionId)?.name
+  const optionName = options?.find(o => o.optionId === optionId)?.name
+  const choice = optionId && localizePermissionOptionName(optionId, optionName ?? '', t)
   const label = outcome === 'auto_deny' ? t('run.reject') : choice ||
     t(outcome === 'cancelled' ? 'run.cancelDecision' : 'run.decided')
   return <p className="run-decision" tabIndex={issue ? -1 : undefined} data-issue={issue || undefined}>

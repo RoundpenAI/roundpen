@@ -904,9 +904,11 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, c
   const answerPerm = async (option: PermReq['options'][number]) => {
     if (!perm || deciding === perm.ticketId) return
     const ticketId = perm.ticketId
-    const resolution = option.kind === 'allow_always'
-      ? 'permanent'
-      : option.kind === 'allow_once' ? 'allow_once' : 'reject'
+    // The runtime remembers Run decisions. The ticket only resolves this request.
+    const runGrant = option.optionId === 'allow_tool' || option.optionId === 'allow_all'
+    const resolution = runGrant || option.kind === 'allow_once'
+      ? 'allow_once'
+      : option.kind === 'allow_always' ? 'permanent' : 'reject'
     setDeciding(ticketId)
     setApprovalError(null)
     try {

@@ -3,11 +3,19 @@ import type { MessageKey } from '../i18n'
 type TFn = (key: MessageKey, vars?: Record<string, string | number>) => string
 
 const OPTION_KEYS: Record<string, MessageKey> = {
-  allow: 'chat.perm.option.allowOnce',
-  allow_once: 'chat.perm.option.allowOnce',
+  allow_run_command: 'coding.allowRun',
+  allow: 'run.allow',
+  allow_once: 'run.allow',
+  allow_tool: 'run.allow_tool',
+  allow_all: 'run.allow_all',
+  reject: 'run.reject',
+  reject_tool: 'run.reject_tool',
+}
+
+// Keep the original scope on decisions recorded before Run-scoped approvals.
+const LEGACY_SESSION_KEYS: Record<string, MessageKey> = {
   allow_tool: 'chat.perm.option.allowTool',
   allow_all: 'chat.perm.option.allowAll',
-  reject: 'chat.perm.option.reject',
   reject_tool: 'chat.perm.option.rejectTool',
 }
 
@@ -53,8 +61,10 @@ export function localizePermissionOptionName(
   fallbackName: string,
   t: TFn,
 ): string {
-  const key = OPTION_KEYS[optionId]
-  return key ? t(key) : fallbackName || optionId
+  if (fallbackName.endsWith(' (session)') && Object.hasOwn(LEGACY_SESSION_KEYS, optionId)) {
+    return t(LEGACY_SESSION_KEYS[optionId])
+  }
+  return Object.hasOwn(OPTION_KEYS, optionId) ? t(OPTION_KEYS[optionId]) : fallbackName || optionId
 }
 
 /**

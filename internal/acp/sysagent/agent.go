@@ -28,6 +28,7 @@ const keepLastToolResults = 6
 // PromptMetaRepositoryKey carries the workspace-relative checkout selected by the Run.
 const PromptMetaRepositoryKey = "roundpen.repository"
 const PromptMetaExecutorKey = "roundpen.executor"
+const PromptMetaRunIDKey = "roundpen.run_id"
 
 const PromptMetaRulesKey = "roundpen.rules"
 const PromptMetaReviewKey = "roundpen.review"
@@ -64,13 +65,11 @@ var (
 )
 
 type session struct {
-	id         string
-	cancel     context.CancelFunc
-	allowAll   bool
-	allowTools map[string]bool
-	denyTools  map[string]bool
-	planMode   bool
-	permMode   string
+	id        string
+	cancel    context.CancelFunc
+	runGrants map[string]*toolGrants
+	planMode  bool
+	permMode  string
 
 	// inbox carries mid-turn user messages (steering) from the runner; the
 	// turn loop drains it at checkpoints. turnSeq lets a finishing turn clear
@@ -86,12 +85,11 @@ type session struct {
 
 func newSession(id, permMode string) *session {
 	return &session{
-		id:         id,
-		allowTools: make(map[string]bool),
-		denyTools:  make(map[string]bool),
-		permMode:   permMode,
-		inbox:      make(chan string, steerInboxSize),
-		steer:      tools.NewSteerWatch(),
+		id:        id,
+		runGrants: make(map[string]*toolGrants),
+		permMode:  permMode,
+		inbox:     make(chan string, steerInboxSize),
+		steer:     tools.NewSteerWatch(),
 	}
 }
 
@@ -335,7 +333,10 @@ func (a *Agent) Prompt(_ context.Context, params acp.PromptRequest) (acp.PromptR
 	}
 	a.mu.Lock()
 	s.accepting = false
-	ctx = context.WithValue(ctx, repeatKey{}, map[string]bool{})
+	// Capture the grant scope with the prompt. A late decision for another
+	// turn must never be applied to whichever Run happens to be active now.
+	runID, _ := params.Meta[PromptMetaRunIDKey].(string)
+	ctx = context.WithValue(ctx, grantKey{}, s.grantsFor(runID))
 	s.cancel = cancel
 	s.turnSeq++
 	seq := s.turnSeq
@@ -683,23 +684,6 @@ func isTransientLLMError(err error) bool {
 	return true
 }
 
-// toolPermCached returns a prior session decision for a mutating tool, if any.
-func (a *Agent) toolPermCached(sid, toolName string) (allowed bool, ok bool) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	s := a.sessions[sid]
-	if s == nil {
-		return false, false
-	}
-	if s.denyTools[toolName] {
-		return false, true
-	}
-	if s.allowAll || s.allowTools[toolName] {
-		return true, true
-	}
-	return false, false
-}
-
 func formatAutoReason(v automode.Verdict) string {
 	reason := strings.TrimSpace(v.Rule)
 	if r := strings.TrimSpace(v.Reason); r != "" {
@@ -727,12 +711,12 @@ func annotatePermissionTitle(title string, v automode.Verdict) string {
 func (a *Agent) askToolPermission(ctx context.Context, sid, callID, toolName, title string, v automode.Verdict, args json.RawMessage) (bool, error) {
 	opts := []acp.PermissionOption{
 		{OptionId: acp.PermissionOptionId("allow"), Name: "Allow once", Kind: acp.PermissionOptionKindAllowOnce},
-		{OptionId: acp.PermissionOptionId("allow_tool"), Name: "Allow this tool (session)", Kind: acp.PermissionOptionKindAllowAlways},
-		{OptionId: acp.PermissionOptionId("allow_all"), Name: "Allow all tools (session)", Kind: acp.PermissionOptionKindAllowAlways},
+		{OptionId: acp.PermissionOptionId("allow_tool"), Name: "Allow this tool for this Run", Kind: acp.PermissionOptionKindAllowAlways},
+		{OptionId: acp.PermissionOptionId("allow_all"), Name: "Allow all tools for this Run", Kind: acp.PermissionOptionKindAllowAlways},
 		{OptionId: acp.PermissionOptionId("reject"), Name: "Reject", Kind: acp.PermissionOptionKindRejectOnce},
-		{OptionId: acp.PermissionOptionId("reject_tool"), Name: "Reject this tool (session)", Kind: acp.PermissionOptionKindRejectAlways},
+		{OptionId: acp.PermissionOptionId("reject_tool"), Name: "Reject this tool for this Run", Kind: acp.PermissionOptionKindRejectAlways},
 	}
-	grants, _ := ctx.Value(repeatKey{}).(map[string]bool)
+	grants := promptGrants(ctx)
 	repeat := grants != nil && repeatableTest(ctx, toolName, args)
 	if repeat {
 		opts = slices.Insert(opts, 1, acp.PermissionOption{OptionId: "allow_run_command", Name: "Allow repeats of this command in this Run", Kind: acp.PermissionOptionKindAllowOnce})
@@ -768,10 +752,10 @@ func (a *Agent) askToolPermission(ctx context.Context, sid, callID, toolName, ti
 		opt = string(resp.Outcome.Selected.OptionId)
 	}
 	if repeat && opt == "allow_run_command" {
-		grants[string(args)] = true
+		grants.allowRepeat(args)
 		return true, nil
 	}
-	return a.applyToolPerm(sid, toolName, opt), nil
+	return grants.apply(toolName, opt), nil
 }
 
 // annotateAutoApproved updates the tool-call title so the UI can show the
@@ -791,33 +775,6 @@ func (a *Agent) annotateAutoApproved(ctx context.Context, sid, callID, title str
 			acp.WithUpdateTitle(annotated),
 		),
 	})
-}
-
-// applyToolPerm records the user's choice and returns whether the call may proceed.
-func (a *Agent) applyToolPerm(sid, toolName, optionID string) bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	s := a.sessions[sid]
-	if s == nil {
-		return optionID == "allow" || optionID == "allow_tool" || optionID == "allow_all"
-	}
-	switch optionID {
-	case "allow":
-		return true
-	case "allow_tool":
-		s.allowTools[toolName] = true
-		delete(s.denyTools, toolName)
-		return true
-	case "allow_all":
-		s.allowAll = true
-		return true
-	case "reject_tool":
-		s.denyTools[toolName] = true
-		delete(s.allowTools, toolName)
-		return false
-	default: // reject / cancelled / unknown
-		return false
-	}
 }
 
 // skillMutates reports whether a Skill tool call mutates the workspace

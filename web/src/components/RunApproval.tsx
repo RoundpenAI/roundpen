@@ -6,9 +6,8 @@ import { useT } from '../i18n'
 import { useAssistantLayout } from './AssistantLayout'
 import { editSnippets } from '../lib/runs'
 import { ProposedEdits } from './RunCoding'
-import { approvalLabels } from '../lib/runs'
 import { useRunSession } from '../lib/useRunSession'
-import { localizePermissionTitle } from '../lib/localizePermission'
+import { localizePermissionOptionName, localizePermissionTitle } from '../lib/localizePermission'
 
 type Live = ReturnType<typeof useRunSession>
 
@@ -55,17 +54,13 @@ export function RunApproval({ live, number, onClose }: { live: Live; number?: nu
     <div className="run-width run-approval-actions">
       {live.approvalError && <p role="alert">{live.approvalError}</p>}
       <div className="run-options">
-        {perm.options.map(o => {
-          const key = Object.hasOwn(approvalLabels, o.optionId)
-            ? approvalLabels[o.optionId as keyof typeof approvalLabels] : null
-          return (
-            <button key={o.optionId} className={o.kind === 'allow_once' ? 'rp-primary' : 'rp-link'}
-              disabled={live.deciding === perm.ticketId} onClick={() => void live.answerPerm(o)}
-              title={o.kind !== 'allow_once' ? t('run.scope') : undefined}>
-              {key ? t(key) : o.name || o.optionId}
-            </button>
-          )
-        })}
+        {perm.options.map(o => (
+          <button key={o.optionId} className={o.kind === 'allow_once' ? 'rp-primary' : 'rp-link'}
+            disabled={live.deciding === perm.ticketId} onClick={() => void live.answerPerm(o)}
+            title={o.kind !== 'allow_once' ? t('run.scope') : undefined}>
+            {localizePermissionOptionName(o.optionId, o.name ?? '', t)}
+          </button>
+        ))}
       </div>
     </div>
   </section>

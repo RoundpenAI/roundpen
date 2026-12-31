@@ -372,22 +372,26 @@ test('review a long command in place from history, saved Run and the session lis
   const request = { ...rows[4], runNumber: 2, runStatus: run.status, runId: run.id, content: run.prompt }
   const sent: ChatActionFrame[] = []
   let resolved = false
+  let resolution: string | undefined
   await loginViaApi(page)
   await page.setViewportSize({ width: 375, height: 560 })
   await page.route('**/v1/runs?*', r => r.fulfill({ json: { runs: [resolved ? stored : run] } }))
   await page.route('**/v1/runs/run-abc', r => r.fulfill({ json: { run, messages: [request] } }))
   await page.route('**/v1/agent-sessions/sess-seed/messages', r => r.fulfill({ json: { messages: [request] } }))
   await page.route('**/v1/assist-tickets/ticket-2/resolve', async r => {
+    resolution = r.request().postDataJSON().resolution
     resolved = true
     await r.fulfill({ json: {} })
-    await pushChatFrame(page, { type: 'permission_resolved', ticketId: 'ticket-2', message: 'allow' })
+    await pushChatFrame(page, { type: 'permission_resolved', ticketId: 'ticket-2', message: 'allow_all' })
   })
   await installChatStreamMock(page, {
     initialFrames: [{ type: 'status', busy: true, perm: {
       runId: run.id, ticketId: 'ticket-2', requestId: 'bash-2', title: bashTitle,
       input: { command: 'echo example\n'.repeat(30) },
       options: ['allow', 'allow_tool', 'allow_all', 'reject', 'reject_tool'].map(optionId => ({
-        optionId, name: optionId, kind: optionId === 'allow' ? 'allow_once' : 'reject_once',
+        optionId, name: optionId,
+        kind: optionId === 'allow' ? 'allow_once' : optionId === 'reject' ? 'reject_once'
+          : optionId === 'reject_tool' ? 'reject_always' : 'allow_always',
       })),
     } }],
     onAction: frame => sent.push(frame),
@@ -402,7 +406,12 @@ test('review a long command in place from history, saved Run and the session lis
   await expect(dialog).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(dialog).toHaveCount(0)
-  await expect(page.getByRole('button', { name: '允许一次', exact: true })).toBeInViewport({ ratio: 1 })
+  const pending = page.getByRole('button', { name: /待审批 Run #2/ })
+  await expect(pending).toBeInViewport({ ratio: 1 })
+  await pending.click()
+  await expect(dialog.getByRole('button', { name: '允许一次', exact: true })).toBeInViewport({ ratio: 1 })
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
   sent.length = 0
   await page.goto('/runs/run-abc')
   await page.getByRole('button', { name: '待审批' }).click()
@@ -417,10 +426,15 @@ test('review a long command in place from history, saved Run and the session lis
   await expect(dialog.getByRole('button', { name: '拒绝', exact: true })).toBeInViewport({ ratio: 1 })
   await expect(page).toHaveURL('/runs')
   expect(sent).toEqual([])
-  await dialog.getByRole('button', { name: '允许一次', exact: true }).click()
+  await expect(dialog.getByText(/本会话/)).toHaveCount(0)
+  for (const name of ['允许一次', '本次 Run 允许此工具', '本次 Run 拒绝此工具', '本次 Run 允许所有工具']) {
+    await expect(dialog.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 })
+  }
+  await dialog.getByRole('button', { name: '本次 Run 允许所有工具', exact: true }).click()
   await expect(dialog).toHaveCount(0)
   await expect(page.getByRole('button', { name: '待审批' })).toHaveCount(0)
-  expect(sent).toEqual([{ type: 'permission', requestId: 'bash-2', optionId: 'allow' }])
+  expect(sent).toEqual([{ type: 'permission', requestId: 'bash-2', optionId: 'allow_all' }])
+  expect(resolution).toBe('allow_once')
 })
 
 test('inbox lists an approval button and opens the confirmation dialog', async ({ page }) => {

@@ -2,12 +2,6 @@ import type { AgentMessage, ReviewReason, StoredRun, StoredRunStatus } from '../
 import type { useT } from '../i18n'
 import { classifyTool, toolExitCode, toolFailed, type ToolBucket } from './toolStats.ts'
 
-export const approvalLabels = {
-  allow_run_command: 'coding.allowRun',
-  allow: 'run.allow', allow_once: 'run.allow', allow_tool: 'run.allow_tool', allow_all: 'run.allow_all',
-  reject: 'run.reject', reject_tool: 'run.reject_tool',
-} as const
-
 export type RunState = StoredRunStatus | 'queued' | 'unknown'
 
 export function runSessionUrl(run: StoredRun) {

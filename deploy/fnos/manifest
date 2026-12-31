@@ -32,4 +32,4 @@ service_port          = 9527
 checkport             = true
 ctl_stop              = true
 disable_authorization_path = false
-changelog             = 2.6.39 运行中发送消息默认排队，可在消息旁补充到本轮、中断并发送或撤回。修复沙箱缺少用户记录导致 SSH、rsync 无法启动的问题，支持从用户目录直接运行已安装的工具。
+changelog             = 2.6.40 工具审批可在本次 Run 内记住允许或拒绝的决定。继续同一个 Run 时沿用，排队或重试生成的新 Run 不继承。

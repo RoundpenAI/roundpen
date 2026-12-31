@@ -577,6 +577,9 @@ func (r *runner) executeTurn(ctx context.Context, text string, job *manager.Open
 	var reviewText string
 	openCodeCtx, executor := r.openCodeCtx, r.runExecutor
 	r.mu.Unlock()
+	if runID != "" {
+		ctx = manager.WithRunID(ctx, runID)
+	}
 	if runID != "" && repo != "" && r.handler.RunGit != nil {
 		run := &agentsession.Run{ID: runID, SessionID: r.session.ID, Repository: repo}
 		var err error
@@ -1001,7 +1004,7 @@ func (r *runner) waitPermission(ctx context.Context, req acp.RequestPermissionRe
 	}
 	r.flushThought()
 
-	askHuman := "请选择允许一次、本会话记住，或拒绝"
+	askHuman := "请选择允许一次、在本次 Run 内记住决定，或拒绝"
 	if manual {
 		askHuman = "请选择允许一次或拒绝"
 		if len(req.ToolCall.Locations) > 0 {

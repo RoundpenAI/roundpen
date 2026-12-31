@@ -33,8 +33,6 @@ func (p *outputPreview) Write(data []byte) (int, error) {
 	return n, nil
 }
 
-type repeatKey struct{}
-
 var testCommand = regexp.MustCompile("^(go test|cargo test|npm test|pnpm test|pytest|python3 -m pytest|node --test)( [a-zA-Z0-9_./=-]+)*$")
 
 func repeatableTest(ctx context.Context, name string, args json.RawMessage) bool {
@@ -48,8 +46,4 @@ func repeatableTest(ctx context.Context, name string, args json.RawMessage) bool
 		Background bool `json:"run_in_background"`
 	}
 	return json.Unmarshal(args, &in) == nil && !in.Background && dir == in.Workdir && testCommand.MatchString(in.Command)
-}
-func approvedRepeat(ctx context.Context, name string, args json.RawMessage) bool {
-	grants, _ := ctx.Value(repeatKey{}).(map[string]bool)
-	return name == "Bash" && grants[string(args)]
 }

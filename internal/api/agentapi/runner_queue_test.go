@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -275,6 +276,78 @@ func TestOpenCodeHistoryPersistsOnlyOptedInDialogue(t *testing.T) {
 		t.Fatal("OpenCode turns in system assistant history")
 	}
 	r.finishTrackedRun(ctx, "finished", "end_turn")
+}
+
+func TestRunControlApprovalScope(t *testing.T) {
+	// Each turn requests Bash, then finishes. Exercise the real runner, ACP
+	// bridge and permission gate without connecting to a model or a sandbox.
+	var samples atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		n := samples.Add(1)
+		if n%2 == 1 {
+			cmd := "echo ok"
+			if n == 11 {
+				// An inert string that matches the mandatory metadata precheck.
+				cmd = "echo metadata.google.internal"
+			}
+			fmt.Fprintf(w, `{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[{"id":"bash-%d","type":"function","function":{"name":"Bash","arguments":"{\"command\":\"%s\"}"}}]}}]}`, n, cmd)
+			return
+		}
+		if n == 12 {
+			body, _ := io.ReadAll(req.Body)
+			if !strings.Contains(string(body), "Blocked by auto mode: Cloud Metadata") {
+				t.Error("allow_all bypassed the mandatory precheck")
+			}
+		}
+		fmt.Fprint(w, `{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"ok"}}]}`)
+	}))
+	defer srv.Close()
+	r, store := queueTestRunner(t, srv.URL)
+	r.rt.SetEventHandler(r.onEvent)
+	r.rt.SetPermissionHandler(r.onPermission)
+	client := newStreamClient(128)
+	r.subscribe(client)
+	defer r.unsubscribe(client)
+	var approvals int32
+	check := func(turn, want int32) {
+		t.Helper()
+		waitFor(t, "turn to finish", func() bool {
+			s := r.snapshot()
+			if s.Perm != nil && s.Perm.Options != nil {
+				approvals++
+				r.answerPermission(s.Perm.RequestID, "allow_all")
+			}
+			return !s.Busy
+		})
+		if samples.Load() != 2*turn || approvals != want {
+			t.Fatalf("turn %d: got %d samples and %d approvals, want %d approvals", turn, samples.Load(), approvals, want)
+		}
+	}
+	r.prompt("first", "", "", "")
+	check(1, 1)
+	runs, err := store.Runs(r.ctx, r.session.UserID, "", "", "")
+	if err != nil || len(runs) != 1 {
+		t.Fatalf("first Run: %v, %v", runs, err)
+	}
+	first := runs[0].ID
+	if err := r.followUp(first, "continue"); err != nil {
+		t.Fatal(err)
+	}
+	check(2, 1)
+	setBusy(r, true)
+	r.prompt("queued", "", "", "")
+	r.finishTurn()
+	check(3, 2)
+	if err := r.followUp(first, "back to first"); err != nil {
+		t.Fatal(err)
+	}
+	check(4, 2)
+	r.prompt("retry", "", "", first)
+	check(5, 3)
+	if err := r.followUp(first, "try blocked input"); err != nil {
+		t.Fatal(err)
+	}
+	check(6, 3)
 }
 
 func TestFollowUpReusesSelectedRun(t *testing.T) {

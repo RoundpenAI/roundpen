@@ -249,8 +249,8 @@ func (a *Agent) prepareToolCall(
 	autoDenied := false
 	autoDenyReason := ""
 	if !blockedByPlanMode && mutating {
-		if decided, ok := a.toolPermCached(sid, name); ok {
-			allowed = decided
+		if decided, cached := promptGrants(ctx).lookup(name, args); cached && !decided {
+			allowed = false
 		} else {
 			mode := a.permMode(sid)
 			req := automode.Request{
@@ -269,7 +269,8 @@ func (a *Agent) prepareToolCall(
 				out.guard = guard
 			}
 			switch {
-			case mode == automode.ModeAll || approvedRepeat(ctx, name, args) ||
+			// A Run grant skips the prompt, never the mandatory precheck.
+			case cached || mode == automode.ModeAll ||
 				(mode == automode.ModeEdit && automode.IsWorkspaceEdit(name, "")):
 				if v, ok := automode.PreCheck(req); ok {
 					allowed = false

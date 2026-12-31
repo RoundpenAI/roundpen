@@ -679,6 +679,13 @@ func (m *Manager) PromptRun(ctx context.Context, sessionID, text, repo, executor
 	return m.prompt(ctx, sessionID, text, repo, executor, false)
 }
 
+type runIDKey struct{}
+
+// WithRunID carries the store-issued Run ID, never an ID from the prompt body.
+func WithRunID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, runIDKey{}, id)
+}
+
 type repositoryRulesKey struct{}
 
 // WithRepositoryRules scopes trusted project conventions to the next ACP prompt.
@@ -722,6 +729,9 @@ func (m *Manager) prompt(ctx context.Context, sessionID, text, repo, executor st
 	}
 	if rt.Provider.Mode != "stdio" {
 		req.Meta = map[string]any{sysagent.PromptMetaRepositoryKey: repo, sysagent.PromptMetaExecutorKey: executor, sysagent.PromptMetaReviewKey: review}
+		if id, _ := ctx.Value(runIDKey{}).(string); id != "" && !review && rt.Provider.Mode == "sysadmin" {
+			req.Meta[sysagent.PromptMetaRunIDKey] = id
+		}
 		if rules, _ := ctx.Value(repositoryRulesKey{}).(string); rules != "" && !review && repo != "" && rt.Provider.Mode == "sysadmin" {
 			req.Meta[sysagent.PromptMetaRulesKey] = rules
 		}
