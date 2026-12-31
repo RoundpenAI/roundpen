@@ -1,0 +1,99 @@
+package project
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/RoundpenAI/roundpen/internal/api/auth"
+	"github.com/RoundpenAI/roundpen/internal/assistant"
+	"github.com/RoundpenAI/roundpen/internal/storage"
+)
+
+func TestReleaseInputs(t *testing.T) {
+	info := releaseInputs("# ${IGNORED:?}\nport=${SITE_PORT:-22}\nhost=${SITE_HOST:?required}\nurl=${SITE_URL:-private}\nrsync -e ssh")
+	if len(info.Variables) != 3 || info.Variables[0].Required || !info.Variables[1].Required || info.Variables[1].Name != "SITE_HOST" || len(info.Tools) != 2 {
+		t.Fatal(info)
+	}
+	dir := t.TempDir()
+	if err := os.Symlink(".", filepath.Join(dir, "dist")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("repo"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	repo, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	if _, root := inspectHosting(repo); root != nil {
+		root.Close()
+		t.Fatal("exposed repository root")
+	}
+}
+
+func TestProjectPreview(t *testing.T) {
+	st, asst := newTestStores(t)
+	ctx := context.Background()
+	user := "project-preview-test"
+	insertUser(t, st, user)
+	coord, err := asst.Create(ctx, user, assistant.DefaultCoordinatorCreateInput("Demo"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := st.Create(ctx, user, CreateInput{Name: "Demo"}, coord.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	repo := filepath.Join(dir, p.RepoPath)
+	if err := os.MkdirAll(filepath.Join(repo, "dist"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "dist/index.html"), []byte("<head></head>hello world"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "deploy.sh"), []byte("url=${SITE_URL:-private}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	h := Handler{Store: st, Workspace: func(_ context.Context, owner string) (string, error) {
+		if owner != user {
+			t.Fatal("unexpected workspace")
+		}
+		return dir, nil
+	}}
+	h.Mount(mux)
+	read := func(path, owner string, want int) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", path, nil)
+		if owner != "" {
+			req = req.WithContext(auth.WithUser(ctx, &storage.User{Username: owner}))
+		}
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("code %d want %d body %s", w.Code, want, w.Body.String())
+		}
+		return w
+	}
+	base := "/v1/projects/" + p.Key
+	read(base+"/hosting", "", 401)
+	read(base+"/preview", "other", 404)
+	info := read(base+"/hosting", user, 200).Body.String()
+	if strings.Contains(info, "private") || !strings.Contains(info, "SITE_URL") {
+		t.Fatal(info)
+	}
+	loc, err := read(base+"/preview", user, 302).Result().Location()
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := httptest.NewRequest("GET", base+"/preview", nil).URL.ResolveReference(loc)
+	if !strings.Contains(read(entry.Path, "", 200).Body.String(), "hello world") {
+		t.Fatal("missing build")
+	}
+}

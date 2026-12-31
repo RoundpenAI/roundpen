@@ -440,6 +440,9 @@ func (a *Agent) turn(ctx context.Context, s *session, userText string, llm LLMCo
 		}
 	} else {
 		messages = a.buildPromptMessages(ctx, userText, isolated)
+		if err := a.attachImages(ctx, sid, messages, len(messages)-1); err != nil {
+			return err
+		}
 		openaiTools = a.deps.Tools.OpenAITools()
 	}
 	// Open the inbox only after history has been captured, avoiding duplicate
@@ -462,6 +465,9 @@ func (a *Agent) turn(ctx context.Context, s *session, userText string, llm LLMCo
 		before := len(messages)
 		messages = drainInbox(s.inbox, messages)
 		if len(messages) > before {
+			if err := a.attachImages(ctx, sid, messages, before); err != nil {
+				return err
+			}
 			s.steer.Reset()
 		}
 		if historyChars(messages) > maxHistoryChars {
@@ -542,6 +548,9 @@ func (a *Agent) turn(ctx context.Context, s *session, userText string, llm LLMCo
 			}
 			a.mu.Unlock()
 			if len(steered) > 0 {
+				if err := a.attachImages(ctx, sid, steered, 0); err != nil {
+					return err
+				}
 				messages = append(messages, steered...)
 				s.steer.Reset()
 				continue

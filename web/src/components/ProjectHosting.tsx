@@ -1,0 +1,114 @@
+import { useEffect, useState } from 'react'
+import { IconArrowUpRight, IconCopy, IconRefresh } from '@douyinfe/semi-icons'
+import { Toast } from '@douyinfe/semi-ui-19'
+import { api, apiUrl, type Project } from '../api'
+import { useT } from '../i18n'
+
+type ReleaseField = { name: string; required: boolean }
+type Hosting = { directory?: string; script: boolean; variables?: ReleaseField[]; tools?: string[] }
+
+function editable(name: string) {
+  return /_(HOST|PORT|URL|DOMAIN|DIR)$/.test(name) && !/(SECRET|PASSWORD|KEY|TOKEN|CREDENTIAL)/.test(name)
+}
+
+// Only remember non-secret connection details when the owner requests it.
+function rememberable(name: string, value: string) {
+  if (!editable(name)) return false
+  if (name.endsWith('_PORT')) return /^\d{1,5}$/.test(value) && Number(value) > 0 && Number(value) < 65536
+  if (name.endsWith('_HOST')) return /^(?:[\w.-]+@)?[a-zA-Z0-9][\w.-]*$/.test(value)
+  return false
+}
+
+function ReleaseCommand({ info, project }: { info: Hosting; project: Project }) {
+  const t = useT()
+  const fields = info.variables ?? []
+  const storageKey = 'roundpen.release.' + project.userId + '.' + project.id
+  const [values, setValues] = useState<Record<string, string>>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(storageKey) ?? '{}')
+      return Object.fromEntries(fields.flatMap(({ name }) => typeof saved[name] === 'string' &&
+        rememberable(name, saved[name]) ? [[name, saved[name]]] : []))
+    } catch { return {} }
+  })
+  const saved = fields.flatMap(({ name }) => {
+    const value = values[name]?.trim()
+    return value && rememberable(name, value) ? [[name, value]] : []
+  })
+  const remember = () => {
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(Object.fromEntries(saved)))
+      Toast.success(t('projects.remembered'))
+    } catch { Toast.error(t('projects.storeFailed')) }
+  }
+  const missing = fields.some(f => f.required && editable(f.name) && !values[f.name]?.trim())
+  const args = fields.flatMap(f => {
+    const value = values[f.name]?.trim()
+    if (!editable(f.name) || !value || !/^[A-Z][A-Z_0-9]+$/.test(f.name)) return []
+    return [f.name + "='" + value.replaceAll("'", "'\\''") + "'"]
+  })
+  const command = [...args, 'bash ./deploy.sh'].join(' ')
+  return <div className="release-config">
+    <p>{t('projects.releaseHint')}</p>
+    {info.tools?.length && <p>{t('projects.releaseTools')} · <code>{info.tools.join(' · ')}</code></p>}
+    {fields.map(f => <label key={f.name}>
+      <code>{f.name}</code>
+      <span>{t(f.required ? 'projects.required' : 'projects.optional')}</span>
+      {editable(f.name) ? <input aria-label={f.name} autoComplete="off" spellCheck={false}
+        placeholder={t(f.required ? 'projects.releaseValue' : 'projects.scriptDefault')}
+        value={values[f.name] ?? ''} onChange={e => setValues({ ...values, [f.name]: e.target.value })} />
+        : <span>{t('projects.releaseManual')}</span>}
+    </label>)}
+    {!missing && <><pre>{command}</pre><CopyText text={command} label={t('projects.copyCommand')} /></>}
+    {fields.some(f => /_(HOST|PORT)$/.test(f.name) && editable(f.name)) &&
+      <button className="rp-link" type="button" onClick={remember}>
+        {t(saved.length ? 'projects.rememberHost' : 'projects.forgetHost')}
+      </button>}
+  </div>
+}
+
+function CopyText({ text, label }: { text: string; label: string }) {
+  const t = useT()
+  const [manual, setManual] = useState(false)
+  return <>
+    <button className="rp-link" type="button" onClick={async () => {
+      try {
+        await navigator.clipboard.writeText(text)
+        Toast.success(t('projects.copied'))
+      } catch { setManual(true) }
+    }}><IconCopy />{label}</button>
+    {manual && <input readOnly aria-label={label} value={text} onFocus={e => e.target.select()} />}
+  </>
+}
+
+export function ProjectHosting({ project }: { project: Project }) {
+  const t = useT()
+  const [version, refresh] = useState(0)
+  const [info, setInfo] = useState<Hosting | null>()
+  const path = '/v1/projects/' + encodeURIComponent(project.key)
+  const preview = apiUrl(path + '/preview')
+  useEffect(() => {
+    const controller = new AbortController()
+    api<Hosting>(path + '/hosting', { signal: controller.signal }).then(data => {
+      if (!controller.signal.aborted) setInfo(data)
+    }).catch(() => { if (!controller.signal.aborted) setInfo(null) })
+    return () => controller.abort()
+  }, [path, version])
+  return <section className="project-hosting" aria-label={t('projects.hosting')}>
+    <div className="project-actions">
+      {info?.directory ? <>
+        <a className="rp-link" href={preview} target="_blank" rel="noreferrer">
+          <IconArrowUpRight />{t('projects.preview')}
+        </a>
+        <CopyText text={new URL(preview, location.href).href} label={t('projects.copyPreview')} />
+        <span>{info.directory}/ · {t('projects.previewPrivate')}</span>
+      </> : <span>{info === undefined ? t('projects.inspectBuild') : info === null ? t('projects.noWorkspace') : t('projects.noBuild')}</span>}
+      <button className="rp-icon" type="button" aria-label={t('projects.recheck')} title={t('projects.recheck')}
+        onClick={() => refresh(n => n + 1)}><IconRefresh /></button>
+    </div>
+    <details>
+      <summary>{t('projects.hosting')}</summary>
+      <p>{t('projects.previewData')}</p>
+      {info?.script ? <ReleaseCommand info={info} project={project} /> : <p>{t('projects.noScript')}</p>}
+    </details>
+  </section>
+}

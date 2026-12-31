@@ -72,7 +72,7 @@ function finishTurn(prev: AgentMessage[], stopReason: string, status?: StoredRun
     return { ...m, meta: { ...m.meta, status } }
   })
   if (last.meta?.type === 'agent_message') {
-    rows[rows.length - 1] = { ...last, meta: { type: 'assistant', stopReason } }
+    rows[rows.length - 1] = { ...last, createdAt: nowIso(), meta: { type: 'assistant', stopReason } }
   } else {
     rows.push({
       id: 'end-' + last.id, sessionId: last.sessionId, role: 'event', content: '',

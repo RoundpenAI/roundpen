@@ -60,6 +60,7 @@ type GitCreds interface {
 
 // Handler serves /v1/projects.
 type Handler struct {
+	Workspace  func(context.Context, string) (string, error)
 	Summarize  func(context.Context, string, string) (string, error)
 	Store      *Store
 	Assistants Assistants
@@ -76,6 +77,9 @@ type Handler struct {
 
 // Mount registers project routes.
 func (h *Handler) Mount(mux *http.ServeMux) {
+	if h.Workspace != nil {
+		h.mountHosting(mux)
+	}
 	mux.HandleFunc("GET /v1/projects", h.list)
 	mux.HandleFunc("POST /v1/projects/{key}/run-session", h.runSession)
 	mux.HandleFunc("POST /v1/projects/{key}/merge", h.merge)

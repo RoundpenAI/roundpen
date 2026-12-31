@@ -290,6 +290,7 @@ test('OpenCode providers use workspace billing and leave Run accounts alone', as
     { id: 'as-seed', name: '助手', kind: 'system', status: 'active', networkTier: 'all' },
   ] } }))
   await page.goto('/a/as-seed/s/sess-seed')
+  await page.getByRole('button', { name: '更多设置' }).click()
   await page.getByRole('button', { name: 'OpenCode', exact: true }).click()
   await expect(page.getByRole('button', { name: /OpenCode Go · qwen4-max · 共享订阅/ })).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByRole('button', { name: /OpenCode · deepseek-v4-pro · 按量计费/ })).toBeVisible()

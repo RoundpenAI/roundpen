@@ -45,6 +45,7 @@ func (a *Agent) buildPromptMessages(ctx context.Context, userText string, isolat
 			system += ". Prefer DelegateProjectWork for this project (projectKey may be omitted)."
 		} else if a.deps.Profile == ProfileDefault {
 			system += ". Work directly in this project. Do not create issues or delegate unless explicitly requested."
+			system += " For a quick static preview, build with relative asset URLs and verify index.html in dist, build, out or public. Tell the user to open Quick preview on this project's page. No deploy variables or SSH are required. For a production release, check deploy.sh and point out missing prerequisites in release settings. Never ask for private keys in chat or report a preview as a deployment."
 		}
 	}
 	if ctx := strings.TrimSpace(a.deps.UserContext); !isolated && ctx != "" {

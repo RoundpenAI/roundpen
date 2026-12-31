@@ -125,12 +125,11 @@ function Session({ id }: { id: string }) {
   const followUpId = session?.providerId === 'sysadmin' && (!session.kind || session.kind === 'chat')
     && !run?.request.repository && !repository && original === openCode && (!openCode || configuredModel(openCode))
     ? run?.request.runId : undefined
-  const submit = (text: string, replace = false) => {
+  const submit = async (text: string, replace = false) => {
     if (followUpId && !replace) {
-      void live.followUp(followUpId, text).then(sent => {
-        if (sent) setDraft(value => value.trim() === text ? '' : value)
-      })
-      return
+      const sent = await live.followUp(followUpId, text)
+      if (sent) setDraft(value => value === draft ? '' : value)
+      return sent
     }
     const ongoing = !!openCode && !configuredModel(openCode) && continueChat && !replace
     live.submit(text, { repository: repository?.trim(), useRules: (!!repository && rulesRepo === repository && (!openCode || configuredModel(openCode))) || undefined, executor: replace ? undefined : openCode || undefined, continueChat: ongoing || undefined })
@@ -139,6 +138,7 @@ function Session({ id }: { id: string }) {
     trust('')
     setRepository(undefined)
     setParams({ run: String(nextNumber) }, { replace })
+    return true
   }
 
   const submitPending = useEffectEvent((text: string) => {

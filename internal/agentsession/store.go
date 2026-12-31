@@ -142,19 +142,23 @@ func IsCancelled(m *Message) bool {
 
 // ToolMeta is stored in agent_messages.meta for role=tool rows.
 type ToolMeta struct {
-	Changes any    `json:"changes,omitempty"`
-	Type    string `json:"type"`
-	ToolID  string `json:"toolId"`
-	Title   string `json:"title,omitempty"`
-	Status  string `json:"status,omitempty"`
-	Kind    string `json:"kind,omitempty"`
-	Input   any    `json:"input,omitempty"`
-	Output  any    `json:"output,omitempty"`
+	Progress string `json:"progress,omitempty"`
+	Changes  any    `json:"changes,omitempty"`
+	Type     string `json:"type"`
+	ToolID   string `json:"toolId"`
+	Title    string `json:"title,omitempty"`
+	Status   string `json:"status,omitempty"`
+	Kind     string `json:"kind,omitempty"`
+	Input    any    `json:"input,omitempty"`
+	Output   any    `json:"output,omitempty"`
 }
 
 // MergeToolMeta keeps existing tool fields when a live update omits them.
 func MergeToolMeta(prev, patch ToolMeta) ToolMeta {
 	out := prev
+	if patch.Progress != "" {
+		out.Progress = patch.Progress
+	}
 	if patch.Changes != nil {
 		out.Changes = patch.Changes
 	}

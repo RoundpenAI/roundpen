@@ -377,6 +377,13 @@ func main() {
 		},
 	}
 	(&project.Handler{
+		Workspace: func(ctx context.Context, owner string) (string, error) {
+			slot, err := envSvc.Store.Get(ctx, owner, userenv.SlotAgent)
+			if err != nil || slot == nil {
+				return "", fmt.Errorf("workspace unavailable")
+			}
+			return sbSvc.WorkspaceHostPath(ctx, slot.SandboxID)
+		},
 		Summarize:  promptSuggestSvc.LLM.Complete,
 		Store:      projectStore,
 		Assistants: assistantStore,

@@ -1,0 +1,197 @@
+package preview
+
+import (
+	"bytes"
+	"crypto/rand"
+	_ "embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"mime"
+	"net/http"
+	"os"
+	"path"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+)
+
+//go:embed worker.js
+var previewWorker string
+
+// Sites serves built assets without starting a project process. A capability
+// only reaches one output directory and its temporary, in-memory JSON store.
+type Sites struct {
+	mu   sync.Mutex
+	live map[string]*site
+}
+
+type site struct {
+	root    *os.Root
+	expires time.Time
+	mu      sync.Mutex
+	data    map[string][]byte
+}
+
+const siteLifetime = time.Hour
+
+func (s *Sites) Mount(mux *http.ServeMux) {
+	mux.HandleFunc("/p/site/{ticket}/", s.serve)
+}
+
+// Issue takes ownership of a successfully opened output directory. The
+// directory descriptor pins that build root even if a symlink is swapped.
+func (s *Sites) Issue(root *os.Root) (string, error) {
+	var nonce [16]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return "", err
+	}
+	token := hex.EncodeToString(nonce[:])
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.live == nil {
+		s.live = make(map[string]*site)
+	}
+	if len(s.live) >= 256 {
+		return "", errors.New("too many active previews")
+	}
+	s.live[token] = &site{root: root, expires: time.Now().Add(siteLifetime), data: make(map[string][]byte)}
+	time.AfterFunc(siteLifetime, func() { s.revoke(token) })
+	return token, nil
+}
+
+func (s *Sites) revoke(token string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if item := s.live[token]; item != nil {
+		delete(s.live, token)
+		item.root.Close()
+	}
+}
+
+func (s *Sites) serve(w http.ResponseWriter, r *http.Request) {
+	token := r.PathValue("ticket")
+	s.mu.Lock()
+	item := s.live[token]
+	s.mu.Unlock()
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	if item == nil || !time.Now().Before(item.expires) {
+		http.Error(w, "Preview expired. Open the preview again from the project.", http.StatusNotFound)
+		return
+	}
+	// Do not grant same-origin privileges to user HTML on the console host.
+	// A sandboxed module loader sends Origin: null and no console cookies.
+	w.Header().Set("Content-Security-Policy", "sandbox allow-scripts; default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+	w.Header().Set("Access-Control-Allow-Origin", "null")
+	prefix := "/p/site/" + token + "/"
+	name := strings.TrimPrefix(r.URL.Path, prefix)
+	if key, ok := strings.CutPrefix(name, "_data/"); ok {
+		item.json(w, r, key)
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	if name == "" || strings.HasSuffix(name, "/") {
+		name += "index.html"
+	}
+	if !allowedAsset(name) {
+		http.NotFound(w, r)
+		return
+	}
+	info, err := item.root.Stat(name)
+	if err != nil || !info.Mode().IsRegular() {
+		http.NotFound(w, r)
+		return
+	}
+	f, err := item.root.Open(name)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer f.Close()
+	w.Header().Set("Content-Type", mime.TypeByExtension(path.Ext(name)))
+	if strings.EqualFold(path.Ext(name), ".html") {
+		if info.Size() > 2<<20 {
+			w.WriteHeader(http.StatusRequestEntityTooLarge)
+			return
+		}
+		body, err := io.ReadAll(io.LimitReader(f, 2<<20))
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		head := regexp.MustCompile(`(?i)<head(?:\s[^>]*)?>`).FindIndex(body)
+		at := 0
+		if head != nil {
+			at = head[1]
+		}
+		w.Write(body[:at])
+		io.WriteString(w, "<script>"+previewWorker+"</script>")
+		w.Write(bytes.ReplaceAll(body[at:], []byte(`="/assets/`), []byte(`="./assets/`)))
+		return
+	}
+	http.ServeContent(w, r, name, info.ModTime(), f)
+}
+
+func allowedAsset(name string) bool {
+	if !fs.ValidPath(name) || strings.ContainsAny(name, "\\:") || strings.HasPrefix(name, ".") || strings.Contains(name, "/.") {
+		return false
+	}
+	switch strings.ToLower(path.Ext(name)) {
+	case ".html", ".css", ".js", ".mjs", ".wasm", ".json", ".webmanifest", ".png", ".jpg", ".jpeg", ".webp", ".avif", ".gif", ".svg", ".ico", ".woff", ".woff2", ".ttf", ".otf", ".mp3", ".wav", ".mp4", ".webm":
+		return true
+	}
+	return false
+}
+
+var dataKey = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
+
+func (s *site) json(w http.ResponseWriter, r *http.Request, key string) {
+	if !dataKey.MatchString(key) {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	switch r.Method {
+	case http.MethodOptions:
+		w.Header().Set("Access-Control-Allow-Methods", "GET, PUT, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+		w.WriteHeader(http.StatusNoContent)
+	case http.MethodGet:
+		s.mu.Lock()
+		data := s.data[key]
+		s.mu.Unlock()
+		if data == nil {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Write(data)
+	case http.MethodPut:
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 8<<10))
+		if err != nil {
+			w.WriteHeader(http.StatusRequestEntityTooLarge)
+			return
+		}
+		if !json.Valid(body) {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if len(s.data) >= 32 && s.data[key] == nil {
+			w.WriteHeader(http.StatusInsufficientStorage)
+			return
+		}
+		s.data[key] = body
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	}
+}

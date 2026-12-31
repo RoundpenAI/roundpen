@@ -1,0 +1,146 @@
+package project
+
+import (
+	"io"
+	"io/fs"
+	"net/http"
+	"os"
+	"regexp"
+	"strings"
+
+	"github.com/RoundpenAI/roundpen/internal/api/auth"
+	"github.com/RoundpenAI/roundpen/internal/httpx"
+	"github.com/RoundpenAI/roundpen/internal/preview"
+)
+
+type releaseField struct {
+	Name     string `json:"name"`
+	Required bool   `json:"required"`
+}
+
+type hostingInfo struct {
+	Directory string         `json:"directory,omitempty"`
+	Script    bool           `json:"script"`
+	Variables []releaseField `json:"variables,omitempty"`
+	Tools     []string       `json:"tools,omitempty"`
+}
+
+var shellInput = regexp.MustCompile(`\$\{([A-Z][A-Z0-9_]{0,79}):([?-])`)
+
+// Read names and required/optional markers only. Never source the script or
+// send literal defaults, which can include passwords, to the browser.
+func releaseInputs(body string) hostingInfo {
+	info := hostingInfo{Script: true}
+	seen := map[string]int{}
+	for _, line := range strings.Split(body, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue
+		}
+		for _, m := range shellInput.FindAllStringSubmatch(line, -1) {
+			if i, ok := seen[m[1]]; ok {
+				info.Variables[i].Required = info.Variables[i].Required || m[2] == "?"
+			} else if len(seen) < 32 {
+				seen[m[1]] = len(info.Variables)
+				info.Variables = append(info.Variables, releaseField{Name: m[1], Required: m[2] == "?"})
+			}
+		}
+	}
+	for _, name := range []string{"ssh", "rsync", "curl", "pnpm", "npm", "docker"} {
+		if regexp.MustCompile(`\b` + name + `\b`).MatchString(body) {
+			info.Tools = append(info.Tools, name)
+		}
+	}
+	return info
+}
+
+func inspectHosting(repo *os.Root) (hostingInfo, *os.Root) {
+	var info hostingInfo
+	if st, err := repo.Lstat("deploy.sh"); err == nil && st.Mode().IsRegular() {
+		if f, err := repo.Open("deploy.sh"); err == nil {
+			body, err := io.ReadAll(io.LimitReader(f, 64<<10))
+			f.Close()
+			if err == nil {
+				info = releaseInputs(string(body))
+			}
+		}
+	}
+	for _, dir := range []string{"dist", "build", "out", "public"} {
+		st, err := repo.Lstat(dir)
+		if err != nil || !st.IsDir() {
+			continue
+		}
+		root, err := repo.OpenRoot(dir)
+		if err != nil {
+			continue
+		}
+		index, err := root.Lstat("index.html")
+		if err == nil && index.Mode().IsRegular() && index.Size() > 0 {
+			info.Directory = dir
+			return info, root
+		}
+		root.Close()
+	}
+	return info, nil
+}
+
+func (h *Handler) mountHosting(mux *http.ServeMux) {
+	sites := &preview.Sites{}
+	sites.Mount(mux)
+	load := func(w http.ResponseWriter, r *http.Request, launch bool) {
+		user := auth.GetUser(r.Context())
+		if user == nil {
+			httpx.WriteErr(w, 401, "unauthorized")
+			return
+		}
+		p, err := h.Store.Get(r.Context(), user.Username, r.PathValue("key"))
+		if err != nil {
+			writeStoreErr(w, err)
+			return
+		}
+		if !fs.ValidPath(p.RepoPath) || strings.Contains(p.RepoPath, "\\") {
+			httpx.WriteErr(w, 400, "invalid project directory")
+			return
+		}
+		base, err := h.Workspace(r.Context(), user.Username)
+		if err != nil {
+			httpx.WriteErr(w, 404, "workspace unavailable")
+			return
+		}
+		ws, err := os.OpenRoot(base)
+		if err != nil {
+			httpx.WriteErr(w, 404, "workspace unavailable")
+			return
+		}
+		defer ws.Close()
+		repo, err := ws.OpenRoot(p.RepoPath)
+		if err != nil {
+			httpx.WriteErr(w, 404, "project directory unavailable")
+			return
+		}
+		defer repo.Close()
+		info, root := inspectHosting(repo)
+		w.Header().Set("Cache-Control", "no-store")
+		if !launch {
+			if root != nil {
+				root.Close()
+			}
+			httpx.WriteJSON(w, 200, info)
+			return
+		}
+		if root == nil {
+			httpx.WriteErr(w, 404, "build a site with index.html in dist, build, out or public")
+			return
+		}
+		token, err := sites.Issue(root)
+		if err != nil {
+			root.Close()
+			httpx.WriteErr(w, 503, "preview unavailable")
+			return
+		}
+		// Keep the external console prefix behind the fnOS gateway.
+		w.Header().Set("Location", "../../../p/site/"+token+"/")
+		w.WriteHeader(http.StatusFound)
+	}
+	mux.HandleFunc("GET /v1/projects/{key}/hosting", func(w http.ResponseWriter, r *http.Request) { load(w, r, false) })
+	mux.HandleFunc("GET /v1/projects/{key}/preview", func(w http.ResponseWriter, r *http.Request) { load(w, r, true) })
+}

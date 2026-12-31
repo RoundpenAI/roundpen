@@ -290,8 +290,7 @@ func (r *runner) direct(expected, text string, queue bool) bool {
 		r.mu.Unlock()
 		return false
 	}
-	msg, err := r.handler.Store.AddRunMessage(r.ctx, r.session.ID, expected, agentsession.RoleUser, text, map[string]string{"type": "steer", "executor": r.runExecutor})
-	r.answerStart = r.reply.Len()
+	msg, err := r.handler.Store.AddRunMessage(r.ctx, r.session.ID, expected, agentsession.RoleUser, text, map[string]string{"type": "steer", "executor": r.runExecutor, "progress": r.takeProgressLocked()})
 	r.mu.Unlock()
 	if err != nil {
 		r.broadcast(streamOut{Type: "error", Message: "补充已送达，未能保存到历史记录", RunID: expected})

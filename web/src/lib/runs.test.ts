@@ -191,3 +191,22 @@ test('only identical reruns recover failed commands, edits mark earlier checks s
   assert.equal(run.commands[1].stale, true)
   assert.equal(run.failures, 0)
 })
+
+test('ordered public work is identical live and after reload, grouped within each turn', () => {
+  const command = (id: string, progress?: string) => ({ ...row('tool', { title: 'Bash', status: 'completed', progress, input: { command: id } }), id })
+  const prompt = { ...row('user'), runId: 'r' }
+  const intro = '先检查 🔍'
+  const again = '再验证'
+  const message = (s: string) => row('assistant', { type: 'agent_message' }, s)
+  const live = collectRuns([prompt, message(intro), command('one'), command('two'),
+    row('assistant', { type: 'reasoning' }, 'hidden'), message(again), command('three'), row('assistant', {}, '完成')])[0]
+  const [history] = collectRuns([prompt, command('one', intro), command('two'), command('three', again),
+    row('assistant', { answerStart: Array.from(intro + again).length }, intro + again + '完成'),
+    { ...row('user', { type: 'follow_up' }), runId: 'r' }, command('four')])
+  assert.equal(history.followUps[0].priorReply, live.reply)
+  assert.deepEqual(history.followUps[0].priorWork, live.work)
+  assert.deepEqual(live.work.entries.map(e => e.type === 'commands' ? e.commands.map(c => c.command) :
+    e.type === 'progress' ? e.text : e.type), [intro, ['one','two'], again, ['three']])
+  assert.equal(history.work.entries.length, 1)
+  assert.equal(history.work.entries[0].type, 'commands')
+})

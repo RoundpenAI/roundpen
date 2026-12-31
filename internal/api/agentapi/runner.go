@@ -296,6 +296,14 @@ func (r *runner) flushBefore(typ string) {
 	}
 }
 
+// Attach only public assistant text to the next action. The complete reply
+// stays intact for history replay. Call with r.mu held.
+func (r *runner) takeProgressLocked() string {
+	text := strings.TrimSpace(r.reply.String()[r.answerStart:])
+	r.answerStart = r.reply.Len()
+	return text
+}
+
 // onEvent is wired to the ACP bridge exactly once per runtime.
 func (r *runner) onEvent(ev acpclient.Event) {
 	r.broadcast(streamOut{Type: "event", Event: ev})
@@ -320,9 +328,10 @@ func (r *runner) onEvent(ev acpclient.Event) {
 		r.mu.Unlock()
 	case "tool_call", "tool_call_update":
 		// Late updates to a running tool must not split an answer in progress.
+		var progress string
 		if ev.Type == "tool_call" {
 			r.mu.Lock()
-			r.answerStart = r.reply.Len()
+			progress = r.takeProgressLocked()
 			r.mu.Unlock()
 		}
 		var changes any
@@ -330,14 +339,15 @@ func (r *runner) onEvent(ev acpclient.Event) {
 			changes = ev.Changes
 		}
 		_, _ = r.handler.Store.UpsertRunTool(r.ctx, r.session.ID, r.activeRunID(), agentsession.ToolMeta{
-			Changes: changes,
-			Type:    "tool_call",
-			ToolID:  ev.ToolID,
-			Title:   ev.Title,
-			Status:  ev.Status,
-			Kind:    ev.Kind,
-			Input:   ev.Input,
-			Output:  ev.Output,
+			Progress: progress,
+			Changes:  changes,
+			Type:     "tool_call",
+			ToolID:   ev.ToolID,
+			Title:    ev.Title,
+			Status:   ev.Status,
+			Kind:     ev.Kind,
+			Input:    ev.Input,
+			Output:   ev.Output,
 		})
 	case "repo_rules", "executor_model":
 		r.persist(agentsession.RoleEvent, ev.Text, map[string]string{"type": ev.Type})
@@ -620,7 +630,10 @@ func (r *runner) executeTurn(ctx context.Context, text string, job *manager.Open
 		// agent so the next turn does not collide with leftover work.
 		r.cancelTurn()
 		msg := turnErrorMessage(err)
-		r.persist(agentsession.RoleEvent, msg, map[string]string{"type": "error"})
+		r.mu.Lock()
+		progress := r.takeProgressLocked()
+		r.mu.Unlock()
+		r.persist(agentsession.RoleEvent, msg, map[string]string{"type": "error", "progress": progress})
 		status := "failed"
 		if isDeadlineExceeded(err) || errors.Is(err, context.Canceled) {
 			status = "interrupted"

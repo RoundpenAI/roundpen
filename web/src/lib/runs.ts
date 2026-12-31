@@ -36,19 +36,41 @@ export type RunCommand = {
   output: string
 }
 
+type ToolStep = { message: AgentMessage; kind: ToolBucket; failed: boolean }
+
+export type WorkEntry =
+  | { type: 'progress'; text: string; legacy?: boolean }
+  | { type: 'steer'; text: string }
+  | { type: 'commands'; first: number; commands: RunCommand[] }
+  | { type: 'file'; path: string; edit: FileOperation }
+  | { type: 'tool'; tool: ToolStep }
+  | { type: 'decision'; message: AgentMessage }
+
+export type RunWork = {
+  started: string
+  ended?: string
+  entries: WorkEntry[]
+  failures: number
+}
+
+function newWork(request: AgentMessage): RunWork {
+  return { started: request.createdAt, entries: [], failures: 0 }
+}
+
 export type Run = {
   plan: { content: string; status: string }[]
   steers: string[]
   rules?: string
   number: number
   request: AgentMessage
-  followUps: { request: AgentMessage; priorReply?: string; priorError?: string }[]
+  work: RunWork
+  followUps: { request: AgentMessage; priorReply?: string; priorError?: string; priorWork: RunWork }[]
   issue?: { reason: ReviewReason; target?: string; step?: string }
   priorFailures: number
   state: RunState
   files: Map<string, FileOperation[]>
   commands: RunCommand[]
-  otherTools: { message: AgentMessage; kind: ToolBucket; failed: boolean }[]
+  otherTools: ToolStep[]
   decisions: AgentMessage[]
   updates: string[]
   model?: string
@@ -144,7 +166,10 @@ function addTool(run: Run, message: AgentMessage, recovered: boolean) {
   const failed = toolFailed(call)
   const pending = ['pending', 'in_progress', 'running'].includes(call.status)
   if (pending) run.pending = kind
-  if (failed && !recovered) run.failures++
+  if (failed && !recovered) {
+    run.failures++
+    run.work.failures++
+  }
   const input = record(call.input)
   const out = record(call.output)
   if (call.title === 'UpdatePlan' && call.status === 'completed' && Array.isArray(input.steps)) {
@@ -161,7 +186,7 @@ function addTool(run: Run, message: AgentMessage, recovered: boolean) {
     }
   }
   if (kind === 'command') {
-    run.commands.push({
+    const command: RunCommand = {
       id, started: message.createdAt, recovered,
       job: input.run_in_background ? text(out.id) : undefined,
       command: text(input.command) ?? text(input.cmd) ?? call.title,
@@ -170,7 +195,11 @@ function addTool(run: Run, message: AgentMessage, recovered: boolean) {
       pending: pending || out.status === 'running',
       failed,
       output: [text(out.stdout), text(out.stderr)].filter(Boolean).join('\n') || text(call.output) || '',
-    })
+    }
+    run.commands.push(command)
+    const last = run.work.entries.at(-1)
+    if (last?.type === 'commands') last.commands.push(command)
+    else run.work.entries.push({ type: 'commands', first: run.commands.length, commands: [command] })
     return (failed && !recovered) || pending
   }
   const changes = meta?.changes?.filter(c => c.after != null).map(c => ({
@@ -178,20 +207,29 @@ function addTool(run: Run, message: AgentMessage, recovered: boolean) {
   }))
   const edits = changes?.length ? changes : editSnippets(input)
   if ((kind !== 'edit' && !changes?.length) || call.status !== 'completed' || failed || !edits.length) {
-    run.otherTools.push({ message, kind, failed })
+    const tool = { message, kind, failed }
+    run.otherTools.push(tool)
+    run.work.entries.push({ type: 'tool', tool })
     return failed || pending
   }
   for (const cmd of run.commands) cmd.stale = true
   edits.forEach(({ path, ...change }, i) => {
     const rows = run.files.get(path) ?? []
-    rows.push({ id: id + '-' + i, ...change })
+    const edit = { id: id + '-' + i, ...change }
+    rows.push(edit)
+    run.work.entries.push({ type: 'file', path, edit })
     run.files.set(path, rows)
   })
 }
 
-function moveReplyToUpdates(run: Run) {
-  if (run.reply) run.updates.push(run.reply)
+function recordProgress(run: Run, message: AgentMessage) {
+  const progress = message.meta?.progress?.trim() || run.reply?.trim()
+  if (progress) {
+    run.updates.push(progress)
+    run.work.entries.push({ type: 'progress', text: progress })
+  }
   run.reply = undefined
+  run.work.ended = message.createdAt
 }
 
 /** Project only public assistant text into the answer. Never fall back to rendering
@@ -215,7 +253,8 @@ export function collectRuns(messages: AgentMessage[], live?: 'queued' | 'running
     const { role, meta, content } = message
     if (role === 'user' && meta?.type === 'steer') {
       if (run && run.request.runId === message.runId) {
-        moveReplyToUpdates(run)
+        recordProgress(run, message)
+        run.work.entries.push({ type: 'steer', text: content })
         run.steers.push(content)
       }
       continue
@@ -228,7 +267,9 @@ export function collectRuns(messages: AgentMessage[], live?: 'queued' | 'running
         ? runs.findIndex(item => item.request.runId === message.runId) : -1
       if (index >= 0) {
         run = runs.splice(index, 1)[0]
-        run.followUps.push({ request: message, priorReply: run.reply, priorError: run.error })
+        run.followUps.push({ request: message, priorReply: run.reply, priorError: run.error, priorWork: run.work })
+        run.work = newWork(message)
+        run.plan = []
         run.request = { ...run.request, runStatus: message.runStatus }
         decisionStart = run.decisions.length
         run.priorFailures = run.failures
@@ -242,7 +283,7 @@ export function collectRuns(messages: AgentMessage[], live?: 'queued' | 'running
       const number = message.runNumber ?? highest + 1
       highest = Math.max(highest, number)
       run = {
-        number, request: message, state: 'unknown', followUps: [], priorFailures: 0,
+        number, request: message, state: 'unknown', work: newWork(message), followUps: [], priorFailures: 0,
         plan: [], steers: [], files: new Map(), commands: [], otherTools: [], decisions: [], updates: [], failures: 0,
       }
       runs.push(run)
@@ -256,18 +297,22 @@ export function collectRuns(messages: AgentMessage[], live?: 'queued' | 'running
       continue
     }
     if (role === 'tool' || meta?.type === 'tool_call') {
-      moveReplyToUpdates(run)
+      recordProgress(run, message)
       if (addTool(run, message, recovered.has(message))) step = message
       continue
     }
     if (meta?.type === 'error') {
-      moveReplyToUpdates(run)
+      recordProgress(run, message)
       run.error = content
       run.state = 'failed'
       continue
     }
     if (role === 'permission' || meta?.type === 'permission') {
-      if (meta?.outcome !== 'requested' && meta?.outcome !== 'auto') run.decisions.push(message)
+      if (meta?.outcome !== 'requested' && meta?.outcome !== 'auto') {
+        run.decisions.push(message)
+        run.work.entries.push({ type: 'decision', message })
+        run.work.ended = message.createdAt
+      }
       continue
     }
     if (meta?.type !== 'end') {
@@ -279,7 +324,12 @@ export function collectRuns(messages: AgentMessage[], live?: 'queued' | 'running
       if (meta?.answerStart && meta.answerStart > 0) {
         const chars = Array.from(content)
         if (meta.answerStart <= chars.length) {
-          run.updates.push(chars.slice(0, meta.answerStart).join('').trim())
+          // Older histories have just one combined prefix and no action boundaries.
+          if (!run.work.entries.some(e => e.type === 'progress')) {
+            const prefix = chars.slice(0, meta.answerStart).join('').trim()
+            run.updates.push(prefix)
+            run.work.entries.unshift({ type: 'progress', text: prefix, legacy: true })
+          }
           answer = chars.slice(meta.answerStart).join('')
         }
       }
@@ -288,6 +338,7 @@ export function collectRuns(messages: AgentMessage[], live?: 'queued' | 'running
       }
       if (meta?.type === 'agent_message' && !meta.stopReason) continue
     }
+    run.work.ended = message.createdAt
     if (meta?.stopReason === 'cancelled') {
       run.state = 'cancelled'
     } else {

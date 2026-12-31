@@ -49,6 +49,10 @@ for (const width of [1280, 390]) {
       if (r.request().method() === 'PATCH') Object.assign(project, r.request().postDataJSON())
       return r.fulfill({ json: { project } })
     })
+    await page.route('**/v1/projects/PRJ-1/hosting', r => r.fulfill({ json: {
+      directory: 'dist', script: true, tools: ['ssh', 'rsync'],
+      variables: [{ name: 'APP_DEPLOY_HOST', required: true }, { name: 'APP_DEPLOY_PORT', required: false }],
+    } }))
     await page.route('**/v1/projects/PRJ-1/recap?*', (r) =>
       r.fulfill({ json: { summary: '去重已修复，等待验证。', notes: [] } }),
     )
@@ -84,6 +88,16 @@ for (const width of [1280, 390]) {
     })
     await page.goto('/projects/PRJ-1')
     await expect(page.getByText('去重已修复，等待验证。')).toBeVisible()
+    await expect(page.getByRole('link', {name: '快速预览'})).toHaveAttribute('href', '/v1/projects/PRJ-1/preview')
+    await page.getByText('预览说明与发布配置', {exact: true}).click()
+    await expect(page.getByText('复制发布命令')).toHaveCount(0)
+    await page.getByLabel('APP_DEPLOY_HOST').fill('user@host')
+    await expect(page.getByText('复制发布命令')).toBeVisible()
+    await expect(page.locator('.release-config pre')).toHaveText("APP_DEPLOY_HOST='user@host' bash ./deploy.sh")
+    await page.getByRole('button', { name: '在本机记住主机和端口' }).click()
+    await page.reload()
+    await page.getByText('预览说明与发布配置', {exact: true}).click()
+    await expect(page.getByLabel('APP_DEPLOY_HOST')).toHaveValue('user@host')
     await page.getByRole('button', { name: /☆ 固定/ }).click()
     await expect(page.getByRole('button', { name: /取消固定/ })).toBeVisible()
     await expect(page.locator('.project-runs')).toHaveJSProperty(
@@ -91,7 +105,11 @@ for (const width of [1280, 390]) {
       await page.locator('.project-runs').evaluate((el) => el.clientWidth),
     )
     await page.getByRole('button', { name: '继续工作' }).click()
-    await expect(page.locator('.project-context')).toContainText(project.repoPath)
+    await expect(page.locator('.run-path')).toHaveText(project.name)
+    await expect(page.locator('.run-path')).toHaveAttribute('title', project.repoPath)
+    await expect(page.locator('.project-context')).toBeHidden()
+    expect(await page.locator('.run-composer-actions').evaluate(bar =>
+      bar.scrollWidth <= bar.clientWidth && bar.clientHeight < 42)).toBe(true)
     await expect(page.locator('.run-connection.open')).toBeAttached()
     await page.getByLabel('任务描述').fill('验证改名后再导入')
     await page.getByRole('button', { name: '开始 Run' }).click()

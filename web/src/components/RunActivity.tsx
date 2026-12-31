@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import {
-  IconChevronRight, IconDownload, IconFile, IconList, IconShield, IconTerminal,
+  IconChevronRight, IconDownload, IconFile, IconShield, IconTerminal,
 } from '@douyinfe/semi-icons'
 import { meWorkspace, type AgentMessage } from '../api'
 import { useT } from '../i18n'
 import { localizePermissionTitle } from '../lib/localizePermission'
 import { workspacePreviewHref } from '../lib/changeSet'
-import { activityCounts, approvalLabels, type Run } from '../lib/runs'
+import { approvalLabels, type Run, type RunWork, type WorkEntry } from '../lib/runs'
+import { SentImages } from './RunImages'
+import { splitImagePrompt } from '../lib/runDrafts'
 import { downloadWorkspacePaths } from '../lib/workspaceDownload'
 
 // Keep large outputs out of the document until the individual step is opened.
@@ -45,101 +47,144 @@ function Decision({ message, issue, hint }: { message: AgentMessage; issue: bool
   </p>
 }
 
-export function RunActivity({ run, active, reviewApproval, focusIssue }: { focusIssue: number; run: Run; active: boolean; reviewApproval?: () => void }) {
+function WorkTime({ start, end, active }: { start: string; end?: string; active: boolean }) {
   const t = useT()
-  const [open, setOpen] = useState(false)
-  const report = useRef<HTMLDetailsElement>(null)
-  const target = run.issue?.target
-  const matched = useRef(0)
-  const hint = run.issue?.reason === 'questionCancelled' ? t('run.questionHint')
-    : run.issue?.reason === 'approvalCancelled' || run.issue?.reason === 'approvalRejected' ? t('run.deniedHint') : undefined
+  const [now, setNow] = useState(Date.now)
   useEffect(() => {
-    if (!focusIssue || focusIssue === matched.current || !target || !report.current) return
-    // Both levels mount their contents lazily. The outer toggle first
-    // renders the log, then the matched step can be opened and focused.
-    report.current.open = true
+    if (!active) return
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [active])
+  const at = new Date(active ? now : end || start)
+  const seconds = Math.max(0, Math.floor((at.getTime() - Date.parse(start)) / 1000))
+  if (!Number.isFinite(seconds)) return <span>{t('run.updates')}</span>
+  const duration = [seconds >= 3600 && Math.floor(seconds / 3600) + 'h',
+    seconds >= 60 && Math.floor(seconds / 60) % 60 + 'm', seconds % 60 + 's'].filter(Boolean).join(' ')
+  const clock = [at.getHours(), at.getMinutes()].map(n => String(n).padStart(2, '0')).join(':')
+  return <>
+    <span>{t(active ? 'run.workingFor' : 'run.workedFor', { duration })}</span>
+    {!active && <time dateTime={at.toISOString()} title={at.toLocaleString()}>{clock}</time>}
+  </>
+}
+
+type EntryProps = { entry: WorkEntry; active: boolean; issue?: Run['issue']; hint?: string }
+
+function WorkItem({ entry, active, issue, hint }: EntryProps) {
+  const t = useT()
+  switch (entry.type) {
+    case 'progress':
+      return <p className="work-note">{entry.legacy && <small>{t('run.updates')}</small>}{entry.text}</p>
+    case 'steer': {
+      const { text, paths } = splitImagePrompt(entry.text)
+      return <><p className="work-note work-steer">{t('coding.steered')} · {text}</p><SentImages paths={paths} /></>
+    }
+    case 'decision':
+      return <Decision message={entry.message} issue={entry.message.id === issue?.target} hint={hint} />
+    case 'file': {
+      const { path, edit } = entry
+      return <div className="run-file">
+        <Step label={<><IconFile /><code>{path}</code></>}>
+          {edit.replaceAll && <small>{t('run.all')}</small>}
+          {edit.before != null && <pre aria-label={t('run.old')} className="before">{edit.before}</pre>}
+          {edit.after != null && <pre aria-label={t('run.new')} className="after">{edit.after}</pre>}
+          {edit.content != null && <pre aria-label={t('run.write')}>{edit.content}</pre>}
+          <Link className="rp-link" to={workspacePreviewHref(path)}>{t('chat.changeset.openTitle')}</Link>
+        </Step>
+        <a className="rp-icon" href={meWorkspace.downloadUrl(path)} download
+          title={t('run.download')} aria-label={t('run.download') + ' ' + path}><IconDownload /></a>
+      </div>
+    }
+    case 'tool': {
+      const { message, kind, failed } = entry.tool
+      return <Step issue={message.id === issue?.target} label={<>
+        <span>{t(`run.tool.${kind}`)}</span>
+        {message.meta?.title && <span className="rp-truncate">{message.meta.title.split(' · ')[0]}</span>}
+        {failed && <span className="exit-fail">{t('run.failed')}</span>}
+        {message.meta?.status === 'cancelled' && <span>{t('run.cancelled')}</span>}
+      </>}>
+        <ToolDetails message={message} hint={message.id === issue?.step ? hint : undefined} />
+      </Step>
+    }
+    case 'commands': {
+      const { commands, first } = entry
+      const running = active && commands.some(cmd => cmd.pending)
+      const failed = commands.filter(cmd => cmd.failed && !cmd.recovered).length
+      const steps = commands.map((cmd, i) => (
+        <Step key={cmd.id} issue={cmd.id === issue?.target} label={<>
+          <IconTerminal /><span>{t('run.commandStep', { n: first + i })}</span>
+          <span className={cmd.recovered || cmd.stale && !cmd.failed ? '' : cmd.failed ? 'exit-fail' : cmd.exitCode === 0 ? 'exit-ok' : ''}>
+            {cmd.exitCode != null ? `exit ${cmd.exitCode}` : cmd.failed ? t('run.failed') :
+              cmd.pending && active ? t('run.running') : t('run.unknown')}
+          </span>
+          {cmd.recovered ? <span>{t('coding.recovered')}</span> :
+            cmd.stale && cmd.exitCode === 0 && <span>{t('coding.stale')}</span>}
+        </>}>
+          {cmd.workdir && <code>{cmd.workdir}</code>}
+          <pre aria-label={t('run.input')}>{cmd.command}</pre>
+          <pre aria-label={t('run.output')}>{(cmd.id === issue?.step && cmd.output === 'Permission rejected by user.' && hint) || cmd.output || t('run.noOutput')}</pre>
+        </Step>
+      ))
+      if (commands.length === 1) return steps
+      return <details className="work-batch">
+        <summary><IconChevronRight /><IconTerminal />
+          <span>{t(running ? 'run.runningCommands' : 'run.ranCommands', { n: commands.length })}</span>
+          {failed > 0 && <span className="exit-fail">{t('run.toolFailures', { n: failed })}</span>}
+        </summary>
+        <div>{steps}</div>
+      </details>
+    }
+  }
+}
+
+type Props = {
+  focusIssue: number
+  run: Run
+  work: RunWork
+  active: boolean
+  finishedAt?: string
+  reviewApproval?: () => void
+}
+
+export function RunActivity({ run, work, active, finishedAt, reviewApproval, focusIssue }: Props) {
+  const t = useT()
+  const [choice, setChoice] = useState<{ open: boolean; focus: number }>()
+  const report = useRef<HTMLDetailsElement>(null)
+  const issue = work === run.work ? run.issue : undefined
+  const matched = useRef(0)
+  const hint = issue?.reason === 'questionCancelled' ? t('run.questionHint')
+    : issue?.reason === 'approvalCancelled' || issue?.reason === 'approvalRejected' ? t('run.deniedHint') : undefined
+  const open = focusIssue > (choice?.focus ?? 0) && issue?.target ? true : choice?.open ?? active
+  useEffect(() => {
+    if (!focusIssue || focusIssue === matched.current || !issue?.target || !report.current) return
     const entry = report.current.querySelector<HTMLElement>('[data-issue]')
     if (!entry) return
     matched.current = focusIssue
-    if (entry instanceof HTMLDetailsElement) entry.open = true
+    for (let parent: HTMLElement | null = entry; parent && parent !== report.current; parent = parent.parentElement) {
+      if (parent instanceof HTMLDetailsElement) parent.open = true
+    }
     const anchor = entry.querySelector('summary') ?? entry
     anchor.focus({ preventScroll: true })
     anchor.scrollIntoView({ block: 'center' })
-  }, [focusIssue, target, open])
-  const counts = activityCounts(run, t)
-  const pending = run.state === 'approval' && reviewApproval
-  if (!pending && !counts && !run.decisions.length && !run.updates.length) return null
-  return <details ref={report} className="run-report" onToggle={e => setOpen(e.currentTarget.open)}>
-    <summary className="run-report-bar">
-      <IconList /><span>{t('run.log')}</span>
-      {counts && <span className="run-tally">{counts}</span>}
-      {run.failures > 0 && <span className="exit-fail">{t('run.toolFailures', { n: run.failures })}</span>}
+  }, [focusIssue, issue?.target, open])
+  const pending = active && run.state === 'approval' && reviewApproval
+  if (!pending && !work.entries.length) return null
+  const files = open ? [...new Set(work.entries.flatMap(e => e.type === 'file' ? [e.path] : []))] : []
+  return <details ref={report} className="run-work" open={open}>
+    <summary className="run-work-bar" onClick={e => { e.preventDefault(); setChoice({ open: !open, focus: focusIssue }) }}>
       <IconChevronRight />
+      <WorkTime active={active} start={work.started} end={finishedAt || work.ended} />
+      {work.failures > 0 && <span className="exit-fail">{t('run.toolFailures', { n: work.failures })}</span>}
     </summary>
-    {open && <div className="run-evidence">
-      {run.files.size > 0 && <>
-        <h3>{t('run.edits')}<span>{run.files.size}</span>
-          {run.files.size > 1 && <button className="rp-link" onClick={() => downloadWorkspacePaths([...run.files.keys()])}>
-            <IconDownload />{t('chat.changeset.downloadAll')}
-          </button>}
-        </h3>
-        {Array.from(run.files, ([path, edits]) => (
-          <div className="run-file" key={path}>
-            <Step label={<><IconFile /><code>{path}</code></>}>
-              {edits.map(edit => (
-                <div key={edit.id}>
-                  {edit.replaceAll && <small>{t('run.all')}</small>}
-                  {edit.before != null && <pre aria-label={t('run.old')} className="before">{edit.before}</pre>}
-                  {edit.after != null && <pre aria-label={t('run.new')} className="after">{edit.after}</pre>}
-                  {edit.content != null && <pre aria-label={t('run.write')}>{edit.content}</pre>}
-                </div>
-              ))}
-              <Link className="rp-link" to={workspacePreviewHref(path)}>{t('chat.changeset.openTitle')}</Link>
-            </Step>
-            <a className="rp-icon" href={meWorkspace.downloadUrl(path)} download
-              title={t('run.download')} aria-label={t('run.download') + ' ' + path}><IconDownload /></a>
-          </div>
-        ))}
-        <small>{t(run.request.repository ? 'run.trackedEvidence' : 'run.evidence')}</small>
-      </>}
-      {run.commands.length > 0 && <>
-        <h3>{t('run.commands')}<span>{run.commands.length}</span></h3>
-        {run.commands.map((cmd, i) => (
-          <Step key={cmd.id} issue={cmd.id === target} label={<>
-            <IconTerminal /><span>{t('run.commandStep', { n: i + 1 })}</span>
-            <span className={cmd.failed ? 'exit-fail' : cmd.exitCode === 0 ? 'exit-ok' : undefined}>
-              {cmd.exitCode != null ? `exit ${cmd.exitCode}` : cmd.failed ? t('run.failed') :
-                cmd.pending && active ? t('run.running') : t('run.unknown')}
-            </span>
-          </>}>
-            {cmd.workdir && <code>{cmd.workdir}</code>}
-            <pre aria-label={t('run.input')}>{cmd.command}</pre>
-            <pre aria-label={t('run.output')}>{(cmd.id === run.issue?.step && cmd.output === 'Permission rejected by user.' && hint) || cmd.output || t('run.noOutput')}</pre>
-          </Step>
-        ))}
-      </>}
-      {run.otherTools.length > 0 && <>
-        <h3>{t('run.tools')}<span>{run.otherTools.length}</span></h3>
-        {run.otherTools.map(({ message, kind, failed }) => (
-          <Step key={message.id} issue={message.id === target} label={<>
-            <span>{t(`run.tool.${kind}`)}</span>
-            {failed && <span className="exit-fail">{t('run.failed')}</span>}
-            {message.meta?.status === 'cancelled' && <span>{t('run.cancelled')}</span>}
-          </>}>
-            <ToolDetails message={message} hint={message.id === run.issue?.step ? hint : undefined} />
-          </Step>
-        ))}
-      </>}
-      {(pending || run.decisions.length > 0) && <>
-        <h3>{t('run.decisions')}</h3>
-        {pending && <button type="button" className="rp-primary" aria-haspopup="dialog" onClick={pending}>
-          <IconShield aria-hidden="true" />{t('run.openApproval')}
+    {open && <div className="run-evidence work-tree">
+      {work.entries.map((entry, i) => <WorkItem key={i} entry={entry} active={active} issue={issue} hint={hint} />)}
+      {pending && <button type="button" className="rp-primary" aria-haspopup="dialog" onClick={pending}>
+        <IconShield aria-hidden="true" />{t('run.openApproval')}
+      </button>}
+      {files.length > 0 && <small>{t(run.request.repository ? 'run.trackedEvidence' : 'run.evidence')}
+        {files.length > 1 && <button className="rp-link" onClick={() => downloadWorkspacePaths(files)}>
+          <IconDownload />{t('chat.changeset.downloadAll')}
         </button>}
-        {run.decisions.map(m => <Decision key={m.id} message={m} issue={m.id === target} hint={hint} />)}
-      </>}
-      {run.updates.length > 0 && <Step label={t('run.updates')}>
-        {run.updates.map((text, i) => <p key={i}>{text}</p>)}
-      </Step>}
+      </small>}
     </div>}
   </details>
 }
