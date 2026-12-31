@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/RoundpenAI/roundpen/internal/llmgw"
 	"github.com/RoundpenAI/roundpen/internal/storage"
 )
 
@@ -217,5 +218,39 @@ UPDATE schema_migrations SET hash='old' WHERE id='embedded';`)
 		FROM agent_messages WHERE (SELECT consecutive_failures FROM routines WHERE id='r')=0`).Scan(&roles)
 	if err != nil || roles != "event/routine_result,user/,assistant/,event/routine_misrouted" {
 		t.Fatalf("%v %s", err, roles)
+	}
+}
+
+func TestMigrateGatewayUsageColumns(t *testing.T) {
+	ctx := t.Context()
+	db := scratchDB(t, testDSN(t), "relay")
+	if err := db.MigrateEmbedded(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, err := db.SQL.ExecContext(ctx, `
+ALTER TABLE llmgw_transactions DROP COLUMN user_id, DROP COLUMN prompt_tokens,
+    DROP COLUMN completion_tokens, DROP COLUMN total_tokens;
+INSERT INTO llmgw_transactions(request_id,provider,method,path,status_code,created_at)
+    VALUES ('older','test','POST','/test',200,now()-interval '1 hour');
+UPDATE schema_migrations SET hash='old' WHERE id='embedded';`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.MigrateEmbedded(ctx); err != nil {
+		t.Fatal(err)
+	}
+	store := llmgw.NewStore(db, nil)
+	tx := llmgw.Transaction{
+		RequestID: "after", Provider: "test", Method: "POST", Path: "/test", StatusCode: 200,
+		UserID: "owner", PromptTokens: 12, CompletionTokens: 5, TotalTokens: 17, CreatedAt: time.Now(),
+	}
+	if err := store.InsertTransaction(ctx, tx, nil); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := store.ListTransactions(ctx, llmgw.ListOptions{Provider: "test"})
+	if err != nil || len(rows) != 2 || rows[0].UserID != "owner" || rows[0].PromptTokens != 12 ||
+		rows[0].CompletionTokens != 5 || rows[0].TotalTokens != 17 || rows[1].RequestID != "older" ||
+		rows[1].TotalTokens != 0 || rows[1].UserID != "" {
+		t.Fatalf("gateway transactions after upgrade: %+v err=%v", rows, err)
 	}
 }

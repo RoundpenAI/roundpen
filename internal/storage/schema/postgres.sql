@@ -124,12 +124,15 @@ CREATE TABLE IF NOT EXISTS llmgw_transactions (
     request_truncated           BOOLEAN NOT NULL DEFAULT false,
     response_truncated          BOOLEAN NOT NULL DEFAULT false,
     upstream_request_truncated  BOOLEAN NOT NULL DEFAULT false,
-    user_id                     TEXT NOT NULL DEFAULT '',
-    prompt_tokens               INTEGER NOT NULL DEFAULT 0,
-    completion_tokens           INTEGER NOT NULL DEFAULT 0,
-    total_tokens                INTEGER NOT NULL DEFAULT 0,
     created_at                  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Apply migration 0045 to existing transaction tables as well as new ones.
+ALTER TABLE llmgw_transactions
+    ADD COLUMN IF NOT EXISTS user_id TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS prompt_tokens INTEGER NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS completion_tokens INTEGER NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS total_tokens INTEGER NOT NULL DEFAULT 0;
 
 CREATE TABLE IF NOT EXISTS llmgw_free_usage (
     user_id             TEXT PRIMARY KEY,
