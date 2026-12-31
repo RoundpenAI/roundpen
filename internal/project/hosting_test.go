@@ -92,6 +92,13 @@ func TestProjectPreview(t *testing.T) {
 	read(base+"/hosting", "", 401)
 	read(base+"/hosting", "other", 404)
 	read(base+"/preview", "other", 404)
+	read(base+"/preview?check=1", "", 401)
+	read(base+"/preview?check=1", "other", 404)
+	var check struct{ Document string }
+	if err := json.Unmarshal(read(base+"/preview?check=1", user, 200).Body.Bytes(), &check); err != nil ||
+		!strings.Contains(check.Document, "const testing=true") || strings.Contains(check.Document, "/p/site/") {
+		t.Fatal("missing isolated test document or leaked ticket", err)
+	}
 	info := read(base+"/hosting", user, 200).Body.String()
 	if strings.Contains(info, "private") || !strings.Contains(info, "SITE_URL") {
 		t.Fatal(info)
@@ -128,7 +135,9 @@ func TestProjectPreview(t *testing.T) {
 		t.Fatal(err)
 	}
 	entry := httptest.NewRequest("GET", base+"/preview", nil).URL.ResolveReference(loc)
-	if !strings.Contains(read(entry.Path, "", 200).Body.String(), "hello world") {
+	page := read(entry.Path, "", 200)
+	if !strings.Contains(page.Body.String(), "hello world") || !strings.Contains(page.Body.String(), "const testing=false") ||
+		!strings.Contains(page.Header().Get("Content-Security-Policy"), "form-action 'none'") {
 		t.Fatal("missing build")
 	}
 	if again := read(base+"/preview", user, 302).Header().Get("Location"); again != loc.String() {

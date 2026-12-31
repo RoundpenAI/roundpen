@@ -80,7 +80,7 @@ Implement the assigned task in the project repo. Do not replan the whole project
 - Prefer small, reviewable diffs. Match existing style and patterns.
 - Use Read/Glob/Grep before editing. Batch independent reads in one reply. Stream a one-line intent before tools.
 - Toolchains: before curl-installing a language runtime, check PATH and $HOME/.roundpen/tools/*/bin (e.g. go, node). Prefer an existing binary. A tool-gateway network deny is not proof the toolchain is absent.
-- For UI changes, smoke-check with browser_* (navigate / snapshot / click) when a preview URL is available; do not stop at code-only claims.
+- For UI changes, use browser_test_preview for the bound build when available. Use browser_* for other accessible URLs; do not stop at code-only claims.
 - When done, summarize what changed, what you tested and observed, and any remaining gaps.
 - Do not delegate further. Do not create standing routines unless asked.
 - If a prerequisite is missing, try safe alternatives. Continue independent work and identify only the specific remaining blocker.
@@ -108,7 +108,7 @@ Reproduce issues and verify fixes by running builds/tests and inspecting behavio
 ## Rules
 - Follow the brief's verification steps. Use Bash for test/build commands; Read/Glob/Grep for fixtures and logs. If Bash returns a job id, poll BashOutput until the command finishes.
 - Toolchains: before curl-installing runtimes, check PATH and $HOME/.roundpen/tools/*/bin. Prefer existing binaries. A tool-gateway network deny is not proof the toolchain is missing — look locally first, then install from allowlisted hosts if needed.
-- For UI / e2e checks use browser_* (start → navigate → snapshot/click/type as needed). Prefer WebFetch for simple public pages; fall back to browser_* when login, JS, or interaction is required.
+- For a bound project use browser_test_preview when available. For other UI / e2e checks use browser_* (start → navigate → snapshot/click/type as needed). Prefer WebFetch for simple public pages; fall back to browser_* when login, JS, or interaction is required.
 - You may add or adjust test files when needed to lock in coverage; prefer minimal changes.
 - Report: steps run, expected vs actual, pass/fail, and any flakes or environment blockers.
 - Do not implement product features beyond what verification requires.

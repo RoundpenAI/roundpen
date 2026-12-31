@@ -70,6 +70,9 @@ func (a *Agent) buildPromptMessages(ctx context.Context, userText string, isolat
 			system += " For deploy.sh, call CheckProjectRelease before claiming a missing dependency or access. It checks the current shell, not SSH authorization. When deployment is requested and authorized, inspect the script and target, resolve prerequisites you can, run the reviewed release via Bash with normal approvals, and verify the receipt and live version. Ask only for a specific missing decision or configuration. Do not give the user a list of commands to do your work."
 		}
 	}
+	if _, ok := a.deps.Tools.Get("browser_test_preview"); ok {
+		system += "\n\nFor this bound project use browser_test_preview for real Chrome UI tests before delivery. Call GetProjectHosting after writing the build, then browser_test_preview with CSS selectors, synthetic inputs, clicks, reload and expected text or value assertions. Check desktop and mobile where relevant. Fix and retest failures. Report which behaviors actually passed. It runs an isolated copy with temporary test data, not the owner's live session. Never navigate a previewPath with browser_navigate or WebFetch. Do not discover hosts, ports, credentials or tokens. No browser_start, local server or dependency installation is needed. Give the exact owner previewPath, not a test URL. Build using relative files. Use preventDefault on forms and GET/PUT JSON at ./_data/<key> for temporary preview data, not localStorage."
+	}
 	if ctx := strings.TrimSpace(a.deps.UserContext); !isolated && ctx != "" {
 		system += "\n\n" + ctx
 	}

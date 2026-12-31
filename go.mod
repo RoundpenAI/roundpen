@@ -10,6 +10,7 @@ require (
 	github.com/coder/acp-go-sdk v0.13.5
 	github.com/docker/cli v27.5.1+incompatible
 	github.com/docker/docker v25.0.6+incompatible
+	github.com/evanw/esbuild v0.25.12
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.3
 	github.com/jackc/pgx/v5 v5.10.0

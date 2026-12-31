@@ -146,6 +146,30 @@ func (h *Handler) mountHosting(mux *http.ServeMux) {
 			httpx.WriteErr(w, 404, "build a site with index.html in dist, build, out or public")
 			return
 		}
+		// The browser check receives an isolated copy without a share ticket or
+		// credentials. It cannot read or modify the owner's preview data.
+		if r.Method == http.MethodGet && r.URL.Query().Get("check") == "1" {
+			defer root.Close()
+			f, err := root.Open("index.html")
+			if err != nil {
+				httpx.WriteErr(w, 404, "preview entry missing")
+				return
+			}
+			defer f.Close()
+			body, err := io.ReadAll(io.LimitReader(f, preview.MaxHTMLBytes+1))
+			if err != nil {
+				httpx.WriteErr(w, 422, "preview entry unreadable")
+				return
+			}
+			doc, err := preview.FrameHTML(root, body, true)
+			if err != nil {
+				httpx.WriteErr(w, 422, err.Error())
+				return
+			}
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			httpx.WriteJSON(w, 200, map[string]string{"document": doc})
+			return
+		}
 		share := r.Method == http.MethodPost
 		token, err := h.sites.Issue(root, user.Username, p.ID, share)
 		if err != nil {

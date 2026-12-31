@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/RoundpenAI/roundpen/internal/httpx"
 )
 
 //go:embed worker.js
@@ -137,7 +139,7 @@ func (s *Sites) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	// Do not grant same-origin privileges to user HTML on the console host.
 	// A sandboxed module loader sends Origin: null and no console cookies.
-	w.Header().Set("Content-Security-Policy", "sandbox allow-scripts; default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+	w.Header().Set("Content-Security-Policy", "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 	w.Header().Set("Access-Control-Allow-Origin", "null")
 	prefix := "/p/site/" + token + "/"
 	name := strings.TrimPrefix(r.URL.Path, prefix)
@@ -176,6 +178,18 @@ func (s *Sites) serve(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(io.LimitReader(f, 2<<20))
 		if err != nil {
 			http.NotFound(w, r)
+			return
+		}
+		if httpx.UIBase() != "" {
+			doc, err := FrameHTML(item.root, body, false)
+			if err != nil {
+				w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+				http.Error(w, "Preview could not load build assets: "+err.Error(), http.StatusUnprocessableEntity)
+				return
+			}
+			w.Header().Set("Content-Security-Policy", FramePolicy)
+			w.Header().Del("Access-Control-Allow-Origin")
+			io.WriteString(w, doc)
 			return
 		}
 		head := regexp.MustCompile(`(?i)<head(?:\s[^>]*)?>`).FindIndex(body)

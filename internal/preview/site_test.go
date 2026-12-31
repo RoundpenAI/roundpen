@@ -53,7 +53,7 @@ func TestSiteIsolation(t *testing.T) {
 	get("missing", "GET", "", "", 404)
 	w := get(a, "GET", "", "", 200)
 	csp := w.Header().Get("Content-Security-Policy")
-	if !strings.Contains(csp, "sandbox allow-scripts;") || strings.Contains(csp, "allow-same-origin") || !strings.Contains(w.Body.String(), `"./assets/main.js"`) {
+	if !strings.Contains(csp, "sandbox allow-scripts allow-forms;") || strings.Contains(csp, "allow-same-origin") || !strings.Contains(csp, "form-action 'none'") || !strings.Contains(w.Body.String(), `"./assets/main.js"`) {
 		t.Fatalf("unsafe or broken preview: %s", csp)
 	}
 	for _, name := range []string{".env.json", "readme.md", "link.json", ".git/config", "assets/%2e%2e/index.html", "_data/.bad"} {

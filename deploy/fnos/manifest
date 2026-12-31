@@ -32,4 +32,4 @@ service_port          = 9527
 checkport             = true
 ctl_stop              = true
 disable_authorization_path = false
-changelog             = 2.6.46 助手会在交付前检查改动、跟进测试结果并提示未验证项。运行中平铺显示进度和计时，结束后自动收起，支持彩色 Markdown 和新标签页打开预览。
+changelog             = 2.6.47 修复飞牛预览中脚本和样式加载失败、表单无响应的问题。助手现在能用隔离的 Chrome 测试桌面和手机布局、表单交互及刷新后的结果。

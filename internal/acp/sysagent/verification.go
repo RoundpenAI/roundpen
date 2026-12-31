@@ -10,6 +10,7 @@ import (
 	"unicode"
 
 	"github.com/RoundpenAI/roundpen/internal/acp/sysagent/tools"
+	"github.com/RoundpenAI/roundpen/internal/browser"
 )
 
 // A turn's checks must come from real tool results after its last edit. This
@@ -20,6 +21,8 @@ type deliveryCheck struct {
 	openPlan                                    bool
 	changed, code, ui                           bool
 	checked, exercised, interacted              bool
+	canTestPreview, testedPreview               bool
+	failedWidths                                map[int]bool
 	previewFailed, outputsPending, refreshBuild bool
 	written, outputs                            map[string]bool
 	failed                                      map[string]bool
@@ -37,6 +40,7 @@ func (a *Agent) newDeliveryCheck(ctx context.Context) *deliveryCheck {
 	}
 	v := &deliveryCheck{cwd: cwd, project: a.deps.ProjectKey, failed: map[string]bool{},
 		jobs: map[string]string{}, written: map[string]bool{}, outputs: map[string]bool{}}
+	_, v.canTestPreview = a.deps.Tools.Get("browser_test_preview")
 	if _, ok := a.deps.Tools.Get("GetRunOutputs"); ok {
 		v.outputDir = tools.OutputDirectory(ctx)
 	}
@@ -44,7 +48,12 @@ func (a *Agent) newDeliveryCheck(ctx context.Context) *deliveryCheck {
 }
 
 func (v *deliveryCheck) edit(file string) {
+	rel, err := tools.ResolveWorkspacePathFrom(v.cwd, file)
+	if err == nil && strings.HasPrefix(rel, "tmp/") {
+		return // Scratch test scripts do not invalidate a verified build.
+	}
 	v.changed = true
+	v.testedPreview = false
 	v.refreshBuild = false
 	v.checked, v.exercised, v.interacted = false, false, false
 	// A test launched before this edit cannot verify it, even if polled later.
@@ -54,7 +63,6 @@ func (v *deliveryCheck) edit(file string) {
 		}
 	}
 	if file != "" {
-		rel, err := tools.ResolveWorkspacePathFrom(v.cwd, file)
 		if err == nil {
 			v.written[rel] = true
 			if v.outputDir != "" && path.Dir(rel) == v.outputDir {
@@ -184,6 +192,22 @@ func (v *deliveryCheck) observe(calls []toolCallRec) {
 			v.shell(r)
 			continue
 		}
+		if r.name == "browser_test_preview" {
+			var report browser.PreviewReport
+			if json.Unmarshal([]byte(r.result), &report) != nil || report.Width == 0 {
+				continue
+			}
+			if r.failed || !report.OK {
+				if v.failedWidths == nil {
+					v.failedWidths = map[int]bool{}
+				}
+				v.failedWidths[report.Width] = true
+			} else if report.Assertions > 0 && (report.Interactions == 0 || report.VerifiedInteraction) {
+				delete(v.failedWidths, report.Width)
+				v.testedPreview, v.checked, v.exercised = true, true, true
+			}
+			continue
+		}
 		if r.failed {
 			continue
 		}
@@ -296,6 +320,9 @@ func (v *deliveryCheck) gap() string {
 	}
 	if v.previewFailed {
 		return "Resolve the reported preview asset failures and refresh GetProjectHosting."
+	}
+	if len(v.failedWidths) > 0 || v.canTestPreview && v.ui && !v.testedPreview {
+		return "Check the latest web build with GetProjectHosting and browser_test_preview. Assert visible content for static pages and verify expected state after interactions for controls. Retest failed widths. Respect opt-outs and report real blockers."
 	}
 	for _, kind := range []string{"test", "build", "check"} {
 		if v.failed[kind] {

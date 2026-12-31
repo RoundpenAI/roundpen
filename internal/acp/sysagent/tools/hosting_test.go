@@ -110,3 +110,26 @@ func TestOutputRunIsServerBound(t *testing.T) {
 		t.Fatal("missing output directory")
 	}
 }
+
+func TestBoundPreviewCheck(t *testing.T) {
+	for _, tc := range []struct {
+		profile, key, run string
+		want              bool
+	}{
+		{"", "PRJ-5", "", true}, {tools.ProfileTester, "PRJ-5", "", true}, {tools.ProfileImplementer, "PRJ-5", "", true},
+		{"", "", "", false}, {"", "PRJ-5", "scheduled", false}, {tools.ProfileReviewer, "PRJ-5", "", false}, {tools.ProfileCoordinator, "PRJ-5", "", false},
+	} {
+		reg := tools.NewRegistry()
+		tools.RegisterSession(reg, tools.SessionSurface{API: &tools.RoundpenHTTP{}, Agent: &tools.AgentBinder{}, Browser: &tools.BrowserBinder{}, ProjectKey: tc.key, RunKey: tc.run, Profile: tc.profile})
+		if _, ok := reg.Get("browser_test_preview"); ok != tc.want {
+			t.Fatalf("%+v", tc)
+		}
+		if _, ok := reg.Get("GetProjectHosting"); tc.want && !ok {
+			t.Fatalf("missing hosting for %+v", tc)
+		}
+	}
+	got := string(tools.BrowserInputForDisplay("browser_test_preview", json.RawMessage(`{"steps":[{"action":"fill","selector":"#secret","value":"secret"}]}`)))
+	if !strings.Contains(got, "fill") || strings.Contains(got, "secret") {
+		t.Fatal(got)
+	}
+}

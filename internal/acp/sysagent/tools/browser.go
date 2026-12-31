@@ -294,6 +294,27 @@ func BrowserInputForDisplay(name string, args json.RawMessage) json.RawMessage {
 	if !strings.HasPrefix(name, "browser_") {
 		return args
 	}
+	if name == "browser_test_preview" {
+		var request struct {
+			Width int
+			Steps []browser.PreviewStep
+		}
+		if json.Unmarshal(args, &request) != nil {
+			return json.RawMessage("{}")
+		}
+		if request.Width == 0 {
+			request.Width = 1280
+		}
+		if browser.ValidatePreviewCheck(request.Width, request.Steps) != nil {
+			return json.RawMessage("{}")
+		}
+		actions := make([]string, len(request.Steps))
+		for i, step := range request.Steps {
+			actions[i] = step.Action
+		}
+		out, _ := json.Marshal(map[string]any{"width": request.Width, "actions": actions})
+		return out
+	}
 	var input struct {
 		Ref        string `json:"ref,omitempty"`
 		URL        string `json:"url,omitempty"`

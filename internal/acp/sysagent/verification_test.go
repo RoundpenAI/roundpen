@@ -141,3 +141,28 @@ func TestQuietCheckOnlyExemptsTrackedJob(t *testing.T) {
 		t.Fatal("could suppress repeated command")
 	}
 }
+
+func TestBrowserTestPreviewLatestBuild(t *testing.T) {
+	v := newTestCheck(t)
+	v.canTestPreview = true
+	v.edit("dist/index.html")
+	test := func(result string, fail bool) {
+		v.observe([]toolCallRec{{name: "browser_test_preview", result: result, failed: fail}})
+	}
+	needs := func(want bool) {
+		t.Helper()
+		if got := v.gap(); strings.Contains(got, "browser_test_preview") != want || !want && got != "" {
+			t.Fatal(got)
+		}
+	}
+	test(`{"ok":true,"width":390,"assertions":1,"interactions":1}`, false)
+	needs(true)
+	test(`{"ok":false,"width":390}`, true)
+	test(`{"ok":true,"width":1280,"assertions":1}`, false)
+	needs(true)
+	test(`{"ok":true,"width":390,"assertions":2,"interactions":2,"verifiedInteraction":true}`, false)
+	v.edit("/workspace/tmp/test.mjs")
+	needs(false)
+	v.edit("dist/app.js")
+	needs(true)
+}
