@@ -206,7 +206,6 @@ export const en = {
   'run.workedFor': 'Worked for {duration}',
   'run.workingFor': 'Working for {duration}',
   'run.ranCommands': 'Ran {n} commands',
-  'run.runningCommands': 'Running {n} commands',
   'run.moreOptions': 'More settings',
   'run.addImage': 'Add an image or paste from clipboard',
   'run.removeImage': 'Remove image {n}',

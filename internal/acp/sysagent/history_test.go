@@ -329,7 +329,7 @@ func TestSystemDeliveryInResumedProject(t *testing.T) {
 	a := New(Deps{Tools: reg, SessionID: "chat", ProjectKey: "PRJ-2", RepoPath: "repos/chess", Actor: tools.Actor{Username: "owner", APIKey: "test-key-only"}, History: oldHostingAdvice{}})
 	ctx := tools.WithOutputRun(t.Context(), id)
 	msgs := a.buildPromptMessages(ctx, "先给我预览地址", false)
-	for _, part := range []string{"GetProjectHosting", "CheckProjectRelease", "GetRunOutputs", "/workspace/outputs/" + id + "/", "does not authorize", "downloadPath"} {
+	for _, part := range []string{WorkflowGuide, VerificationGuide, planGuide, "GetProjectHosting", "CheckProjectRelease", "GetRunOutputs", "/workspace/outputs/" + id + "/", "does not authorize", "downloadPath"} {
 		if !strings.Contains(msgs[0].Content, part) {
 			t.Error("missing instruction", part)
 		}

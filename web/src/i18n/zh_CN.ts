@@ -208,7 +208,6 @@ export const zh_CN: Record<MessageKey, string> = {
   'run.workedFor': '用时 {duration}',
   'run.workingFor': '已运行 {duration}',
   'run.ranCommands': '已执行 {n} 条命令',
-  'run.runningCommands': '正在执行 {n} 条命令',
   'run.moreOptions': '更多设置',
   'run.addImage': '添加图片（也可直接粘贴）',
   'run.removeImage': '移除图片 {n}',

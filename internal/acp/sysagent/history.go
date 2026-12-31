@@ -30,12 +30,21 @@ const (
 // profile data, project notes or prior conversations from other services.
 func (a *Agent) buildPromptMessages(ctx context.Context, userText string, isolated bool) []chatMessage {
 	system := systemPromptForProfile(a.deps.Profile)
+	if _, routine := a.deps.Tools.Get("FinishRun"); !routine && a.deps.Profile != "browser-inspect" {
+		system += "\n\n" + WorkflowGuide
+		if _, ok := a.deps.Tools.Get("UpdatePlan"); ok {
+			system += "\n\n" + planGuide
+		}
+	}
+	if _, ok := a.deps.Tools.Get("Bash"); ok && a.deps.Profile != ProfileReviewer {
+		system += "\n\n" + VerificationGuide + "\nUse Bash for available project checks. Set purpose for custom scripts. Poll BashOutput to an exit code for every test or build job before delivering. Keep serving processes separate. Never treat queued, running or failed checks as passed."
+	}
 	if _, ok := a.deps.Tools.Get("GetRunOutputs"); ok && tools.OutputDirectory(ctx) != "" {
 		system += "\n\nDeliver results proactively as part of the task. For a website or UI change, verify the new build and include its signed-in preview link without waiting for a follow-up. For files you create (images, videos, audio, documents, archives), put the finished files directly in " +
 			tools.GuestAbs(tools.OutputDirectory(ctx)) + "/ (create it if needed, up to 32 files, no subdirectories or symlinks). For a standalone page outside a project, save a self-contained index.html under 2 MiB with inline assets, starting with <!doctype html>. Return its previewPath and downloadPath. Keep scratch files, credentials and source trees out. Preserve requested destinations. Call GetRunOutputs after writing, check that each requested file is present, fix missing results, and include clickable Markdown links using the exact downloadPath in your final answer. Roundpen displays media inline. Never substitute a filesystem path or instructions for a deliverable. Do not expose links publicly or describe unverified work as delivered."
 	}
 	if dir, ok := ctx.Value(runShellDirKey{}).(string); ok {
-		system += "\n\nWorking repository: " + dir + ". All relative shell and file paths start here. For complex tasks publish progress with UpdatePlan. Re-run affected tests after edits and report any unverified checks. Prefer ApplyPatch for coordinated edits if available."
+		system += "\n\nWorking repository: " + dir + ". All relative shell and file paths start here. Prefer ApplyPatch for coordinated edits if available."
 	} else if cwd := strings.TrimSpace(a.deps.Cwd); cwd != "" {
 		system += "\n\nWorking directory for this session: " + cwd +
 			". Relative tool paths start there. Absolute paths under /workspace still work."

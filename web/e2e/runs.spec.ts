@@ -679,7 +679,7 @@ test('reading a plain answer never reveals internal messages, even from history'
   await expect(page.getByText('expanded skill text')).toHaveCount(0)
 })
 
-test('parallel activity stays collapsed and local to its turn on a narrow screen', async ({ page }) => {
+test('live activity is flat beside a running timer and folds only after completion on a narrow screen', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 760 })
   await openRuns(page)
   const text = '测试任务\n' + '示例'.repeat(100) + '结尾'
@@ -690,14 +690,20 @@ test('parallel activity stays collapsed and local to its turn on a narrow screen
   await page.getByText('展开全文').click()
   await expect(page.locator('h1')).toHaveText(text)
   await page.getByRole('button', { name: '收起', exact: false }).last().click()
+  const timer = page.locator('.run-progress').getByText(/已运行 \d+s/)
+  await expect(timer).toBeVisible()
+  const initial = await timer.textContent()
+  await expect(timer).not.toHaveText(initial!)
+  await pushChatFrame(page, { type: 'event', event: { type: 'agent_message', text: '检查 **偏好设置**' } })
   for (const id of ['one', 'two']) {
     await pushChatFrame(page, { type: 'event', event: { type: 'tool_call', title: 'Bash', toolId: id,
       status: 'in_progress', input: { command: 'private command ' + id } } })
   }
   await expect(page.getByText('正在执行命令')).toBeVisible()
-  await expect(page.getByText('2 条命令')).toBeVisible()
+  await expect(page.locator('.run-work-bar, .work-batch')).toHaveCount(0)
+  await expect(page.locator('.work-note strong')).toHaveText('偏好设置')
+  await expect(page.getByText('命令 2', { exact: true })).toBeVisible()
   await expect(page.getByText(/private command/)).toHaveCount(0)
-  await page.locator('.work-batch > summary').click()
   await page.getByText('命令 1', { exact: true }).click()
   await expect(page.getByText('private command one')).toBeVisible()
   await expect(page.getByText('private command two')).toHaveCount(0)
@@ -710,8 +716,22 @@ test('parallel activity stays collapsed and local to its turn on a narrow screen
   await expect(page.getByText('见 README')).toBeVisible()
   await expect(page.getByText(/private command/)).toHaveCount(0)
   await page.getByText('查看当前 Run').click()
-  await expect(page.getByText('2 条命令')).toBeVisible()
+  await expect(page.getByText('命令 2', { exact: true })).toBeVisible()
   await expect(page.getByText(/private command/)).toHaveCount(0)
+  await pushChatFrame(page, { type: 'event', event: { type: 'tool_call_update', toolId: 'two',
+    status: 'completed', output: { stdout: 'ok', exitCode: 0 } } })
+  await pushChatFrame(page, { type: 'event', event: { type: 'agent_message', text: '检查完成' } })
+  await pushChatFrame(page, { type: 'done', stopReason: 'end_turn' })
+  await pushChatFrame(page, { type: 'event', event: { type: 'run_finished' } })
+  await expect(timer).toHaveCount(0)
+  await expect(page.locator('.run-work-bar')).toContainText('用时')
+  await expect(page.locator('.work-tree')).toHaveCount(0)
+  await expect(page.getByText('检查完成')).toBeVisible()
+  await page.locator('.run-work-bar').click()
+  await expect(page.locator('.work-note strong')).toHaveText('偏好设置')
+  await expect(page.getByText('已执行 2 条命令')).toBeVisible()
+  await page.getByLabel('任务描述').fill('保留展开状态')
+  await expect(page.locator('.work-note')).toBeVisible()
 })
 
 test('late errors stay behind the failed run disclosure when switching runs', async ({ page }) => {

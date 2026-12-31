@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/RoundpenAI/roundpen/internal/acp/sysagent/tools"
 	"github.com/RoundpenAI/roundpen/internal/sandbox"
@@ -196,5 +197,27 @@ func TestBackgroundToolVisibility(t *testing.T) {
 	}
 	if kill, ok := reg.Get("KillShell"); !ok || !kill.Mutating {
 		t.Fatal("KillShell must be mutating")
+	}
+}
+
+func TestBashOutputWaitsForExitOrSteer(t *testing.T) {
+	id := json.RawMessage(`{"bash_id":"0123456789abcdef"}`)
+	for _, steer := range []bool{false, true} {
+		ex := &stubExec{ws: t.TempDir(), queue: []*sandbox.ExecResult{
+			{Stdout: []byte("STATUS running\nEXIT -\nSIZE 0\nOFFSET 0\n---\n")},
+			{Stdout: []byte("STATUS exited\nEXIT 0\nSIZE 2\nOFFSET 0\n---\nok")},
+		}}
+		reg := backgroundRegistry(t, ex)
+		watch := tools.NewSteerWatch()
+		expected := `"exitCode":0`
+		if steer {
+			timer := time.AfterFunc(10*time.Millisecond, watch.Notify)
+			defer timer.Stop()
+			expected = `"status":"running"`
+		}
+		result, err := reg.Call(tools.WithSteerWatch(t.Context(), watch), tools.Actor{Username: "alice"}, "BashOutput", id)
+		if err != nil || !strings.Contains(result, expected) {
+			t.Fatalf("steer=%v got %q err %v", steer, result, err)
+		}
 	}
 }

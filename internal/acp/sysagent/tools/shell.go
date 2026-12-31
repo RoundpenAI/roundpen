@@ -213,6 +213,7 @@ func RegisterShell(r *Registry, binder *AgentBinder) {
 		Mutating: true,
 		Parameters: objectSchema(map[string]any{
 			"command":           map[string]any{"type": "string", "description": "Shell command (passed to /bin/sh -c)"},
+			"purpose":           map[string]any{"type": "string", "enum": []string{"change", "test", "build", "check"}, "description": "For edits or artifact generation use change. For tests use test, compilation or bundling use build, other verification with assertions use check. Run changes and verification separately. Omit for exploration and servers."},
 			"workdir":           map[string]any{"type": "string", "description": "Absolute path or path relative to the selected Git Run repository, otherwise the session cwd"},
 			"timeout":           map[string]any{"type": "integer", "description": "Seconds to wait before returning a job id for a still-running command (default 10, max 30). Ignored when run_in_background is true."},
 			"run_in_background": map[string]any{"type": "boolean", "description": "Start the command in the background and return a job id immediately (default false)"},

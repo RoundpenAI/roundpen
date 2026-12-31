@@ -45,7 +45,7 @@ func registerHosting(r *Registry, api *RoundpenHTTP, defaultKey string, binder *
 	}
 	r.Register(Tool{
 		Name:        "GetProjectHosting",
-		Description: "Check the project's current static build, owner preview link and deploy.sh inputs. For preview requests (预览地址) return previewPath as an exact clickable Markdown link. It works in this console without SSH, WebFetch or publishing. If absent build first and check again. Script and build presence do not prove production deployment. settingsPath opens local release settings.",
+		Description: "Check the project's current static build, owner preview link and deploy.sh inputs. Call again after building. assetCheck checks index.html and direct scripts and styles, not runtime behavior. Resolve failures and recheck before delivery. For preview requests (预览地址) return previewPath as an exact clickable Markdown link. It works in this console without SSH, WebFetch or publishing. If absent build first and check again. Script and build presence do not prove production deployment. settingsPath opens local release settings.",
 		Parameters:  params, Call: read,
 	})
 	if binder == nil {

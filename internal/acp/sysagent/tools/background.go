@@ -401,12 +401,37 @@ func runningJobResult(id, output string) string {
 	})
 }
 
+// A quiet compiler can emit nothing for several model turns. In an interactive
+// session wait for useful output locally, yielding promptly to a new request.
+// The job belongs to the original Bash call and survives ending this read.
+func (b *AgentBinder) nextJobOutput(ctx context.Context, actor Actor, id string) (bgStatus, error) {
+	watch := SteerWatchFrom(ctx)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		st, err := b.pollJob(ctx, actor, id)
+		remaining := time.Until(deadline)
+		if err != nil || watch == nil || st.status != "running" || st.output != "" || remaining <= 0 {
+			return st, err
+		}
+		timer := time.NewTimer(min(time.Second, remaining))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return bgStatus{}, ctx.Err()
+		case <-watch.C():
+			timer.Stop()
+			return st, nil
+		case <-timer.C:
+		}
+	}
+}
+
 // registerBackground adds BashOutput and KillShell for jobs started by Bash.
 func registerBackground(r *Registry, binder *AgentBinder) {
 	r.Register(Tool{
 		Name: "BashOutput",
 		Description: "Read new output and status from a Bash job that is still running. " +
-			"Each call returns output produced since the previous call, the job status, and the exit code once it has finished.",
+			"Returns new output, job status and the exit code once finished. If quiet, waits up to 10s for output or a new user message.",
 		Parameters: objectSchema(map[string]any{
 			"bash_id": map[string]any{"type": "string", "description": "Job id returned by Bash"},
 		}, "bash_id"),
@@ -418,11 +443,7 @@ func registerBackground(r *Registry, binder *AgentBinder) {
 				return "", fmt.Errorf("bash_id is required (the id returned by Bash)")
 			}
 			id := strings.TrimSpace(in.BashID)
-			res, err := binder.runBGScript(ctx, actor, id, bgStatusScript, bgStatusTimeout)
-			if err != nil {
-				return "", err
-			}
-			st, err := parseBGStatus(string(res.Stdout))
+			st, err := binder.nextJobOutput(ctx, actor, id)
 			if errors.Is(err, errBGUnknownJob) {
 				return "", fmt.Errorf("unknown background job %q (it may not exist in this workspace)", id)
 			}

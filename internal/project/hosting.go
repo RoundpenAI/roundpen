@@ -19,14 +19,15 @@ type releaseField struct {
 }
 
 type hostingInfo struct {
-	ProjectKey   string         `json:"projectKey"`
-	RepoPath     string         `json:"repoPath"`
-	PreviewPath  string         `json:"previewPath,omitempty"`
-	SettingsPath string         `json:"settingsPath,omitempty"`
-	Directory    string         `json:"directory,omitempty"`
-	Script       bool           `json:"script"`
-	Variables    []releaseField `json:"variables,omitempty"`
-	Tools        []string       `json:"tools,omitempty"`
+	ProjectKey   string              `json:"projectKey"`
+	RepoPath     string              `json:"repoPath"`
+	PreviewPath  string              `json:"previewPath,omitempty"`
+	SettingsPath string              `json:"settingsPath,omitempty"`
+	Directory    string              `json:"directory,omitempty"`
+	Assets       *preview.AssetCheck `json:"assetCheck,omitempty"`
+	Script       bool                `json:"script"`
+	Variables    []releaseField      `json:"variables,omitempty"`
+	Tools        []string            `json:"tools,omitempty"`
 }
 
 var shellInput = regexp.MustCompile(`\$\{([A-Z][A-Z0-9_]{0,79}):([?-])`)
@@ -132,6 +133,7 @@ func (h *Handler) mountHosting(mux *http.ServeMux) {
 			info.ProjectKey, info.RepoPath = p.Key, p.RepoPath
 			info.SettingsPath = httpx.ConsolePath("/projects/" + p.Key + "#hosting")
 			if root != nil {
+				info.Assets = preview.CheckAssets(root)
 				root.Close()
 				// The owner entry rechecks authentication on open. Do not issue
 				// a bearer ticket just to describe a build to a Run.

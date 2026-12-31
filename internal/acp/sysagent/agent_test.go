@@ -340,3 +340,49 @@ func TestImagePromptReachesModelOnlyOnCurrentTurn(t *testing.T) {
 		t.Fatalf("reads=%d calls=%d", reads.Load(), calls.Load())
 	}
 }
+
+func TestAgent_RechecksBeforeDelivery(t *testing.T) {
+	for _, blocked := range []bool{false, true} {
+		t.Run(map[bool]string{true: "blocked", false: "repair"}[blocked], func(t *testing.T) {
+			draft := `{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"提前交付"}}]}`
+			script := []string{toolCallJSON("write", "Write", `{"file_path":"a.go","content":"broken"}`), draft}
+			if !blocked {
+				script = append(script,
+					toolCallJSON("test", "Bash", `{"command":"go test ./..."}`), draft,
+					toolCallJSON("repair", "Edit", `{"file_path":"a.go"}`),
+					toolCallJSON("retry", "Bash", `{"command":"go test ./..."}`),
+					`{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"已复测通过"}}]}`)
+			} else {
+				script = append(script, `{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"无法运行测试"}}]}`)
+			}
+			llm := llmScript(script)
+			defer llm.Close()
+			reg := tools.NewRegistry()
+			var tests atomic.Int32
+			for _, name := range []string{"Write", "Edit", "Bash"} {
+				reg.Register(tools.Tool{Name: name, Mutating: true, Parameters: map[string]any{"type": "object"},
+					Call: func(context.Context, tools.Actor, json.RawMessage) (string, error) {
+						if name == "Bash" && tests.Add(1) == 1 {
+							return `{"exitCode":1}`, nil
+						}
+						return `{"exitCode":0}`, nil
+					}})
+			}
+			agent := sysagent.New(sysagent.Deps{Tools: reg, Actor: tools.Actor{Username: "u"},
+				LLM: sysagent.LLMConfig{BaseURL: llm.URL, APIKey: "k", Model: "m", HTTPClient: llm.Client()}})
+			client := &captureClient{}
+			driveAgent(t, agent, client, "修复代码")
+			got := strings.Join(client.textsSnapshot(), "")
+			if strings.Contains(got, "提前交付") {
+				t.Fatalf("premature text visible: %q", got)
+			}
+			if blocked {
+				if !strings.Contains(got, "验证未完成") || !strings.Contains(got, "无法运行测试") {
+					t.Fatal(got)
+				}
+			} else if got != "已复测通过" || tests.Load() != 2 {
+				t.Fatalf("got %q after %d tests", got, tests.Load())
+			}
+		})
+	}
+}

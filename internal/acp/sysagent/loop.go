@@ -29,6 +29,7 @@ type toolCallRec struct {
 	name   string
 	args   string
 	result string
+	failed bool
 }
 
 type loopWatch struct {

@@ -12,7 +12,7 @@ import { publicAsset } from '../lib/publicAsset'
 import { activityCounts, runPrompt, runSessionUrl, type Run } from '../lib/runs'
 import { CodingProgress, PatchReview } from './RunCoding'
 import { RunProject } from './ProjectRuns'
-import { RunActivity } from './RunActivity'
+import { RunActivity, WorkTime } from './RunActivity'
 import { SentImages } from './RunImages'
 import { splitImagePrompt } from '../lib/runDrafts'
 import { RunStatus, RunTime } from './RunHome'
@@ -165,8 +165,11 @@ export function RunDetail({ run, latest, assistantName, fill, shell, retry, stor
             : assistantName || stored?.assistantName || 'Roundpen'}</strong>
           <span role="status">
             {run.state === 'running' ? <span className="run-progress"><Spin size="small" />
-              {run.pending ? t(`run.phase.${run.pending}`) : t(run.reply ? 'run.writing' : 'run.working')}
-            </span> : approval || issue || status}
+              <WorkTime active start={run.work.started} />
+              <span>{run.pending ? t(`run.phase.${run.pending}`) : t(run.reply ? 'run.writing' : 'run.working')}</span>
+            </span> : run.state === 'approval' ? <span className="run-progress">
+              {approval || status}<WorkTime active start={run.work.started} />
+            </span> : issue || status}
           </span>
           <RunTime iso={stored?.startedAt || run.request.createdAt} />
           <MoreActions run={run} fill={fill} retry={retry} active={active} />

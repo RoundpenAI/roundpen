@@ -71,7 +71,7 @@ func RegisterInteractive(r *Registry) {
 	}
 	r.Register(Tool{
 		Name:        "UpdatePlan",
-		Description: "Publish or replace a short execution checklist for complex work. Use pending, in_progress or completed. Does not grant permission.",
+		Description: "Track multi-step execution without blocking for approval. Revise the checklist as work proceeds. Use pending, at most one in_progress, and completed only after doing the work. Does not grant permission.",
 		Parameters:  objectSchema(map[string]any{"steps": map[string]any{"type": "array", "items": objectSchema(map[string]any{"content": map[string]any{"type": "string"}, "status": map[string]any{"type": "string", "enum": []string{"pending", "in_progress", "completed"}}}, "content", "status")}}, "steps"),
 		Call: func(ctx context.Context, actor Actor, args json.RawMessage) (string, error) {
 			var in struct {
@@ -176,7 +176,7 @@ func RegisterInteractive(r *Registry) {
 
 	r.Register(Tool{
 		Name: "EnterPlanMode",
-		Description: "Requests permission to enter plan mode for complex tasks that need " +
+		Description: "Enter read-only planning when the user wants to approve a design before execution. Use UpdatePlan for ordinary work. Plan mode allows " +
 			"exploration and design before making changes. In plan mode the agent only reads " +
 			"and explores; mutating tools (Bash, Write, Edit) are blocked until the plan is approved.",
 		Parameters: objectSchema(map[string]any{}),

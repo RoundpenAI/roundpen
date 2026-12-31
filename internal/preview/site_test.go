@@ -131,3 +131,40 @@ func TestProjectPreviewReuseAndIsolation(t *testing.T) {
 		t.Fatal("cross-project or cross-owner revocation")
 	}
 }
+
+func TestCheckAssets(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "assets"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("index.html", `<script src="/assets/app.js?v=1"></script><link rel="stylesheet" href="./app.css">
+	<script>const text="hello"</script><link rel="icon" href="unrelated.ico">`)
+	write("assets/app.js", "1")
+	write("app.css", "")
+	if c := CheckAssets(root); c.OK || c.Checked != 2 || len(c.Problems) != 1 || !strings.Contains(c.Problems[0], "app.css") {
+		t.Fatal(c)
+	}
+	write("app.css", "body{}")
+	if c := CheckAssets(root); !c.OK || c.Checked != 2 {
+		t.Fatal(c)
+	}
+	write("index.html", `<script src="../outside.js"></script><script src="https://host/key.js?token=secret"></script><script src="missing.js?key=secret"></script>`)
+	if c := CheckAssets(root); c.OK || len(c.Problems) != 3 || strings.Contains(strings.Join(c.Problems, ""), "secret") {
+		t.Fatal(c)
+	}
+	write("index.html", "  ")
+	if c := CheckAssets(root); c.OK {
+		t.Fatal(c)
+	}
+}

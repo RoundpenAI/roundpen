@@ -101,6 +101,19 @@ func TestProjectPreview(t *testing.T) {
 		t.Fatal(info)
 	}
 	index := filepath.Join(repo, "dist/index.html")
+	if host.Assets == nil || !host.Assets.OK {
+		t.Fatal("missing build check", info)
+	}
+	if err := os.WriteFile(index, []byte(`<script src="missing.js"></script>`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	broken := read(base+"/hosting", user, 200).Body.String()
+	if !strings.Contains(broken, `"ok":false`) || !strings.Contains(broken, "missing.js") || strings.Contains(broken, "/p/site/") {
+		t.Fatal("bad asset check or leaked a launch ticket", broken)
+	}
+	if err := os.WriteFile(index, []byte("<head></head>hello world"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Rename(index, index+".moved"); err != nil {
 		t.Fatal(err)
 	}

@@ -47,7 +47,7 @@ function Decision({ message, issue, hint }: { message: AgentMessage; issue: bool
   </p>
 }
 
-function WorkTime({ start, end, active }: { start: string; end?: string; active: boolean }) {
+export function WorkTime({ start, end, active }: { start: string; end?: string; active: boolean }) {
   const t = useT()
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
@@ -62,7 +62,7 @@ function WorkTime({ start, end, active }: { start: string; end?: string; active:
     seconds >= 60 && Math.floor(seconds / 60) % 60 + 'm', seconds % 60 + 's'].filter(Boolean).join(' ')
   const clock = [at.getHours(), at.getMinutes()].map(n => String(n).padStart(2, '0')).join(':')
   return <>
-    <span>{t(active ? 'run.workingFor' : 'run.workedFor', { duration })}</span>
+    <span aria-live={active ? 'off' : undefined}>{t(active ? 'run.workingFor' : 'run.workedFor', { duration })}</span>
     {!active && <time dateTime={at.toISOString()} title={at.toLocaleString()}>{clock}</time>}
   </>
 }
@@ -110,7 +110,6 @@ function WorkItem({ entry, active, issue, hint }: EntryProps) {
     }
     case 'commands': {
       const { commands, first } = entry
-      const running = active && commands.some(cmd => cmd.pending)
       const failed = commands.filter(cmd => cmd.failed && !cmd.recovered).length
       const steps = commands.map((cmd, i) => (
         <Step key={cmd.id} issue={cmd.id === issue?.target} label={<>
@@ -127,10 +126,10 @@ function WorkItem({ entry, active, issue, hint }: EntryProps) {
           <pre aria-label={t('run.output')}>{(cmd.id === issue?.step && cmd.output === 'Permission rejected by user.' && hint) || cmd.output || t('run.noOutput')}</pre>
         </Step>
       ))
-      if (commands.length === 1) return steps
+      if (active || commands.length === 1) return steps
       return <details className="work-batch">
         <summary><IconChevronRight /><IconTerminal />
-          <span>{t(running ? 'run.runningCommands' : 'run.ranCommands', { n: commands.length })}</span>
+          <span>{t('run.ranCommands', { n: commands.length })}</span>
           {failed > 0 && <span className="exit-fail">{t('run.toolFailures', { n: failed })}</span>}
         </summary>
         <div>{steps}</div>
@@ -156,7 +155,7 @@ export function RunActivity({ run, work, active, finishedAt, reviewApproval, foc
   const matched = useRef(0)
   const hint = issue?.reason === 'questionCancelled' ? t('run.questionHint')
     : issue?.reason === 'approvalCancelled' || issue?.reason === 'approvalRejected' ? t('run.deniedHint') : undefined
-  const open = focusIssue > (choice?.focus ?? 0) && issue?.target ? true : choice?.open ?? active
+  const open = active || (focusIssue > (choice?.focus ?? 0) && !!issue?.target) || choice?.open
   useEffect(() => {
     if (!focusIssue || focusIssue === matched.current || !issue?.target || !report.current) return
     const entry = report.current.querySelector<HTMLElement>('[data-issue]')
@@ -172,13 +171,7 @@ export function RunActivity({ run, work, active, finishedAt, reviewApproval, foc
   const pending = active && run.state === 'approval' && reviewApproval
   if (!pending && !work.entries.length) return null
   const files = open ? [...new Set(work.entries.flatMap(e => e.type === 'file' ? [e.path] : []))] : []
-  return <details ref={report} className="run-work" open={open}>
-    <summary className="run-work-bar" onClick={e => { e.preventDefault(); setChoice({ open: !open, focus: focusIssue }) }}>
-      <IconChevronRight />
-      <WorkTime active={active} start={work.started} end={finishedAt || work.ended} />
-      {work.failures > 0 && <span className="exit-fail">{t('run.toolFailures', { n: work.failures })}</span>}
-    </summary>
-    {open && <div className="run-evidence work-tree">
+  const tree = open && <div className="run-evidence work-tree">
       {work.entries.map((entry, i) => <WorkItem key={i} entry={entry} active={active} issue={issue} hint={hint} />)}
       {pending && <button type="button" className="rp-primary" aria-haspopup="dialog" onClick={pending}>
         <IconShield aria-hidden="true" />{t('run.openApproval')}
@@ -188,6 +181,14 @@ export function RunActivity({ run, work, active, finishedAt, reviewApproval, foc
           <IconDownload />{t('chat.changeset.downloadAll')}
         </button>}
       </small>}
-    </div>}
+    </div>
+  if (active) return <div className="run-work run-work-live">{tree}</div>
+  return <details ref={report} className="run-work" open={open}>
+    <summary className="run-work-bar" onClick={e => { e.preventDefault(); setChoice({ open: !open, focus: focusIssue }) }}>
+      <IconChevronRight />
+      <WorkTime active={false} start={work.started} end={finishedAt || work.ended} />
+      {work.failures > 0 && <span className="exit-fail">{t('run.toolFailures', { n: work.failures })}</span>}
+    </summary>
+    {tree}
   </details>
 }

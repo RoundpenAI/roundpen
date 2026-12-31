@@ -252,7 +252,7 @@ func TestOpenCodeRetryKeepsOriginalExecutor(t *testing.T) {
 
 func TestOpenCodeChatMarkdownGuide(t *testing.T) {
 	got := openCodeChatPrompt("previous turn\n", "给我预览")
-	if !strings.Contains(got, sysagent.WebMarkdownGuide) || !strings.HasSuffix(got, "previous turn\nCurrent request:\n给我预览") {
+	if !strings.Contains(got, sysagent.WorkflowGuide) || !strings.Contains(got, sysagent.VerificationGuide) || !strings.Contains(got, sysagent.WebMarkdownGuide) || !strings.HasSuffix(got, "previous turn\nCurrent request:\n给我预览") {
 		t.Fatal("missing rendering guidance or changed conversation order")
 	}
 }

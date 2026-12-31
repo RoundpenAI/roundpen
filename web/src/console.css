@@ -400,7 +400,7 @@ body[theme-mode=dark] {
 .run-byline [role=status] { display: flex; align-items: center; }
 .run-byline .run-status.is-finished { color: var(--muted); }
 .run-byline .is-finished .semi-icon { color: var(--ok); }
-.run-progress { white-space: nowrap; color: var(--muted); font-size: 13px; }
+.run-progress { white-space: nowrap; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .rp-markdown { overflow-wrap: anywhere; }
 .rp-markdown a { color: var(--md-blue); text-decoration: underline; text-underline-offset: .18em; }
 .rp-markdown a:hover { text-decoration-thickness: 2px; }
@@ -468,6 +468,7 @@ body[theme-mode=dark] {
 .run-work-bar .semi-icon { font-size: 12px; }
 .run-work[open] > summary .semi-icon { transform: rotate(90deg); }
 .run-work .work-tree, .work-batch > div { padding: 0 0 0 14px; margin: 2px 0 6px 6px; border-left: 1px solid var(--outline); }
+.run-work-live .work-tree { margin-left: 0; padding-left: 0; border: 0; }
 .work-batch > div { margin-left: 12px; padding-left: 10px; }
 .work-tree .work-note { margin: 6px 0; line-height: 1.65; color: var(--body); font-size: 14px; }
 .work-note .run-markdown, .work-note .run-markdown :is(p, li, .semi-markdownRender-component-p) {

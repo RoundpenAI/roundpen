@@ -408,7 +408,7 @@ func (a *Agent) finishOne(
 		return recs, messages, err
 	}
 	messages = appendVisionAware(messages, prep.tc.ID, prep.name, prep.result)
-	recs = append(recs, toolCallRec{name: prep.name, args: string(tools.BrowserInputForDisplay(prep.name, prep.args)), result: prep.result})
+	recs = append(recs, toolCallRec{name: prep.name, args: string(tools.BrowserInputForDisplay(prep.name, prep.args)), result: prep.result, failed: prep.status != acp.ToolCallStatusCompleted})
 	return recs, messages, nil
 }
 
@@ -506,7 +506,7 @@ func (a *Agent) finishWave(
 			*skillInvocations++
 		}
 		messages = appendVisionAware(messages, p.tc.ID, p.name, out.result)
-		recs = append(recs, toolCallRec{name: p.name, args: string(tools.BrowserInputForDisplay(p.name, p.args)), result: out.result})
+		recs = append(recs, toolCallRec{name: p.name, args: string(tools.BrowserInputForDisplay(p.name, p.args)), result: out.result, failed: out.status != acp.ToolCallStatusCompleted})
 	}
 	return recs, messages, nil
 }

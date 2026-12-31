@@ -32,4 +32,4 @@ service_port          = 9527
 checkport             = true
 ctl_stop              = true
 disable_authorization_path = false
-changelog             = 2.6.45 展开运行记录后也能看到排版好的代码、列表和链接。Markdown 支持彩色文字和提示块，打开链接会保留当前会话。
+changelog             = 2.6.46 助手会在交付前检查改动、跟进测试结果并提示未验证项。运行中平铺显示进度和计时，结束后自动收起，支持彩色 Markdown 和新标签页打开预览。

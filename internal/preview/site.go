@@ -185,10 +185,14 @@ func (s *Sites) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Write(body[:at])
 		io.WriteString(w, "<script>"+previewWorker+"</script>")
-		w.Write(bytes.ReplaceAll(body[at:], []byte(`="/assets/`), []byte(`="./assets/`)))
+		w.Write(relativeAssets(body[at:]))
 		return
 	}
 	http.ServeContent(w, r, name, info.ModTime(), f)
+}
+
+func relativeAssets(body []byte) []byte {
+	return bytes.ReplaceAll(body, []byte(`="/assets/`), []byte(`="./assets/`))
 }
 
 func allowedAsset(name string) bool {
