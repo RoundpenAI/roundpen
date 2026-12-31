@@ -246,5 +246,5 @@ func FrameHTML(root *os.Root, body []byte, test bool) (string, error) {
 	if child.Len() > 32<<20 {
 		return "", errors.New("packaged preview exceeds 32 MiB")
 	}
-	return fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>%s</title><style>body{margin:0}iframe{display:block;width:100%%;height:100dvh;border:0}</style></head><body><script>const testing=%t;%s</script><iframe title="%s" sandbox="allow-scripts allow-forms" referrerpolicy="no-referrer" srcdoc="%s"></iframe></body></html>`, html.EscapeString(title), test, frameParent, html.EscapeString(title), html.EscapeString(child.String())), nil
+	return fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>%s</title><link rel="icon" href="data:,"><style>body{margin:0}iframe{display:block;width:100%%;height:100dvh;border:0}</style></head><body><script>const testing=%t;%s</script><iframe title="%s" sandbox="allow-scripts allow-forms" referrerpolicy="no-referrer" srcdoc="%s"></iframe></body></html>`, html.EscapeString(title), test, frameParent, html.EscapeString(title), html.EscapeString(child.String())), nil
 }

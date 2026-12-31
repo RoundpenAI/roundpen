@@ -33,11 +33,14 @@ addEventListener('message', async event => {
       }
       return
     }
-    const r = await fetch('./_data/' + key, {
+    const r = await fetch('./_data/' + key + (method === 'GET' ? '?optional=1' : ''), {
       method, redirect: 'error', cache: 'no-store',
       ...(method === 'PUT' ? { body, headers: { 'Content-Type': 'application/json' } } : {})
     })
-    if (r.status === 200 && method === 'GET' && r.headers.get('content-type')?.startsWith('application/json')) {
+    if (r.status === 204 && method === 'GET') {
+      // Keep the public _data contract identical in the frame and in Chrome tests.
+      port.postMessage({ status: 404 })
+    } else if (r.status === 200 && method === 'GET' && r.headers.get('content-type')?.startsWith('application/json')) {
       const text = await r.text()
       JSON.parse(text)
       port.postMessage({ status: 200, body: text })

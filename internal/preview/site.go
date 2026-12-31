@@ -238,6 +238,12 @@ func (s *site) json(w http.ResponseWriter, r *http.Request, key string) {
 		data := s.data[key]
 		s.mu.Unlock()
 		if data == nil {
+			// The authenticated frame can probe for an optional value without
+			// generating a browser network error on every first visit.
+			if r.URL.Query().Get("optional") == "1" {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}

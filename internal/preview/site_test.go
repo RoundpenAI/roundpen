@@ -70,9 +70,15 @@ func TestSiteIsolation(t *testing.T) {
 		t.Fatal("score")
 	}
 	get(b, "GET", "_data/score", "", 404)
+	get(b, "GET", "_data/score?optional=1", "", 204)
+	if get(a, "GET", "_data/score?optional=1", "", 200).Body.String() != "42" {
+		t.Fatal("optional probe dropped existing value")
+	}
+	get(b, "GET", "_data/.invalid?optional=1", "", 404)
 	sites.live[a].expires = time.Now().Add(-time.Second)
 	get(a, "GET", "", "", 404)
 	get(a, "GET", "_data/score", "", 404)
+	get(a, "GET", "_data/score?optional=1", "", 404)
 }
 
 func TestProjectPreviewReuseAndIsolation(t *testing.T) {

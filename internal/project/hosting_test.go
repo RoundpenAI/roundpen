@@ -10,10 +10,15 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/RoundpenAI/roundpen/internal/acp/sysagent/tools"
 	"github.com/RoundpenAI/roundpen/internal/api/auth"
 	"github.com/RoundpenAI/roundpen/internal/assistant"
+	"github.com/RoundpenAI/roundpen/internal/browser"
 	"github.com/RoundpenAI/roundpen/internal/httpx"
+	"github.com/RoundpenAI/roundpen/internal/policy"
 	"github.com/RoundpenAI/roundpen/internal/storage"
+	"github.com/RoundpenAI/roundpen/internal/toolgw"
+	"github.com/RoundpenAI/roundpen/internal/userenv"
 )
 
 func TestReleaseInputs(t *testing.T) {
@@ -160,6 +165,58 @@ func TestProjectPreview(t *testing.T) {
 	}
 	freshPath := httptest.NewRequest("GET", base+"/preview", nil).URL.ResolveReference(fresh).Path
 	read(freshPath, "", 200)
+	t.Run("agent tool", func(t *testing.T) {
+		checkAgentPreview(t, mux, user, p.Key)
+	})
 	request("DELETE", base, user, 204)
 	read(freshPath, "", 404)
+}
+
+type localCheckSlot struct{}
+
+func (localCheckSlot) EnsureBrowser(context.Context, string) (*userenv.BrowserTarget, error) {
+	return &userenv.BrowserTarget{Key: "test-preview", Provider: "host"}, nil
+}
+
+func (localCheckSlot) BrowserSourceFor(string) browser.Source {
+	return browser.Source{Provider: "host"}
+}
+
+func checkAgentPreview(t *testing.T, mux *http.ServeMux, user, key string) {
+	if os.Getenv("CHROME_PATH") == "" {
+		t.Skip("set CHROME_PATH to test the agent tool with real Chrome")
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-API-Key") != "fixture" || !strings.HasPrefix(r.URL.Path, "/v1/projects/"+key+"/") {
+			http.Error(w, "wrong project or user", 403)
+			return
+		}
+		mux.ServeHTTP(w, r.WithContext(auth.WithUser(r.Context(), &storage.User{Username: user})))
+	}))
+	defer server.Close()
+	hub := browser.NewHub(t.TempDir(), nil)
+	defer hub.Close()
+	reg := tools.NewRegistry()
+	tools.RegisterSession(reg, tools.SessionSurface{
+		ProjectKey: key, API: &tools.RoundpenHTTP{BaseURL: server.URL}, Agent: &tools.AgentBinder{},
+		Browser: &tools.BrowserBinder{Slots: localCheckSlot{}, Hub: hub},
+	})
+	gw := toolgw.New(reg)
+	call := toolgw.Call{
+		Name: "browser_test_preview", Actor: tools.Actor{Username: user, APIKey: "fixture"},
+		Policy: &policy.Profile{NetworkTier: policy.NetworkNone},
+		Args:   json.RawMessage(`{"width":390,"steps":[{"action":"text","selector":"body","value":"hello world"}]}`),
+	}
+	for _, caps := range []policy.Caps{{Browser: true}, {Shell: true}} {
+		call.Policy.Capabilities = caps
+		if res := gw.Invoke(t.Context(), call); res.Decision != toolgw.DecisionDeny {
+			t.Fatal("missing capability did not block test")
+		}
+	}
+	call.Policy.Capabilities = policy.Caps{Browser: true, Shell: true}
+	res := gw.Invoke(t.Context(), call)
+	var report browser.PreviewReport
+	if res.Err != nil || json.Unmarshal([]byte(res.Content), &report) != nil || !report.OK || report.Assertions != 1 || report.Width != 390 {
+		t.Fatal(res.Err, res.Content)
+	}
 }
