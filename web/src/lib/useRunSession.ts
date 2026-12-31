@@ -56,6 +56,11 @@ function isStreamingMessage(m: AgentMessage): boolean {
   return m.meta?.status === 'in_progress' || m.meta?.status === 'pending'
 }
 
+export type RunAction =
+  | { type: 'enqueue'; text: string }
+  | { type: 'interrupt' }
+  | { type: 'steer_queued' | 'interrupt_queued' | 'unqueue'; id: string }
+
 type RunOptions = { reviewOf?: string; useRules?: boolean; executor?: string; continueChat?: boolean; repository?: string; retryOf?: string }
 
 function finishTurn(prev: AgentMessage[], stopReason: string, status?: StoredRunStatus): AgentMessage[] {
@@ -869,12 +874,12 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, c
     }
   }
 
-  const direct = async (type: 'steer' | 'enqueue' | 'unqueue' | 'interrupt', runId: string, text: string) => {
-    if (!wsOpen || directing || (!text.trim() && type !== 'interrupt')) return false
+  const direct = async (runId: string, action: RunAction) => {
+    if (!wsOpen || directing || (action.type === 'enqueue' && !action.text.trim())) return false
     setDirecting(true)
     setError(null)
     try {
-      await agents.sessionAction(id, type === 'unqueue' ? { type, id: text } : { type, runId, text })
+      await agents.sessionAction(id, action.type === 'unqueue' ? action : { ...action, runId })
       return true
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))

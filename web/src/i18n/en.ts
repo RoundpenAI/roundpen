@@ -1,12 +1,10 @@
 /** English UI copy (settings + app shell). Source for MessageKey. */
 export const en = {
-  'coding.controls': 'Active Run controls',
   'coding.interrupt': 'Interrupt and send',
-  'coding.activePrompt': 'Enter to steer, ⌘ / Ctrl + Enter to queue',
   'coding.queueFull': 'Queue full. Remove a message or wait for the next Run.',
-  'coding.queuePrompt': 'Enter to queue without approving any action',
-  'coding.steer': 'Send to current Run',
-  'coding.enqueue': 'Queue next Run',
+  'coding.queuePrompt': 'Press Enter to queue a message…',
+  'coding.steer': 'Steer',
+  'coding.enqueue': 'Add to queue',
   'coding.steered': 'Added to this Run',
   'coding.unqueue': 'Remove',
   'coding.queued': 'Queued',

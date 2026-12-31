@@ -32,4 +32,4 @@ service_port          = 9527
 checkport             = true
 ctl_stop              = true
 disable_authorization_path = false
-changelog             = 2.6.38 运行中可补充指令、排队或中断并优先发送，复用任务时可保留图片。模型选择合并到一个菜单，项目预览支持复用、独立分享和撤销。
+changelog             = 2.6.39 运行中发送消息默认排队，可在消息旁补充到本轮、中断并发送或撤回。修复沙箱缺少用户记录导致 SSH、rsync 无法启动的问题，支持从用户目录直接运行已安装的工具。

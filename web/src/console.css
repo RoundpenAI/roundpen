@@ -902,10 +902,13 @@ body[theme-mode=dark] {
 .release-config .rp-link { color: var(--accent); }
 .release-config pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 var(--mono); color: var(--body); }
 
-.run-controls { gap: 6px 12px; }
-.run-controls > span { font: 12px var(--mono); color: var(--muted); }
-.run-controls .interrupt { color: var(--bad); }
-.run-queue { max-height: 104px; overflow: auto; font-size: 13px; }
-.run-queue > div { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; padding-block: 4px; border-bottom: 1px solid var(--line); }
-.run-queue > div > span:first-child { color: var(--muted); }
-.run-queue .rp-link { color: var(--accent); }
+.run-composer-actions .run-stop:has(+ .run-enqueue), .run-composer-actions .run-enqueue { width: 34px; padding: 0; }
+.run-composer-actions .run-enqueue { margin-left: 0; }
+.run-queue { max-height: 104px; overflow: auto; margin: 0 0 6px; padding: 0; font-size: 13px; }
+.run-queue li { display: flex; align-items: center; border-bottom: 1px solid var(--line); }
+.run-queue li > span:first-child { margin: 0 8px 0 4px; font: 12px var(--mono); color: var(--muted); }
+.run-queue .rp-truncate { flex: 1; color: inherit; background: none; border: 0; font: inherit; text-align: left; padding: 6px 0; cursor: pointer; }
+.run-queue .rp-truncate[aria-expanded=true] { white-space: pre-wrap; overflow-wrap: anywhere; }
+.run-queue .rp-link { color: var(--accent); font-size: 12px; padding: 3px 5px; }
+.run-queue .interrupt { color: var(--bad); }
+.run-queue .rp-link:last-child { color: var(--muted); }

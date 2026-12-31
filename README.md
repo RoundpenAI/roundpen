@@ -46,9 +46,15 @@ Select **Approval cancelled**, **Question cancelled** or **Command failed** in t
 
 ### Send messages during a Run
 
-- **Send to current Run** (Enter) adds an instruction to the next model request. During approval or in a standalone Codex or OpenCode CLI session, Enter queues the message. Use Shift + Enter for a new line.
-- **Queue next Run** (⌘ / Ctrl + Enter) schedules a separate Run with the same repository and executor. Remove a message to return it to the composer. Queuing never grants tool permissions. Up to eight messages wait in memory until processed or the service restarts.
-- **Interrupt and send** stops the current Run and puts your new message first. Stopping alone leaves the queue intact. Completed file edits remain in the workspace.
+During a Run, press Enter, ⌘ / Ctrl + Enter or the send arrow to queue a message. Shift + Enter inserts a line break. Each message starts a separate Run in order with the current repository and executor. Queuing never grants permissions. Up to eight messages wait in memory until processed or the service restarts.
+
+Each queued message has its own controls.
+
+- **Steer** sends that message to the active Run and removes it from the queue. This is unavailable during approvals and for standalone Codex or OpenCode CLI sessions.
+- **Interrupt and send** stops the current Run and processes the selected message first. Other messages keep their order.
+- **Remove** returns the message to the composer alongside your draft.
+
+The stop button in the toolbar interrupts only the current Run. Queued messages and completed file edits remain intact.
 
 ### Preview a project on the NAS
 
@@ -95,6 +101,10 @@ A temporary selection applies to one Run, then your chat default is restored. **
 | Rust | `rust-toolchain.toml`, `rust-toolchain`, `Cargo.toml`, `Cargo.lock` |
 
 Choose a language manually for a Git project without a recognized manifest. Inspection reads declarations and checks installed tools. Setup installs the selected toolchains and creates Python virtual environments outside the repository. Dependency commands are suggestions for a separate task, where normal permissions apply to project scripts. New development containers share a persistent cache per user. Older containers display a notice if their cache is temporary.
+
+In persistent Docker agent sandboxes, install user commands in `~/.local/bin`. Interactive and scheduled Bash tools search this directory after managed toolchains and system binaries. Keep any private libraries in the home directory. System package installation still depends on the container user's permissions.
+
+The sandbox keeps the workspace owner's numeric UID and GID. Roundpen fills in missing account records in the standard container so SSH, Git and rsync can find `/home/roundpen`. SSH still requires valid credentials and a verified host key.
 
 fnOS tries mirrors in China first. Other installations default to upstream sources. Set `ROUNDPEN_DEV_MIRROR` to `cn`, `official` or `offline` and restart the service. When network access is disabled, setup can only reuse local tools. `ROUNDPEN_IMAGE_MIRRORS` controls container image pulls separately. See [download sources and limits](docs/development-environments.md).
 

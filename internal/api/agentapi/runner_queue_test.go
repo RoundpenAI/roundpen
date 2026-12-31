@@ -353,7 +353,7 @@ func TestCodingRunLifecycle(t *testing.T) {
 	check(err)
 	r.setActiveRun(run)
 	setBusy(r, true)
-	if !run.UseRules || r.direct("other", "stale", "enqueue") || r.direct("other", "wrong", "steer") || !r.direct(run.ID, "next", "enqueue") {
+	if !run.UseRules || r.direct(streamIn{RunID: "other", Text: "stale", Type: "enqueue"}) || r.direct(streamIn{RunID: "other", Text: "wrong", Type: "steer"}) || !r.direct(streamIn{RunID: run.ID, Text: "next", Type: "enqueue"}) {
 		t.Fatal("unexpected routing")
 	}
 	if p := r.pendingSnapshot(); len(p) != 1 || p[0].Repository != repo || p[0].Meta.(map[string]any)["useRules"] != nil {
@@ -387,6 +387,15 @@ func TestCodingRunLifecycle(t *testing.T) {
 }
 
 func TestDirectedInstructionSurvivesReloadOnce(t *testing.T) {
+	testSteerOnce(t, false)
+}
+
+func TestRunControlSteerQueuedOnce(t *testing.T) {
+	testSteerOnce(t, true)
+}
+
+func testSteerOnce(t *testing.T, queued bool) {
+	t.Helper()
 	started, release := make(chan struct{}), make(chan struct{})
 	var requests atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -428,8 +437,20 @@ func TestDirectedInstructionSurvivesReloadOnce(t *testing.T) {
 		t.Fatal("no model request")
 	}
 	id := r.activeRunID()
-	if !r.direct(id, "preserve API", "steer") {
-		t.Fatal("rejected active steer")
+	action := streamIn{RunID: id, Text: "preserve API", Type: "steer"}
+	if queued {
+		if !r.direct(streamIn{RunID: id, Text: action.Text, Type: "enqueue"}) {
+			t.Fatal("enqueue failed")
+		}
+		item := r.pendingSnapshot()[0]
+		action = streamIn{RunID: id, ID: item.ID, Type: "steer_queued"}
+		if r.direct(streamIn{RunID: id, ID: item.ID, Text: "replacement", Type: action.Type}) ||
+			r.direct(streamIn{RunID: "stale", ID: item.ID, Type: action.Type}) || len(r.pendingSnapshot()) != 1 {
+			t.Fatal("invalid steer mutated queue")
+		}
+	}
+	if !r.direct(action) || len(r.pendingSnapshot()) != 0 || (queued && r.direct(action)) {
+		t.Fatal("expected a single active steer")
 	}
 	unblock()
 	waitFor(t, "directed turn", func() bool {
@@ -458,7 +479,7 @@ func TestDirectedInstructionSurvivesReloadOnce(t *testing.T) {
 	if users != 1 || steers != 1 || requests.Load() != 2 {
 		t.Fatalf("user %d steers %d model calls %d", users, steers, requests.Load())
 	}
-	if r.direct(id, "too late", "steer") || len(r.pendingSnapshot()) != 0 {
+	if r.direct(streamIn{RunID: id, Text: "too late", Type: "steer"}) || len(r.pendingSnapshot()) != 0 {
 		t.Fatal("late injection became a new Run")
 	}
 }
@@ -516,16 +537,52 @@ func TestRunControlInterruptAndResumeQueue(t *testing.T) {
 		t.Fatal("missing initial sample")
 	}
 	id := r.activeRunID()
-	if id == "" || r.snapshot().RunID != id || r.direct("stale", "wrong", "interrupt") ||
-		!r.direct(id, "later", "enqueue") || !r.direct(id, "urgent", "interrupt") {
+	if id == "" || r.snapshot().RunID != id || r.direct(streamIn{RunID: "stale", Text: "wrong", Type: "interrupt"}) ||
+		!r.direct(streamIn{RunID: id, Text: "later", Type: "enqueue"}) || !r.direct(streamIn{RunID: id, Text: "urgent", Type: "enqueue"}) {
 		t.Fatal("unexpected admission")
+	}
+	action := streamIn{RunID: id, ID: r.pendingSnapshot()[1].ID, Type: "interrupt_queued"}
+	if !r.direct(action) || r.direct(action) {
+		t.Fatal("expected one priority handoff")
 	}
 	waitFor(t, "interrupted task to yield to queued work", func() bool { return !r.snapshot().Busy })
 	list, err := store.Runs(r.ctx, r.session.UserID, "", "", "")
 	if err != nil || len(list) != 3 || list[2].Status != "cancelled" || list[1].Prompt != "urgent" ||
 		list[0].Prompt != "later" || list[0].Status != "finished" || list[1].Status != "finished" ||
-		requests.Load() != 3 || r.direct(id, "", "interrupt") {
+		requests.Load() != 3 || r.direct(streamIn{RunID: id, Type: "interrupt"}) {
 		t.Fatalf("wrong completion order or statuses: %v, calls=%d, %+v", err, requests.Load(), list)
+	}
+}
+
+func TestRunControlPromoteFullQueue(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r := &runner{busy: true, runID: "one", runRepo: "checkout", runExecutor: "codex", openCodeCtx: ctx, openCodeCancel: cancel}
+	for i := 0; i < 8; i++ {
+		if !r.direct(streamIn{RunID: "one", Text: fmt.Sprint(i), Type: "enqueue"}) {
+			t.Fatal("failed to enqueue")
+		}
+	}
+	before := r.pendingSnapshot()
+	for _, action := range []streamIn{
+		{Type: "enqueue", RunID: "one", Text: "overflow"},
+		{Type: "steer_queued", RunID: "one", ID: before[3].ID},
+		{Type: "interrupt_queued", RunID: "one", ID: "q-removed"},
+		{Type: "interrupt_queued", RunID: "stale", ID: before[3].ID},
+		{Type: "interrupt_queued", RunID: "one", ID: before[3].ID, Text: "replacement"},
+	} {
+		if r.direct(action) || ctx.Err() != nil || len(r.pending) != 8 {
+			t.Fatal("invalid action changed the queue or interrupted", action)
+		}
+	}
+	if !r.direct(streamIn{Type: "interrupt_queued", RunID: "one", ID: before[3].ID}) || ctx.Err() == nil || len(r.pending) != 8 {
+		t.Fatal("full queue cannot promote a pending message")
+	}
+	for index, old := range []int{3, 0, 1, 2, 4, 5, 6, 7} {
+		item := r.pending[index]
+		if item.ID != before[old].ID || item.Text != fmt.Sprint(old) || item.Repository != "checkout" || item.Meta.(map[string]any)["executor"] != "codex" {
+			t.Fatalf("unexpected pending item %#v", item)
+		}
 	}
 }
 
@@ -534,10 +591,10 @@ func TestRunControlExternalApproval(t *testing.T) {
 	defer cancel()
 	pw := &permWait{cancel: make(chan struct{})}
 	r := &runner{busy: true, runID: "one", runRepo: "checkout", runExecutor: "codex", openCodeCtx: ctx, openCodeCancel: cancel, perms: map[string]*permWait{"p": pw}}
-	if r.direct("one", "wrong", "steer") || !r.direct("one", "later", "enqueue") || ctx.Err() != nil {
+	if r.direct(streamIn{RunID: "one", Text: "wrong", Type: "steer"}) || !r.direct(streamIn{RunID: "one", Text: "later", Type: "enqueue"}) || ctx.Err() != nil {
 		t.Fatal("queue must work without steering or approving a tool")
 	}
-	if !r.direct("one", "", "interrupt") || ctx.Err() == nil || len(r.pending) != 1 || r.pending[0].Repository != "checkout" || r.pending[0].Meta.(map[string]any)["executor"] != "codex" {
+	if !r.direct(streamIn{RunID: "one", Type: "interrupt"}) || ctx.Err() == nil || len(r.pending) != 1 || r.pending[0].Repository != "checkout" || r.pending[0].Meta.(map[string]any)["executor"] != "codex" {
 		t.Fatal("interrupt must keep queued work and the selected executor")
 	}
 	select {

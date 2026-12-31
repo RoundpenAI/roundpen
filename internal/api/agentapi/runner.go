@@ -183,8 +183,7 @@ type statusSnapshot struct {
 	Thought string        `json:"thought,omitempty"`
 	Perm    *permSnapshot `json:"perm,omitempty"`
 	Pending []pendingItem `json:"pending,omitempty"`
-	// Steer reports whether this runtime accepts mid-turn injection; false
-	// tells the composer to queue instead.
+	// Steer controls whether queued messages can be sent to the active Run.
 	Steer    bool   `json:"steer"`
 	QueueVer uint64 `json:"queueVersion"`
 }
@@ -479,18 +478,21 @@ func (r *runner) steer(text, clientMsgID string) {
 	r.broadcast(r.queueFrame())
 }
 
+func (r *runner) pendingIndexLocked(id string) int {
+	for i, item := range r.pending {
+		if item.ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
 // unqueue pulls a queued message back before it runs. The store call runs
 // under the lock so a message can never be drained into a turn between the
 // queue removal and the cancelled marker.
 func (r *runner) unqueue(messageID string, c *streamClient) {
 	r.mu.Lock()
-	idx := -1
-	for i, it := range r.pending {
-		if it.ID == messageID {
-			idx = i
-			break
-		}
-	}
+	idx := r.pendingIndexLocked(messageID)
 	if idx < 0 {
 		r.mu.Unlock()
 		c.write(streamOut{Type: "error", Message: "消息已开始执行，无法撤回"})

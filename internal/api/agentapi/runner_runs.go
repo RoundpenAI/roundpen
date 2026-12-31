@@ -266,18 +266,44 @@ func (r *runner) promptOpenCode(ctx context.Context, runID, repo, text, executor
 
 // direct targets the Run the user saw. Queue remains available independently
 // of runtime steering, including external executors and permission waits.
-func (r *runner) direct(expected, text, kind string) bool {
-	text = strings.TrimSpace(text)
-	if expected == "" || (text == "" && kind != "interrupt") || len(text) > 32768 {
+func (r *runner) direct(in streamIn) bool {
+	expected, kind := in.RunID, in.Type
+	text := strings.TrimSpace(in.Text)
+	r.mu.Lock()
+	if expected == "" || !r.busy || r.runID != expected || r.clearPending || r.interrupting {
+		r.mu.Unlock()
 		return false
 	}
-	r.mu.Lock()
-	if !r.busy || r.runID != expected || r.clearPending || r.interrupting {
+	// Resolve the ID under the same lock as dequeue. A stale click cannot
+	// insert another copy, replace the text or stop the next Run.
+	idx := -1
+	if kind == "steer_queued" || kind == "interrupt_queued" {
+		idx = r.pendingIndexLocked(in.ID)
+		if text != "" || !strings.HasPrefix(in.ID, "q-") || idx < 0 {
+			r.mu.Unlock()
+			return false
+		}
+		item := r.pending[idx]
+		kind = strings.TrimSuffix(kind, "_queued")
+		if kind == "steer" {
+			meta, _ := item.Meta.(map[string]any)
+			executor, _ := meta["executor"].(string)
+			if item.RetryOf != "" || item.Repository != r.runRepo || executor != r.runExecutor {
+				r.mu.Unlock()
+				return false
+			}
+		}
+		text = item.Text
+	} else if in.ID != "" {
+		r.mu.Unlock()
+		return false
+	}
+	if (text == "" && kind != "interrupt") || len(text) > 32768 {
 		r.mu.Unlock()
 		return false
 	}
 	if kind == "enqueue" || kind == "interrupt" {
-		if text != "" && len(r.pending) >= 8 {
+		if idx < 0 && text != "" && len(r.pending) >= 8 {
 			r.mu.Unlock()
 			return false
 		}
@@ -295,7 +321,12 @@ func (r *runner) direct(expected, text, kind string) bool {
 				pw.cancelOnce.Do(func() { close(pw.cancel) })
 			}
 		}
-		if text != "" {
+		if idx >= 0 {
+			// Reorder the original item, including its repository and executor.
+			next := r.pending[idx]
+			copy(r.pending[1:idx+1], r.pending[:idx])
+			r.pending[0] = next
+		} else if text != "" {
 			next := pendingItem{ID: "q-" + uuid.NewString(), Repository: r.runRepo, Text: text, Meta: map[string]any{"type": "user", "executor": r.runExecutor}}
 			if kind == "interrupt" {
 				r.pending = append([]pendingItem{next}, r.pending...)
@@ -312,8 +343,16 @@ func (r *runner) direct(expected, text, kind string) bool {
 		r.mu.Unlock()
 		return false
 	}
+	var queue queueSnapshot
+	if idx >= 0 {
+		r.pending = append(r.pending[:idx], r.pending[idx+1:]...)
+		queue = r.queueFrameLocked()
+	}
 	msg, err := r.handler.Store.AddRunMessage(r.ctx, r.session.ID, expected, agentsession.RoleUser, text, map[string]string{"type": "steer", "executor": r.runExecutor, "progress": r.takeProgressLocked()})
 	r.mu.Unlock()
+	if idx >= 0 {
+		r.broadcast(queue)
+	}
 	if err != nil {
 		r.broadcast(streamOut{Type: "error", Message: "补充已送达，未能保存到历史记录", RunID: expected})
 		return true

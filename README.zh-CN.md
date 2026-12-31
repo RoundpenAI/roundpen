@@ -56,9 +56,15 @@ docker compose exec roundpend cat /data/bootstrap-admin-credentials.txt
 
 ### 运行时继续发消息
 
-- **补充到本轮**（Enter）把新指令交给当前助手，在下一次模型请求时生效。等待审批或使用独立的 Codex、OpenCode 命令行时，Enter 改为排队。Shift + Enter 换行。
-- **排到下一轮**（⌘ / Ctrl + Enter）按发送顺序新建 Run，沿用当前仓库和执行器。最多排队 8 条，可以撤回到输入框。排队不会批准工具操作。队列保存在内存中，服务重启会清空。
-- **中断并发送** 停止当前 Run，将新消息放在队首。**停止运行** 只中断当前任务，已排队的消息会继续执行。中断不会回滚已完成的文件修改。
+运行中按 Enter、⌘ / Ctrl + Enter 或点击发送箭头，消息会按顺序排队。Shift + Enter 换行。每条消息默认沿用当前仓库和执行器，在前一条结束后新建 Run。排队不会批准工具操作。最多排队 8 条，服务重启会清空队列。
+
+在排队的消息旁选择操作。
+
+- **补充到本轮** 将这条消息交给当前助手，从队列中移除。等待审批或使用独立的 Codex、OpenCode 命令行时，此操作不可用。
+- **中断并发送** 停止当前 Run，优先执行选中的消息。其余消息顺序不变。
+- **撤回** 将内容放回输入框，同时保留现有草稿。
+
+工具栏的停止按钮只中断正在运行的任务。已排队的消息会继续执行，已完成的文件修改会保留。
 
 ### 在 NAS 上预览项目
 
@@ -109,6 +115,10 @@ docker compose exec roundpend cat /data/bootstrap-admin-credentials.txt
 | Rust | `rust-toolchain.toml`、`rust-toolchain`、`Cargo.toml`、`Cargo.lock` |
 
 没有声明文件的 Git 项目可以手选语言。检查阶段只读取项目声明、探测已有工具。准备阶段安装工具链，并将 Python 虚拟环境放在仓库外。依赖安装命令会单独列出，项目脚本留给后续任务按授权执行。新建的开发容器按用户持久缓存，旧容器若只有临时缓存，界面会提示。
+
+持久化 Docker 开发沙箱里，助手可以把命令安装到 `~/.local/bin`。交互和定时任务的 Bash 都会搜索这个目录，项目工具链和系统命令优先。安装需要的库也可以保存在用户目录。系统级安装仍受容器用户权限限制。
+
+沙箱沿用工作区属主的 UID 和 GID。当标准镜像缺少对应账号时，Roundpen 会在容器内补齐记录，让 SSH、Git 和 rsync 找到 `/home/roundpen`。SSH 连接仍需有效的密钥和已验证的目标主机公钥。
 
 飞牛默认优先国内镜像，其他安装方式默认使用官方源。管理员可设置 `ROUNDPEN_DEV_MIRROR` 为 `cn`、`official` 或 `offline` 并重启服务。禁止联网时仅复用已有工具。容器镜像拉取由 `ROUNDPEN_IMAGE_MIRRORS` 单独控制。详见[镜像来源和适用范围](docs/development-environments.md)。
 

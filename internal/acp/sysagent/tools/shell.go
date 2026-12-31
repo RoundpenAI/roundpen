@@ -206,6 +206,7 @@ func RegisterShell(r *Registry, binder *AgentBinder) {
 		Name: "Bash",
 		Description: "Run a shell command in the selected Git Run repository or the session working directory. " +
 			"Use for git, builds, tests, and other command-line work. " +
+			"Persistent agent shells include /home/roundpen/.local/bin in PATH. Prefer user installs there and keep managed toolchain shims intact. " +
 			"The call waits briefly for the command to finish. If it is still running, Bash returns a job id and the command keeps going; " +
 			"read it with BashOutput and stop it with KillShell. A new user message also ends the wait early. " +
 			"Set run_in_background to return the job id immediately. The Browser cannot run shell commands.",

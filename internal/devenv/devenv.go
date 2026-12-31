@@ -95,4 +95,10 @@ const ShellPrefix = `if [ -d /home/roundpen/.roundpen/dev/v1/shims ]; then
 elif [ -d /tmp/roundpen-dev-v1/shims ]; then
   export PATH="/tmp/roundpen-dev-v1/shims:$PATH"
 fi
+if [ "${HOME:-}" = /home/roundpen ]; then
+  case ":$PATH:" in
+    *":$HOME/.local/bin:"*) ;;
+    *) export PATH="$PATH:$HOME/.local/bin" ;;
+  esac
+fi
 `

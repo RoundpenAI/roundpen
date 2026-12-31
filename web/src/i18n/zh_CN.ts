@@ -2,13 +2,11 @@ import type { MessageKey } from './en.ts'
 
 /** Chinese UI copy (default). */
 export const zh_CN: Record<MessageKey, string> = {
-  'coding.controls': '运行中操作',
   'coding.interrupt': '中断并发送',
-  'coding.activePrompt': '回车补充本轮，⌘ / Ctrl + 回车排队',
   'coding.queueFull': '队列已满，请先撤回一条消息或等待下一轮开始。',
-  'coding.queuePrompt': '回车排到下一轮，不会执行审批',
+  'coding.queuePrompt': '输入下一条消息，回车排队…',
   'coding.steer': '补充到本轮',
-  'coding.enqueue': '排到下一轮',
+  'coding.enqueue': '加入队列',
   'coding.steered': '本轮补充',
   'coding.unqueue': '撤回',
   'coding.queued': '待执行',

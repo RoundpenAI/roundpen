@@ -11,6 +11,7 @@ import { agents, assistantsApi, runsApi, type OpenCodeService, type ReviewReason
 import { configuredModel, openCodeLabel, serviceName, serviceOption, systemService } from '../lib/openCode'
 import { CodexAccount } from './CodexAccount'
 import { OpenCodePanel } from './OpenCodePanel'
+import type { RunAction } from '../lib/useRunSession'
 import type { useRunImages } from '../lib/useRunImages'
 import { RunRepoPicker } from './RunRepoPicker'
 import { useT } from '../i18n'
@@ -145,8 +146,7 @@ type ComposerProps = {
   onTrust?: (enabled: boolean) => void
   restore: (text: string) => void
   canSteer: boolean
-  activeNumber?: number
-  direct?: (kind: 'steer' | 'enqueue' | 'unqueue' | 'interrupt', text: string) => Promise<boolean>
+  direct?: (action: RunAction) => Promise<boolean>
   pendingRuns?: {id: string; text: string}[]
   directing?: boolean
   project?: import('../api').Project
@@ -268,18 +268,24 @@ export function RunComposer(props: ComposerProps) {
   }
   const controlDisabled = !connected || props.directing || images.sending
   const queueFull = (props.pendingRuns?.length ?? 0) >= 8
-  const sendDuringRun = (kind: 'steer' | 'enqueue' | 'interrupt') => images.send(draft, async text => {
-    const sent = await props.direct?.(kind, text)
-    if (sent && input.current?.value === draft) change('')
-    return !!sent
-  })
-  const send = (queue = false) => {
-    if (locked) {
-      const enqueue = queue || !props.canSteer
-      if (props.direct && hasDraft && !controlDisabled && !(enqueue && queueFull)) void sendDuringRun(enqueue ? 'enqueue' : 'steer')
+  const queueList = useRef<HTMLOListElement>(null)
+  const [expandedItem, expandItem] = useState('')
+  const tailId = props.pendingRuns?.at(-1)?.id
+  useEffect(() => {
+    const list = queueList.current
+    if (list && tailId) list.scrollTop = list.scrollHeight
+  }, [tailId])
+  const send = () => {
+    if (!locked) {
+      if (ready) void images.send(draft, submit)
       return
     }
-    if (ready) void images.send(draft, submit)
+    if (!props.direct || !hasDraft || controlDisabled || queueFull) return
+    void images.send(draft, async text => {
+      const sent = await props.direct?.({ type: 'enqueue', text })
+      if (sent && input.current?.value === draft) change('')
+      return !!sent
+    })
   }
   const allowRules = !!(valid && repository && ownChat && (!props.openCode || direct))
   const allowTree = valid && repository && !props.project && repository !== '.' && !repository.startsWith('worktrees/')
@@ -294,8 +300,25 @@ export function RunComposer(props: ComposerProps) {
       </Modal>}
       {runs && <RunIntro shell={shell} />}
       <div className="run-composer" onKeyDown={e => { if (e.key === 'Escape') setMore(false) }}>
+        {props.direct && !!props.pendingRuns?.length && (
+          <ol ref={queueList} className="run-queue" aria-label={t('coding.queued')} aria-live="polite">
+            {props.pendingRuns.map(({ id, text }, i) => <li key={id}>
+              <span aria-hidden="true">{i + 1}</span>
+              <button type="button" className="rp-truncate" title={text} aria-expanded={expandedItem === id}
+                onClick={() => expandItem(expandedItem === id ? '' : id)}>{text}</button>
+              {props.canSteer && <button className="rp-link" disabled={controlDisabled}
+                onClick={() => void props.direct?.({ type: 'steer_queued', id })}>{t('coding.steer')}</button>}
+              <button className="rp-link interrupt" disabled={controlDisabled}
+                onClick={() => void props.direct?.({ type: 'interrupt_queued', id })}>{t('coding.interrupt')}</button>
+              <button className="rp-link" disabled={controlDisabled} onClick={async () => {
+                if (await props.direct?.({ type: 'unqueue', id })) props.restore(text)
+              }}>{t('coding.unqueue')}</button>
+            </li>)}
+          </ol>
+        )}
+        {props.direct && queueFull && hasDraft && <small role="status">{t('coding.queueFull')}</small>}
         {images.preview}
-        <textarea aria-label={t('run.task')} placeholder={t(props.direct ? props.canSteer ? 'coding.activePrompt' : 'coding.queuePrompt'
+        <textarea aria-label={t('run.task')} placeholder={t(props.direct ? 'coding.queuePrompt'
           : runs ? 'run.placeholder' : props.startsNewRun ? 'run.newPrompt' : 'run.next')}
           ref={input} value={draft} onPaste={images.paste} readOnly={images.sending} rows={runs ? 2 : 1} onChange={e => change(e.target.value)}
           onKeyDown={e => {
@@ -303,7 +326,7 @@ export function RunComposer(props: ComposerProps) {
             // Safari can end composition before the keydown that confirms a candidate.
             if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
             e.preventDefault()
-            if (!e.repeat) send(e.ctrlKey || e.metaKey)
+            if (!e.repeat) send()
           }} />
         {mention != null && files.length > 0 && <div className="coding-actions">
           {files.map(file => <button type="button" className="rp-link" key={file} onClick={() => {
@@ -312,27 +335,6 @@ export function RunComposer(props: ComposerProps) {
           }}>{file}</button>)}
         </div>}
         {(matches?.error || repoError) && <small role="status">{matches?.error || repoError}</small>}
-        {props.direct && <>
-          {!!props.pendingRuns?.length && <div className="run-queue" aria-live="polite">
-            {props.pendingRuns.map((item, i) => <div key={item.id}>
-              <span>{t('coding.queued')} {i + 1}</span>
-              <span className="rp-truncate" title={item.text}>{item.text}</span>
-              <button type="button" className="rp-link" disabled={controlDisabled} onClick={async () => {
-                if (await props.direct?.('unqueue', item.id)) props.restore(item.text)
-              }}>{t('coding.unqueue')}</button>
-            </div>)}
-          </div>}
-          {queueFull && <small role="status">{t('coding.queueFull')}</small>}
-          <div className="coding-actions run-controls" role="group" aria-label={t('coding.controls')}>
-            {props.activeNumber && <span>Run #{props.activeNumber}</span>}
-            {props.canSteer && <button className="rp-primary" disabled={!hasDraft || controlDisabled}
-              onClick={() => void sendDuringRun('steer')}>{t('coding.steer')}</button>}
-            <button className={props.canSteer ? 'rp-link' : 'rp-primary'} disabled={!hasDraft || queueFull || controlDisabled}
-              onClick={() => void sendDuringRun('enqueue')}>{t('coding.enqueue')}</button>
-            {hasDraft && <button className="rp-link interrupt" disabled={queueFull || controlDisabled}
-              onClick={() => void sendDuringRun('interrupt')}>{t('coding.interrupt')}</button>}
-          </div>
-        </>}
         {more && props.project && <div className="project-context">
           <Link to={'/projects/' + props.project.key}><IconFolder /> {props.project.name}</Link>
           <span>{props.project.repoPath} · {t('projects.contextHint')}</span>
@@ -408,16 +410,22 @@ export function RunComposer(props: ComposerProps) {
             disabled={images.sending} title={t('run.moreOptions')} aria-label={t('run.moreOptions')} onClick={() => setMore(!more)}>
             <IconSetting />{allowRules && props.useRules && <i title={t('coding.rules')} />}
           </button>}
-          {locked ? (
-            <button className="rp-primary run-stop" aria-label={t(queued ? 'run.dequeued' : 'run.pause')} onClick={() => props.direct ? void props.direct('interrupt', '') : cancel()} disabled={!queued && controlDisabled}>
-              <IconStop /><span>{t(queued ? 'run.dequeued' : 'run.pause')}</span>
+          {locked ? <>
+            <button className="rp-primary run-stop" aria-label={t(queued ? 'run.dequeued' : 'run.pause')}
+              title={t(queued ? 'run.dequeued' : 'run.pause')} disabled={!queued && controlDisabled}
+              onClick={() => props.direct ? void props.direct({ type: 'interrupt' }) : cancel()}>
+              <IconStop />{!props.direct && <span>{t(queued ? 'run.dequeued' : 'run.pause')}</span>}
             </button>
-          ) : resume ? (
+            {props.direct && hasDraft && <button className="rp-primary run-enqueue" title={t('coding.enqueue')}
+              aria-label={t('coding.enqueue')} disabled={controlDisabled || queueFull} onClick={send}>
+              <IconArrowUp />
+            </button>}
+          </> : resume ? (
             <button type="button" className="rp-primary" aria-label={submitLabel} disabled={!connected || preparing || (system && !selected)}
               onClick={() => submit(t('run.resumePrompt'))}><IconPlay /><span>{submitLabel}</span></button>
           ) : (
             <button className="rp-primary" aria-label={submitLabel} title={t('run.shortcut')} disabled={!ready}
-              aria-keyshortcuts="Enter Control+Enter Meta+Enter" onClick={() => send()}>
+              aria-keyshortcuts="Enter Control+Enter Meta+Enter" onClick={send}>
               {runs || props.startsNewRun ? <IconPlay /> : <IconArrowUp />}<span>{submitLabel}</span>
             </button>
           )}

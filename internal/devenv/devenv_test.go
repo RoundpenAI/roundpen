@@ -43,3 +43,21 @@ func TestToolchainCache(t *testing.T) {
 		t.Fatalf("guest: %v\n%s", err, out)
 	}
 }
+
+func TestShellUserBin(t *testing.T) {
+	for _, home := range []string{"/home/roundpen", "/tmp", "/"} {
+		cmd := exec.Command("sh", "-c", ShellPrefix+ShellPrefix+`printf '%s' "$PATH"`)
+		cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "/usr/bin:/bin"
+		if home == "/home/roundpen" {
+			want += ":/home/roundpen/.local/bin"
+		}
+		if !strings.HasSuffix(string(out), want) {
+			t.Fatalf("HOME=%s PATH=%s", home, out)
+		}
+	}
+}

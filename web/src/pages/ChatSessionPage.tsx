@@ -205,8 +205,8 @@ function Session({ id }: { id: string }) {
   const composer = (
     <RunComposer images={images} project={project} assistantId={assistant?.id} sessionId={id} draft={draft} change={setDraft} submit={submit} repository={repository} setRepository={setRepository}
       useRules={!!repository && rulesRepo === repository} onTrust={enable => trust(enable ? repository || '' : '')}
-      direct={controls && activeId ? (kind, text) => live.direct(kind, activeId, text) : undefined}
-      restore={fill} activeNumber={current?.number} canSteer={live.canSteer && !perm}
+      direct={controls && activeId ? action => live.direct(activeId, action) : undefined}
+      restore={fill} canSteer={live.canSteer && !perm}
       pendingRuns={live.pendingRuns} directing={live.directing}
       services={session?.openCodeServices}
       modelOwner={session?.providerId === 'sysadmin' && (!session.kind || session.kind === 'chat') ? session.userId : undefined}
