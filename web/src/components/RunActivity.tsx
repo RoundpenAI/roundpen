@@ -11,6 +11,7 @@ import type { Run, RunWork, WorkEntry } from '../lib/runs'
 import { SentImages } from './RunImages'
 import { splitImagePrompt } from '../lib/runDrafts'
 import { downloadWorkspacePaths } from '../lib/workspaceDownload'
+import { AppMarkdown } from './AppMarkdown'
 
 // Keep large outputs out of the document until the individual step is opened.
 function Step({ label, children, issue }: { label: ReactNode; children: ReactNode; issue?: boolean }) {
@@ -72,7 +73,10 @@ function WorkItem({ entry, active, issue, hint }: EntryProps) {
   const t = useT()
   switch (entry.type) {
     case 'progress':
-      return <p className="work-note">{entry.legacy && <small>{t('run.updates')}</small>}{entry.text}</p>
+      return <div className="work-note">
+        {entry.legacy && <small>{t('run.updates')}</small>}
+        <AppMarkdown className="run-markdown" raw={entry.text} />
+      </div>
     case 'steer': {
       const { text, paths } = splitImagePrompt(entry.text)
       return <><p className="work-note work-steer">{t('coding.steered')} · {text}</p><SentImages paths={paths} /></>

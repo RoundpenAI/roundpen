@@ -6,7 +6,6 @@ import {
   Card,
   Checkbox,
   Input,
-  MarkdownRender,
   Modal,
   Select,
   Spin,
@@ -18,6 +17,7 @@ import {
   Typography,
 } from '@douyinfe/semi-ui-19'
 import { IconArrowLeft, IconPlus, IconRefresh } from '@douyinfe/semi-icons'
+import { AppMarkdown } from '../components/AppMarkdown'
 import {
   assistantsApi,
   allowedTargets,
@@ -792,7 +792,7 @@ function DocVersion({
             </Typography.Text>
           ) : (
             <div style={{ overflowX: 'auto', overflowWrap: 'anywhere' }}>
-              <MarkdownRender raw={body} format="md" />
+              <AppMarkdown raw={body} />
             </div>
           )
         ) : bodyError ? (

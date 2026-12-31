@@ -2,6 +2,11 @@ import type { MessageKey } from './en.ts'
 
 /** Chinese UI copy (default). */
 export const zh_CN: Record<MessageKey, string> = {
+  'markdown.note': '说明',
+  'markdown.tip': '提示',
+  'markdown.important': '重要',
+  'markdown.warning': '警告',
+  'markdown.caution': '注意风险',
   'coding.interrupt': '中断并发送',
   'coding.queueFull': '队列已满，请先撤回一条消息或等待下一轮开始。',
   'coding.queuePrompt': '输入下一条消息，回车排队…',

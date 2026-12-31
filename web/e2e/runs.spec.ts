@@ -1623,6 +1623,72 @@ for (const width of [1280, 390]) {
   })
 }
 
+test('Markdown in work notes and answers opens previews without losing the conversation', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 })
+  await openRuns(page)
+  const intro = '先查看偏好设置页是如何提交的：这个报错通常是因为在沙箱 iframe 里，`<form>` 触发了原生提交。' +
+    '\n\n- **检查** [示例](/preview-example)\n- [已完成](color:green)'
+  const reply = '[打开预览](/preview-example) 和 https://example.com/docs\n\n> [!WARNING]\n> 请先**确认**。\n\n' +
+    '[异常](color:red) [未知](color:invalid) `[示例](color:red)` [无效](javascript:alert%281%29)'
+  const output = '**原始日志** [示例](/preview-example)'
+  const messages = [rows[0],
+    { ...rows[2], meta: { ...rows[2].meta, progress: intro, output: { exitCode: 0, stdout: output } } },
+    { ...rows[3], content: intro + reply, meta: { ...rows[3].meta, answerStart: Array.from(intro).length } }]
+  await page.route('**/v1/agent-sessions/sess-seed/messages', r => r.fulfill({ json: { messages } }))
+  await page.context().route('**/preview-example', r => r.fulfill({ contentType: 'text/html; charset=utf-8', body: '<h1>预览内容</h1>' }))
+  await page.goto(session + '?run=1')
+  const chatURL = page.url()
+  const answer = page.locator('.run-answer > .run-markdown')
+  await expect(answer.locator('.md-alert')).toContainText('警告')
+  await expect(answer.locator('.md-alert strong').last()).toHaveText('确认')
+  await expect(answer.locator('a')).toHaveCount(2)
+  await expect(answer.locator('.semi-markdownRender-simple-code')).toHaveText('[示例](color:red)')
+  await expect(answer.locator('[data-color=red].md-color')).toHaveText('异常')
+  await page.getByLabel('任务描述').fill('下一条草稿')
+  await page.locator('.run-work-bar').click()
+  const note = page.locator('.work-note')
+  await expect(note.locator('.semi-markdownRender-simple-code')).toHaveText('<form>')
+  await expect(note.locator('form')).toHaveCount(0)
+  await expect(note.locator('li strong')).toHaveText('检查')
+  const green = note.locator('.md-color[data-color=green]')
+  await expect(green).toHaveText('已完成')
+  await page.evaluate(() => document.body.removeAttribute('theme-mode'))
+  await expect(green).toHaveCSS('color', 'rgb(8, 121, 84)')
+  await page.evaluate(() => document.body.setAttribute('theme-mode', 'dark'))
+  await expect(green).toHaveCSS('color', 'rgb(104, 212, 168)')
+  await page.locator('.work-tree details summary').first().click()
+  await expect(page.locator('.run-preview pre').last()).toContainText(output)
+  await expect(page.locator('.run-preview a')).toHaveCount(0)
+  for (const link of await page.locator('.rp-markdown a').all()) {
+    await expect(link).toHaveAttribute('target', '_blank')
+    await expect(link).toHaveAttribute('rel', /noopener/)
+  }
+  for (const link of [note.getByRole('link'), answer.getByRole('link', { name: '打开预览' })]) {
+    const opened = page.waitForEvent('popup')
+    await link.click()
+    const preview = await opened
+    await expect(preview.getByRole('heading')).toHaveText('预览内容')
+    expect(await preview.evaluate(() => window.opener === null)).toBe(true)
+    await preview.close()
+    await expect(page).toHaveURL(chatURL)
+    await expect(page.getByLabel('任务描述')).toHaveValue('下一条草稿')
+    await expect(note).toBeVisible()
+  }
+})
+
+test('legacy progress renders Markdown separately from the final answer', async ({ page }) => {
+  await openRuns(page)
+  const intro = '查看 **偏好** 和 `<form>`'
+  const messages = [rows[0], { ...rows[3], content: intro + '已检查',
+    meta: { ...rows[3].meta, answerStart: Array.from(intro).length } }]
+  await page.route('**/v1/agent-sessions/sess-seed/messages', r => r.fulfill({ json: { messages } }))
+  await page.goto(session + '?run=1')
+  await page.locator('.run-work-bar').click()
+  await expect(page.locator('.work-note strong')).toHaveText('偏好')
+  await expect(page.locator('.work-note .semi-markdownRender-simple-code')).toHaveText('<form>')
+  await expect(page.locator('.run-answer > .run-markdown')).toHaveText('已检查')
+})
+
 test('work tree interleaves explanations with command groups before the answer', async ({ page }) => {
   await openRuns(page)
   const time = '2026-12-31T21:32:10'

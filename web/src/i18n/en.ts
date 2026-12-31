@@ -1,5 +1,10 @@
 /** English UI copy (settings + app shell). Source for MessageKey. */
 export const en = {
+  'markdown.note': 'Note',
+  'markdown.tip': 'Tip',
+  'markdown.important': 'Important',
+  'markdown.warning': 'Warning',
+  'markdown.caution': 'Caution',
   'coding.interrupt': 'Interrupt and send',
   'coding.queueFull': 'Queue full. Remove a message or wait for the next Run.',
   'coding.queuePrompt': 'Press Enter to queue a message…',

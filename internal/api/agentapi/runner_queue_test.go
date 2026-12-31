@@ -250,6 +250,13 @@ func TestOpenCodeRetryKeepsOriginalExecutor(t *testing.T) {
 	r.finishTrackedRun(t.Context(), "cancelled", "cancelled")
 }
 
+func TestOpenCodeChatMarkdownGuide(t *testing.T) {
+	got := openCodeChatPrompt("previous turn\n", "给我预览")
+	if !strings.Contains(got, sysagent.WebMarkdownGuide) || !strings.HasSuffix(got, "previous turn\nCurrent request:\n给我预览") {
+		t.Fatal("missing rendering guidance or changed conversation order")
+	}
+}
+
 func TestOpenCodeHistoryPersistsOnlyOptedInDialogue(t *testing.T) {
 	r, store := queueTestRunner(t, "")
 	ctx := t.Context()

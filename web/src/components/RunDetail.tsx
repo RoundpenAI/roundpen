@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { MarkdownRender, Spin, Toast } from '@douyinfe/semi-ui-19'
+import { Spin, Toast } from '@douyinfe/semi-ui-19'
 import {
   IconArrowLeft, IconCheckList, IconChevronDown, IconChevronRight, IconCopy,
   IconEdit, IconMore, IconRefresh,
@@ -17,6 +17,7 @@ import { SentImages } from './RunImages'
 import { splitImagePrompt } from '../lib/runDrafts'
 import { RunStatus, RunTime } from './RunHome'
 import { RunDelivery, RunOutputs } from './RunDelivery'
+import { AppMarkdown } from './AppMarkdown'
 
 function Request({ text: raw }: { text: string }) {
   const { text, paths } = splitImagePrompt(raw)
@@ -146,7 +147,7 @@ export function RunDetail({ run, latest, assistantName, fill, shell, retry, stor
       {run.followUps.map(({ request, priorReply, priorError, priorWork }) => (
         <Fragment key={request.id}>
           <RunActivity run={run} work={priorWork} active={false} focusIssue={0} />
-          {priorReply && <MarkdownRender className="run-markdown" raw={priorReply} format="md" />}
+          {priorReply && <AppMarkdown className="run-markdown" raw={priorReply} />}
           {priorError && <details className="run-error">
             <summary>{t('run.errorDetail')}</summary><pre>{priorError}</pre>
           </details>}
@@ -174,7 +175,7 @@ export function RunDetail({ run, latest, assistantName, fill, shell, retry, stor
           finishedAt={record?.finishedAt} active={active} reviewApproval={reviewApproval} />
         {run.reply && (run.request.meta?.reviewOf
           ? active ? <pre>{run.reply}</pre> : <PatchReview run={run} fix={run.state === 'finished' ? launch : undefined} />
-          : <MarkdownRender className="run-markdown" raw={run.reply} format="md" />)}
+          : <AppMarkdown className="run-markdown" raw={run.reply} />)}
         {!active && <RunOutputs outputs={record?.outputs} />}
         {run.error && <details className="run-error">
           <summary>{t('run.errorDetail')}</summary>

@@ -206,6 +206,13 @@ func TestAgent_ReplaysPersistedHistory(t *testing.T) {
 	var sawPrior atomic.Bool
 	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
+		var request struct {
+			Messages []struct{ Role, Content string }
+		}
+		if err := json.Unmarshal(body, &request); err != nil || len(request.Messages) == 0 ||
+			request.Messages[0].Role != "system" || !strings.Contains(request.Messages[0].Content, sysagent.WebMarkdownGuide) {
+			t.Error("resumed conversation missing Markdown guidance in the model's system message")
+		}
 		if strings.Contains(string(body), "yesterday question") && strings.Contains(string(body), "try again") {
 			sawPrior.Store(true)
 		}
