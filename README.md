@@ -44,9 +44,19 @@ Select **Approval cancelled**, **Question cancelled** or **Command failed** in t
 3. **Prepare the tools you need.** Open **Development environment** to inspect requirements, source files and available space. Select the relevant folders and click **Prepare selected**. Minimal images prompt for a one-time setup. Skip this step for a code review.
 4. **Run and review.** Click **Start run**. Review the answer, command output and Git diff. The diff includes new, unignored files. Avoid concurrent edits to the repository during a Run. You can confirm a local branch commit and draft a pull request. You control when to push or publish it.
 
+### Send messages during a Run
+
+- **Send to current Run** (Enter) adds an instruction to the next model request. During approval or in a standalone Codex or OpenCode CLI session, Enter queues the message. Use Shift + Enter for a new line.
+- **Queue next Run** (⌘ / Ctrl + Enter) schedules a separate Run with the same repository and executor. Remove a message to return it to the composer. Queuing never grants tool permissions. Up to eight messages wait in memory until processed or the service restarts.
+- **Interrupt and send** stops the current Run and puts your new message first. Stopping alone leaves the queue intact. Completed file edits remain in the workspace.
+
+### Preview a project on the NAS
+
+After building a static site, open the preview from the project. Reopening the same build reuses its temporary data. The entry link requires the project owner’s login. You can generate a separate share link. Anyone with the resulting preview URL can access it for up to an hour. Revoking previews clears the links and temporary data. Pages can read and write JSON with GET and PUT at `./_data/key`. Keep sensitive data out of previews.
+
 ### Use Codex with a personal ChatGPT plan
 
-Sign in to Codex with ChatGPT on your computer. Open a trusted Roundpen installation over HTTPS, choose **Codex** in the composer and import or paste `~/.codex/auth.json`. See [Codex credential storage](https://developers.openai.com/codex/auth/#credential-storage) if the file is missing. Keep this file out of chat, support tickets and repositories.
+Sign in to Codex with ChatGPT on your computer. Open a trusted Roundpen installation over HTTPS, choose **Codex** from the model menu in the composer and import or paste `~/.codex/auth.json`. See [Codex credential storage](https://developers.openai.com/codex/auth/#credential-storage) if the file is missing. Keep this file out of chat, support tickets and repositories.
 
 Roundpen encrypts the login per user and checks its format. Codex checks access at runtime. Enable developer site access and Docker for the assistant. Older images download the client on first use. OpenAI receives the task, files read and tool results. Runs use the default Codex model. You can save Codex as your personal web chat default. Scheduled tasks and background agents cannot use this login.
 
@@ -64,7 +74,7 @@ Requests to this service share workspace usage. With [Use balance](https://openc
 
 ### Chat and run tasks with OpenCode
 
-Choose an assistant with network access to developer sites or higher. Click **OpenCode** in the composer. The first launch can take a few minutes. OpenCode and the model provider receive your task, files read and tool results. Keep sensitive data out. With Shell off, the assistant uses an empty temporary directory. With Shell on, use **Git** to select a checkout. OpenCode has no terminal access.
+Choose an assistant with network access to developer sites or higher. Choose **OpenCode Free** or **Personal Go** from the model menu in the composer. The first launch can take a few minutes. OpenCode and the model provider receive your task, files read and tool results. Keep sensitive data out. With Shell off, the assistant uses an empty temporary directory. With Shell on, use **Git** to select a checkout. OpenCode has no terminal access.
 
 - **OpenCode Free** needs no key. Roundpen checks the CLI catalog and stops if no eligible zero-cost model is available.
 - **OpenCode Go** uses your personal [OpenCode Console](https://opencode.ai/console) API key. Verify your key, check five-hour, weekly and monthly usage, then pick a model. Keys are encrypted per user. Disconnect to remove yours. Roundpen blocks a new Run if a limit is already reached. Disable [Use balance](https://opencode.ai/docs/console/go/#usage-beyond-limits) in OpenCode to prevent overage charges during a Run.

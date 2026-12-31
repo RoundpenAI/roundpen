@@ -36,14 +36,11 @@ export type SettingsSectionKey =
   | 'slots'
   | 'nas'
   | 'notifications'
-  | 'oauth'
-  | 'plugins'
   | 'llmgw'
   | 'webtools'
   | 'browser'
   | 'proxy'
   | 'env'
-  | 'automode'
   | 'prompts'
 
 export type SettingsGroupKey =

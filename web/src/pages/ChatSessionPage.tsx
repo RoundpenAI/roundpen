@@ -10,6 +10,7 @@ import { RunComposer, RunStatus } from '../components/RunHome'
 import { useT } from '../i18n'
 import { configuredModel, systemService } from '../lib/openCode'
 import { MetricsContext } from '../lib/productMetrics'
+import { useRunImages } from '../lib/useRunImages'
 import { useRunDrafts } from '../lib/runDrafts'
 import { collectRuns, runPrompt } from '../lib/runs'
 import { useRunSession } from '../lib/useRunSession'
@@ -31,6 +32,7 @@ function Session({ id }: { id: string }) {
   const [trialPack] = useState(() => (location.state as { skillPack?: string } | null)?.skillPack)
   const [params, setParams] = useSearchParams()
   const drafts = useRunDrafts()
+  const images = useRunImages(id)
   const metrics = useContext(MetricsContext)
   const [draft, setDraft] = useState(() => drafts.get(id))
   const [executorOverride, setOpenCode] = useState<string>()
@@ -42,9 +44,16 @@ function Session({ id }: { id: string }) {
   const [showBrowser, setShowBrowser] = useState(false)
   const [browserWidth, setBrowserWidth] = useState(40)
   const resizeBrowser = (percent: number) => setBrowserWidth(Math.min(72, Math.max(30, Math.round(percent))))
-  const live = useRunSession(id, refreshPending, { onRejected(text, options) {
+  const scroller = useRef<HTMLDivElement>(null)
+  const fill = (text: string) => {
+    const body = images.restore(text)
+    setDraft(prev => [prev.trimEnd(), body].filter(Boolean).join('\n'))
+    scroller.current?.parentElement?.querySelector('textarea')?.focus()
+  }
+  const live = useRunSession(id, refreshPending, { onQueueFailure: fill, onRejected(text, options) {
     if (!options.retryOf) {
-      setDraft(prev => [text, prev].filter(Boolean).join('\n'))
+      const body = images.restore(text)
+      setDraft(prev => [body, prev].filter(Boolean).join('\n'))
       setRepository(options.repository ?? null)
       setOpenCode(options.executor?.startsWith('opencode-go/') ? 'opencode-go/' : options.executor || '')
     }
@@ -53,7 +62,6 @@ function Session({ id }: { id: string }) {
   const { session, messages, perm, queued, busy, wsOpen, error, histReady } = live
   const assistant = assistants.find(a => a.id === session?.assistantId)
   const pendingHandled = useRef(false)
-  const scroller = useRef<HTMLDivElement>(null)
   const [dismissedTicket, setDismissedTicket] = useState<string | null>(null)
   const reviewingApproval = !!perm && dismissedTicket !== perm.ticketId
   const reviewApproval = perm ? () => setDismissedTicket(null) : undefined
@@ -143,8 +151,10 @@ function Session({ id }: { id: string }) {
 
   const submitPending = useEffectEvent((text: string) => {
     // Let the user review the handoff before sending it to an external service.
-    if (openCode) setDraft(prev => [prev, text].filter(Boolean).join('\n'))
-    else submit(text, true)
+    if (openCode) {
+      const body = images.restore(text)
+      setDraft(prev => [prev, body].filter(Boolean).join('\n'))
+    } else submit(text, true)
   })
 
   // Browser tasks hand off an explicit prompt when entering this route.
@@ -175,10 +185,6 @@ function Session({ id }: { id: string }) {
     {projectError ? <Link className="rp-link" to="/projects">{t('projects.loadFailed')} · {t('projects.back')}</Link> : <Spin />}
   </div>
 
-  const fill = (text: string) => {
-    setDraft(prev => [prev.trimEnd(), text].filter(Boolean).join('\n'))
-    scroller.current?.parentElement?.querySelector('textarea')?.focus()
-  }
   const retry = () => {
     if (!run?.request.runId || busy || queued) return
     const executor = run.request.meta?.executor
@@ -191,16 +197,21 @@ function Session({ id }: { id: string }) {
   const tools = pack && !project && (
     <Suspense fallback={null}><ChatSkillCards key={pack} sku={pack} fill={fill} /></Suspense>
   )
+  // The running turn can change while the user is viewing a previous Run,
+  // e.g. when the next queued prompt starts. Address the live Run explicitly.
+  const activeId = live.activeRunId || perm?.runId ||
+    (current && ['running', 'approval'].includes(current.state) ? current.request.runId : undefined)
+  const controls = busy && activeId && (!session?.kind || session.kind === 'chat')
   const composer = (
-    <RunComposer project={project} assistantId={assistant?.id} sessionId={id} draft={draft} change={setDraft} submit={submit} repository={repository} setRepository={setRepository}
+    <RunComposer images={images} project={project} assistantId={assistant?.id} sessionId={id} draft={draft} change={setDraft} submit={submit} repository={repository} setRepository={setRepository}
       useRules={!!repository && rulesRepo === repository} onTrust={enable => trust(enable ? repository || '' : '')}
-      direct={busy && current === run && run?.request.runId && live.canSteer
-        ? (kind, text) => live.direct(kind, run.request.runId!, text) : undefined}
+      direct={controls && activeId ? (kind, text) => live.direct(kind, activeId, text) : undefined}
+      restore={fill} activeNumber={current?.number} canSteer={live.canSteer && !perm}
       pendingRuns={live.pendingRuns} directing={live.directing}
       services={session?.openCodeServices}
       modelOwner={session?.providerId === 'sysadmin' && (!session.kind || session.kind === 'chat') ? session.userId : undefined}
       showOpenCode={session?.providerId === 'sysadmin' && !!assistant && assistant.networkTier !== 'none'}
-      openCode={busy || queued ? current?.request.meta?.executor || '' : openCode} setOpenCode={value => { setOpenCode(value); if (!value || configuredModel(value)) setContinueChat(false) }}
+      openCode={busy || queued ? current?.request.meta?.executor || '' : openCode} setOpenCode={value => { setOpenCode(value); if (value !== openCode) setContinueChat(false) }}
       continueChat={continueChat} setContinueChat={setContinueChat}
       connected={wsOpen} auto={live.autoMode} toggleAuto={live.toggleAuto}
       busy={busy} queued={queued} shell={assistant?.capabilities?.shell}
@@ -287,10 +298,11 @@ function Session({ id }: { id: string }) {
               ) : composer}
             </div>
           </div>
-          {perm ? (
+          {reviewingApproval && perm && (
             <RunApproval key={perm.ticketId} live={live} number={current?.number}
-              onClose={reviewingApproval ? () => setDismissedTicket(perm.ticketId) : undefined} />
-          ) : run && (
+              onClose={() => setDismissedTicket(perm.ticketId)} />
+          )}
+          {run && (
             <div className="run-dock">
               <div className="run-width">{tools}{composer}</div>
             </div>

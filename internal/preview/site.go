@@ -30,21 +30,35 @@ type Sites struct {
 }
 
 type site struct {
-	root    *os.Root
-	expires time.Time
-	mu      sync.Mutex
-	data    map[string][]byte
+	owner, project string
+	shared         bool
+	index          os.FileInfo
+	timer          *time.Timer
+	root           *os.Root
+	expires        time.Time
+	mu             sync.Mutex
+	data           map[string][]byte
 }
 
-const siteLifetime = time.Hour
+const (
+	siteLifetime  = time.Hour
+	maxOwnerSites = 32
+	maxSites      = 256
+)
+
+var ErrSiteLimit = errors.New("too many active previews")
 
 func (s *Sites) Mount(mux *http.ServeMux) {
 	mux.HandleFunc("/p/site/{ticket}/", s.serve)
 }
 
-// Issue takes ownership of a successfully opened output directory. The
-// directory descriptor pins that build root even if a symlink is swapped.
-func (s *Sites) Issue(root *os.Root) (string, error) {
+// Issue consumes root on success. An ordinary visit reuses the same build
+// without extending its lifetime. Explicit shares always have isolated data.
+func (s *Sites) Issue(root *os.Root, owner, project string, shared bool) (string, error) {
+	index, err := root.Lstat("index.html")
+	if err != nil || !index.Mode().IsRegular() || owner == "" || project == "" {
+		return "", errors.New("invalid site")
+	}
 	var nonce [16]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
 		return "", err
@@ -55,19 +69,55 @@ func (s *Sites) Issue(root *os.Root) (string, error) {
 	if s.live == nil {
 		s.live = make(map[string]*site)
 	}
-	if len(s.live) >= 256 {
-		return "", errors.New("too many active previews")
+	now := time.Now()
+	count := 0
+	for key, old := range s.live {
+		if !now.Before(old.expires) {
+			s.removeLocked(key)
+			continue
+		}
+		if old.owner != owner {
+			continue
+		}
+		if !shared && !old.shared && old.project == project {
+			if os.SameFile(old.index, index) && old.index.ModTime().Equal(index.ModTime()) && old.index.Size() == index.Size() {
+				root.Close()
+				return key, nil
+			}
+			s.removeLocked(key)
+			continue
+		}
+		count++
 	}
-	s.live[token] = &site{root: root, expires: time.Now().Add(siteLifetime), data: make(map[string][]byte)}
-	time.AfterFunc(siteLifetime, func() { s.revoke(token) })
+	if count >= maxOwnerSites || len(s.live) >= maxSites {
+		return "", ErrSiteLimit
+	}
+	item := &site{root: root, owner: owner, project: project, shared: shared, index: index,
+		expires: now.Add(siteLifetime), data: make(map[string][]byte)}
+	s.live[token] = item
+	item.timer = time.AfterFunc(siteLifetime, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.removeLocked(token)
+	})
 	return token, nil
 }
 
-func (s *Sites) revoke(token string) {
+// RevokeProject also closes the pinned directory and releases temporary data.
+func (s *Sites) RevokeProject(owner, project string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	for token, item := range s.live {
+		if item.owner == owner && item.project == project {
+			s.removeLocked(token)
+		}
+	}
+}
+
+func (s *Sites) removeLocked(token string) {
 	if item := s.live[token]; item != nil {
 		delete(s.live, token)
+		item.timer.Stop()
 		item.root.Close()
 	}
 }

@@ -112,3 +112,42 @@ func TestStoredInterleavedProgress(t *testing.T) {
 		t.Fatal(texts)
 	}
 }
+
+func TestReplyStatus(t *testing.T) {
+	prefix := "检查🔍"
+	for _, tc := range []struct {
+		text       string
+		offset     int
+		stop, want string
+	}{
+		{" ", 0, "end_turn", "review"},
+		{"(no response)", 0, "end_turn", "review"},
+		{prefix + "  ", len(prefix), "end_turn", "review"},
+		{prefix + " 好", len(prefix), "end_turn", "finished"},
+		{"", 0, "cancelled", "cancelled"},
+		{"", 0, "refusal", "cancelled"},
+	} {
+		if got := replyStatus(assistantReply(tc.text, tc.offset, tc.stop)); got != tc.want {
+			t.Errorf("%+v got %s", tc, got)
+		}
+	}
+}
+
+func TestStoredIncompleteReply(t *testing.T) {
+	r, store := commandTestRunner(t)
+	run, err := r.beginTrackedRun(r.ctx, "request", "", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, meta := assistantReply("检查中", len("检查中"), "end_turn")
+	r.persist(agentsession.RoleAssistant, text, meta)
+	r.finishTrackedRun(r.ctx, replyStatus(text, meta), "end_turn")
+	list, err := store.Runs(r.ctx, r.session.UserID, "request", "review", "")
+	if err != nil || len(list) != 1 || list[0].ID != run.ID || list[0].ReviewReason != "answerIncomplete" {
+		t.Fatalf("%v %#v", err, list)
+	}
+	rows, err := store.RunMessages(r.ctx, list[0])
+	if err != nil || len(rows) < 1 || rows[0].RunStatus != "review" {
+		t.Fatalf("%v %#v", err, rows)
+	}
+}

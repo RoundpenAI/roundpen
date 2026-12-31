@@ -11,7 +11,7 @@ import { agents, assistantsApi, runsApi, type OpenCodeService, type ReviewReason
 import { configuredModel, openCodeLabel, serviceName, serviceOption, systemService } from '../lib/openCode'
 import { CodexAccount } from './CodexAccount'
 import { OpenCodePanel } from './OpenCodePanel'
-import { useRunImages } from '../lib/useRunImages'
+import type { useRunImages } from '../lib/useRunImages'
 import { RunRepoPicker } from './RunRepoPicker'
 import { useT } from '../i18n'
 import { AssistantActions } from './AssistantActions'
@@ -140,9 +140,13 @@ const starters = [
 ] as const
 
 type ComposerProps = {
+  images: ReturnType<typeof useRunImages>
   useRules?: boolean
   onTrust?: (enabled: boolean) => void
-  direct?: (kind: 'steer' | 'enqueue' | 'unqueue', text: string) => Promise<boolean>
+  restore: (text: string) => void
+  canSteer: boolean
+  activeNumber?: number
+  direct?: (kind: 'steer' | 'enqueue' | 'unqueue' | 'interrupt', text: string) => Promise<boolean>
   pendingRuns?: {id: string; text: string}[]
   directing?: boolean
   project?: import('../api').Project
@@ -192,7 +196,7 @@ export function RunComposer(props: ComposerProps) {
   }, [homeAssistant])
   const [preparing, setPreparing] = useState(false)
   const [more, setMore] = useState(false)
-  const images = useRunImages(props.sessionId)
+  const { images } = props
   const hasDraft = !!draft.trim() || images.attached
   const locked = busy || queued
   const auth = useAuth()
@@ -205,11 +209,10 @@ export function RunComposer(props: ComposerProps) {
   const system = systemService(props.openCode)
   const direct = configuredModel(props.openCode)
   const selected = services.find(service => service.executor === props.openCode)
-  const modelPicker = direct || services.length > 0
+  const modelPicker = !!props.openCode || services.length > 0 || props.showOpenCode
   const panelOpen = !!props.openCode && !direct && !locked
   const codex = props.openCode === 'codex'
   const [codexReady, setCodexReady] = useState(false)
-  const personal = !!props.openCode && !system
   const activeService = props.openCode ? selected : effective
   const showName = activeService && (activeService.vendor === 'roundpen' || activeService.model === 'default'
     || services.some(s => s.executor !== activeService.executor && s.model === activeService.model))
@@ -263,21 +266,24 @@ export function RunComposer(props: ComposerProps) {
     catch { setRepoError(t('coding.treeError')) }
     finally { setPreparing(false) }
   }
-  const sendDuringRun = (kind: 'steer' | 'enqueue') => images.send(draft, async text => {
+  const controlDisabled = !connected || props.directing || images.sending
+  const queueFull = (props.pendingRuns?.length ?? 0) >= 8
+  const sendDuringRun = (kind: 'steer' | 'enqueue' | 'interrupt') => images.send(draft, async text => {
     const sent = await props.direct?.(kind, text)
     if (sent && input.current?.value === draft) change('')
     return !!sent
   })
-  const send = () => {
+  const send = (queue = false) => {
     if (locked) {
-      if (props.direct && hasDraft && connected && !props.directing) void sendDuringRun('steer')
+      const enqueue = queue || !props.canSteer
+      if (props.direct && hasDraft && !controlDisabled && !(enqueue && queueFull)) void sendDuringRun(enqueue ? 'enqueue' : 'steer')
       return
     }
     if (ready) void images.send(draft, submit)
   }
   const allowRules = !!(valid && repository && ownChat && (!props.openCode || direct))
   const allowTree = valid && repository && !props.project && repository !== '.' && !repository.startsWith('worktrees/')
-  const showMore = props.project || canConfigure || props.showOpenCode || personal || allowRules || allowTree || direct
+  const showMore = props.project || canConfigure || allowRules || allowTree || direct
   const hint = t(auto ? 'run.autoHint' : 'run.manualHint')
   return (
     <>
@@ -289,14 +295,15 @@ export function RunComposer(props: ComposerProps) {
       {runs && <RunIntro shell={shell} />}
       <div className="run-composer" onKeyDown={e => { if (e.key === 'Escape') setMore(false) }}>
         {images.preview}
-        <textarea aria-label={t('run.task')} placeholder={t(runs ? 'run.placeholder' : props.startsNewRun ? 'run.newPrompt' : 'run.next')}
+        <textarea aria-label={t('run.task')} placeholder={t(props.direct ? props.canSteer ? 'coding.activePrompt' : 'coding.queuePrompt'
+          : runs ? 'run.placeholder' : props.startsNewRun ? 'run.newPrompt' : 'run.next')}
           ref={input} value={draft} onPaste={images.paste} readOnly={images.sending} rows={runs ? 2 : 1} onChange={e => change(e.target.value)}
           onKeyDown={e => {
             if (e.key !== 'Enter' || e.shiftKey || e.altKey) return
             // Safari can end composition before the keydown that confirms a candidate.
             if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
             e.preventDefault()
-            if (!e.repeat) send()
+            if (!e.repeat) send(e.ctrlKey || e.metaKey)
           }} />
         {mention != null && files.length > 0 && <div className="coding-actions">
           {files.map(file => <button type="button" className="rp-link" key={file} onClick={() => {
@@ -305,12 +312,27 @@ export function RunComposer(props: ComposerProps) {
           }}>{file}</button>)}
         </div>}
         {(matches?.error || repoError) && <small role="status">{matches?.error || repoError}</small>}
-        {props.direct && (hasDraft || !!props.pendingRuns?.length) && <div className="coding-actions">
-          <button className="rp-primary" disabled={!hasDraft || !connected || props.directing || images.sending} onClick={() => sendDuringRun('steer')}>{t('coding.steer')}</button>
-          <button className="rp-link" disabled={!hasDraft || !connected || props.directing || images.sending} onClick={() => sendDuringRun('enqueue')}>{t('coding.enqueue')}</button>
-          {props.pendingRuns?.map(item => <span key={item.id}>{t('coding.queued')} · {item.text.slice(0,80)}
-            <button className="rp-link" onClick={() => props.direct?.('unqueue', item.id)}>{t('coding.unqueue')}</button></span>)}
-        </div>}
+        {props.direct && <>
+          {!!props.pendingRuns?.length && <div className="run-queue" aria-live="polite">
+            {props.pendingRuns.map((item, i) => <div key={item.id}>
+              <span>{t('coding.queued')} {i + 1}</span>
+              <span className="rp-truncate" title={item.text}>{item.text}</span>
+              <button type="button" className="rp-link" disabled={controlDisabled} onClick={async () => {
+                if (await props.direct?.('unqueue', item.id)) props.restore(item.text)
+              }}>{t('coding.unqueue')}</button>
+            </div>)}
+          </div>}
+          {queueFull && <small role="status">{t('coding.queueFull')}</small>}
+          <div className="coding-actions run-controls" role="group" aria-label={t('coding.controls')}>
+            {props.activeNumber && <span>Run #{props.activeNumber}</span>}
+            {props.canSteer && <button className="rp-primary" disabled={!hasDraft || controlDisabled}
+              onClick={() => void sendDuringRun('steer')}>{t('coding.steer')}</button>}
+            <button className={props.canSteer ? 'rp-link' : 'rp-primary'} disabled={!hasDraft || queueFull || controlDisabled}
+              onClick={() => void sendDuringRun('enqueue')}>{t('coding.enqueue')}</button>
+            {hasDraft && <button className="rp-link interrupt" disabled={queueFull || controlDisabled}
+              onClick={() => void sendDuringRun('interrupt')}>{t('coding.interrupt')}</button>}
+          </div>
+        </>}
         {more && props.project && <div className="project-context">
           <Link to={'/projects/' + props.project.key}><IconFolder /> {props.project.name}</Link>
           <span>{props.project.repoPath} · {t('projects.contextHint')}</span>
@@ -328,16 +350,6 @@ export function RunComposer(props: ComposerProps) {
             title={t('run.modelSettings')} aria-haspopup="dialog" disabled={locked || images.sending} onClick={() => setSettingsOpen(true)}>
             <IconSetting />{t('run.modelSettings')}
           </button>}
-          {ownChat && (props.showOpenCode || codex) && (
-            <button type="button" className="rp-link run-opencode" aria-pressed={codex} disabled={locked || images.sending}
-              title={t('run.codexHint')} onClick={() => props.setOpenCode(codex ? '' : 'codex')}>Codex</button>
-          )}
-          {(props.showOpenCode || (personal && !codex)) && (
-            <button className="rp-link run-opencode" aria-label="OpenCode" aria-pressed={personal && !codex} disabled={locked || images.sending}
-              title={t('run.openCodeHint')} onClick={() => props.setOpenCode(personal && !codex ? '' : effective?.executor.startsWith('opencode-system/') ? effective.executor : 'opencode')}>
-              <IconCode />OpenCode
-            </button>
-          )}
         </div>}
         {direct && !locked && (more || !selected) && <div className="run-external-note">
           {selected ? t('run.modelHint') : <span role="alert">{t('run.ocUnavailable')}</span>}
@@ -351,7 +363,7 @@ export function RunComposer(props: ComposerProps) {
           </label>
           {props.continueChat && <p>{t('run.ocHistory')}</p>}
         </div>}
-        {panelOpen && !codex && <OpenCodePanel services={services.filter(service => !configuredModel(service.executor))} allowCLI={props.showOpenCode} isolated={shell === false} executor={props.openCode} change={props.setOpenCode}
+        {panelOpen && !codex && <OpenCodePanel selected={selected} isolated={shell === false} executor={props.openCode} change={props.setOpenCode}
           continueChat={props.continueChat} setContinueChat={props.setContinueChat} />}
         <div className="run-composer-actions">
           {images.button}
@@ -369,18 +381,25 @@ export function RunComposer(props: ComposerProps) {
             <label className="rp-link run-model" title={direct ? current + ' · ' + t('run.modelHint') : current}>
               <span>{current}</span><IconChevronDown size="small" />
               <select aria-label={t('run.chooseModel')} disabled={locked || images.sending}
-                value={props.openCode || effective?.executor || ''} onChange={e => props.setOpenCode(e.target.value)}>
+                value={props.showOpenCode && props.openCode.startsWith('opencode-go/') ? 'opencode-go/' : props.openCode || effective?.executor || ''}
+                onChange={e => props.setOpenCode(e.target.value)}>
                 {!effective && <option value="">{t('run.ocDefault')}</option>}
-                {personal && <option value={props.openCode} hidden>{current}</option>}
-                {system && !selected && <option value={props.openCode} disabled>{t('run.ocUnavailable')}</option>}
-                {services.map(s => <option key={s.executor} value={s.executor}>
-                  {serviceOption(t, s)}{s.effective && ' · ' + t('run.ocDefault')}
-                </option>)}
+                {(!!services.length || system) && <optgroup label={t('run.ocServices')}>
+                  {system && !selected && <option value={props.openCode} disabled>{t('run.ocUnavailable')}</option>}
+                  {services.map(s => <option key={s.executor} value={s.executor}>
+                    {serviceOption(t, s)}
+                    {!configuredModel(s.executor) && ' · ' + t(s.vendor === 'opencode-go' ? 'settings.ocShared' : 'settings.ocMetered')}
+                    {s.effective && ' · ' + t('run.ocDefault')}
+                  </option>)}
+                </optgroup>}
+                {props.showOpenCode ? <optgroup label={t('run.personalModels')}>
+                  {ownChat && <option value="codex">Codex</option>}
+                  <option value="opencode">{t('run.openCode')}</option>
+                  <option value="opencode-go/">{t('settings.ocPersonalGo')}</option>
+                </optgroup> : props.openCode && !system && <option value={props.openCode} disabled>{current}</option>}
               </select>
             </label>
           )}
-          {personal && !modelPicker && <button type="button" className="rp-link run-model" disabled={locked || images.sending}
-            title={current} onClick={() => setMore(!more)}><span>{current}</span><IconChevronDown size="small" /></button>}
           {(!props.openCode || system) && <button className="rp-link run-policy" title={hint} aria-label={t(auto ? 'run.auto' : 'run.autoOff')} aria-pressed={auto} disabled={!connected || locked}
             onClick={() => { if (auto || window.confirm(t('run.autoConfirm'))) toggleAuto() }}>
             <IconShieldStroked /><span>{t(auto ? 'run.auto' : 'run.autoOff')}</span>
@@ -390,7 +409,7 @@ export function RunComposer(props: ComposerProps) {
             <IconSetting />{allowRules && props.useRules && <i title={t('coding.rules')} />}
           </button>}
           {locked ? (
-            <button className="rp-primary run-stop" aria-label={t(queued ? 'run.dequeued' : 'run.pause')} onClick={cancel} disabled={!queued && !connected}>
+            <button className="rp-primary run-stop" aria-label={t(queued ? 'run.dequeued' : 'run.pause')} onClick={() => props.direct ? void props.direct('interrupt', '') : cancel()} disabled={!queued && controlDisabled}>
               <IconStop /><span>{t(queued ? 'run.dequeued' : 'run.pause')}</span>
             </button>
           ) : resume ? (
@@ -398,7 +417,7 @@ export function RunComposer(props: ComposerProps) {
               onClick={() => submit(t('run.resumePrompt'))}><IconPlay /><span>{submitLabel}</span></button>
           ) : (
             <button className="rp-primary" aria-label={submitLabel} title={t('run.shortcut')} disabled={!ready}
-              aria-keyshortcuts="Enter Control+Enter Meta+Enter" onClick={send}>
+              aria-keyshortcuts="Enter Control+Enter Meta+Enter" onClick={() => send()}>
               {runs || props.startsNewRun ? <IconPlay /> : <IconArrowUp />}<span>{submitLabel}</span>
             </button>
           )}

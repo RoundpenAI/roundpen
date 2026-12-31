@@ -278,12 +278,12 @@ func (h *Handler) sessionAction(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteErr(w, http.StatusBadRequest, "unknown Run executor")
 			return
 		}
-	case "steer", "enqueue":
+	case "steer", "enqueue", "interrupt":
 		if in.RunID == "" && in.Type == "steer" {
 			run.steer(in.Text, in.ClientMsgID)
 			break
 		}
-		if sess.UserID != user.Username || sess.Kind != "chat" || !run.direct(in.RunID, in.Text, in.Type == "enqueue") {
+		if sess.UserID != user.Username || sess.Kind != "chat" || !run.direct(in.RunID, in.Text, in.Type) {
 			httpx.WriteErr(w, http.StatusConflict, "当前任务已结束或无法接收此消息，草稿已保留。")
 			return
 		}

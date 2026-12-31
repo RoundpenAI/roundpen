@@ -30,6 +30,7 @@ func (r *runner) setActiveRun(run *agentsession.Run) {
 		r.openCodeCancel()
 		r.openCodeCtx, r.openCodeCancel = nil, nil
 	}
+	r.interrupting = false
 	if run == nil {
 		r.reviewOf = ""
 		r.useRules = false
@@ -263,30 +264,51 @@ func (r *runner) promptOpenCode(ctx context.Context, runID, repo, text, executor
 	return r.acp.PromptOpenCode(ctx, r.rt, manager.OpenCodeTurn{Owner: owner, ID: runID, Cwd: cwd, Text: text, Executor: executor, Accounts: r.handler.OpenCode, Event: r.onEvent, Ask: ask, Job: job})
 }
 
-// direct never reinterprets a late steer as a new prompt. Only the explicitly
-// queued path creates another Run, inheriting the selected checkout and model.
-func (r *runner) direct(expected, text string, queue bool) bool {
+// direct targets the Run the user saw. Queue remains available independently
+// of runtime steering, including external executors and permission waits.
+func (r *runner) direct(expected, text, kind string) bool {
 	text = strings.TrimSpace(text)
-	if expected == "" || text == "" || len(text) > 32768 {
+	if expected == "" || (text == "" && kind != "interrupt") || len(text) > 32768 {
 		return false
 	}
 	r.mu.Lock()
-	if !r.busy || r.runID != expected || r.clearPending || r.reviewOf != "" || r.openCodeCtx != nil || len(r.perms) > 0 {
+	if !r.busy || r.runID != expected || r.clearPending || r.interrupting {
 		r.mu.Unlock()
 		return false
 	}
-	if queue {
-		if len(r.pending) >= 8 {
+	if kind == "enqueue" || kind == "interrupt" {
+		if text != "" && len(r.pending) >= 8 {
 			r.mu.Unlock()
 			return false
 		}
-		r.pending = append(r.pending, pendingItem{ID: "q-" + uuid.NewString(), Repository: r.runRepo, Text: text, Meta: map[string]any{"type": "user", "executor": r.runExecutor}})
+		if kind == "interrupt" {
+			// Keep the Run locked through cancellation so a delayed click cannot
+			// cancel its successor. Never resolve a pending approval as allowed.
+			if r.openCodeCancel != nil {
+				r.openCodeCancel()
+			} else if r.acp == nil || r.acp.Cancel(r.ctx, r.session.ID) != nil {
+				r.mu.Unlock()
+				return false
+			}
+			r.interrupting = true
+			for _, pw := range r.perms {
+				pw.cancelOnce.Do(func() { close(pw.cancel) })
+			}
+		}
+		if text != "" {
+			next := pendingItem{ID: "q-" + uuid.NewString(), Repository: r.runRepo, Text: text, Meta: map[string]any{"type": "user", "executor": r.runExecutor}}
+			if kind == "interrupt" {
+				r.pending = append([]pendingItem{next}, r.pending...)
+			} else {
+				r.pending = append(r.pending, next)
+			}
+		}
 		snap := r.queueFrameLocked()
 		r.mu.Unlock()
 		r.broadcast(snap)
 		return true
 	}
-	if r.rt.Steer(text) != nil {
+	if kind != "steer" || !r.canSteerLocked() || len(r.perms) > 0 || r.rt.Steer(text) != nil {
 		r.mu.Unlock()
 		return false
 	}

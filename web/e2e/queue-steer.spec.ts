@@ -1,130 +1,102 @@
+import type { Page } from '@playwright/test'
 import { expect, test } from './fixtures'
-import { installChatStreamMock, pushChatFrame } from './chatStreamMock'
-import { loginViaApi, skipIfNoLivePassword } from './helpers'
+import { installChatStreamMock, pushChatFrame, type ChatActionFrame } from './chatStreamMock'
+import { live, loginViaApi } from './helpers'
 
-type Frame = {
-  type?: string
-  text?: string
-  id?: string
-  clientMsgId?: string
+test.skip(live, 'Uses a local stream with deterministic Run and queue IDs')
+
+async function busyRun(page: Page, steer: boolean) {
+  await loginViaApi(page)
+  const frames: ChatActionFrame[] = []
+  const user = { role: 'user', createdAt: new Date().toISOString(), sessionId: 'sess-seed',
+    id: 'r1', content: '核对棋盘', runId: 'r1', runNumber: 1, runStatus: 'running' }
+  await page.route('**/v1/agent-sessions/sess-seed/messages', r => r.fulfill({ json: { messages: [user] } }))
+  await installChatStreamMock(page, {
+    initialFrames: [{ type: 'status', runId: 'r1', busy: true, steer, queueVersion: 4,
+      pending: [{ id: 'q-1', text: '原定工作' }] }],
+    onAction: f => frames.push(f),
+  })
+  await page.goto('/a/as-seed/s/sess-seed?run=1')
+  await expect(page.getByRole('button', { name: '撤回' })).toBeVisible()
+  return frames
 }
 
-const SESSION_PATH = '/a/as-seed/s/sess-seed'
-
-// The agent stream is mocked: the runner's queue/steer protocol is asserted
-// without a live agent, and the UI is driven through the busy state.
-test('busy composer steers, queues on shift, and pulls queued messages back', async ({ page }) => {
-  skipIfNoLivePassword()
-  await loginViaApi(page)
-
-  const frames: Frame[] = []
-  await installChatStreamMock(page, {
-    initialFrames: [
-      { type: 'hello', message: 'ok' },
-      { type: 'status', busy: true, steer: true, queueVersion: 0 },
-    ],
-    onAction: (f) => frames.push(f),
-  })
-
-  await page.goto(SESSION_PATH)
-  const editor = page.locator('.chat-composer-dock [contenteditable="true"]')
-  await expect(editor).toBeVisible()
-
-  // Click = steer into the running turn.
-  await editor.click()
-  await page.keyboard.type('插话一句')
-  await page.locator('.chat-midturn-send').click()
-  await expect
-    .poll(() => frames.find((f) => f.type === 'steer'))
-    .toMatchObject({ text: '插话一句' })
-  const steerFrame = frames.find((f) => f.type === 'steer')
-  expect(steerFrame?.clientMsgId).toBeTruthy()
-
-  // Shift+click = queue instead.
-  await editor.click()
-  await page.keyboard.type('排队一句')
-  await page.locator('.chat-midturn-send').click({ modifiers: ['Shift'] })
-  await expect
-    .poll(() => frames.find((f) => f.type === 'prompt'))
-    .toMatchObject({ text: '排队一句' })
-  const queuedFrame = frames.find((f) => f.type === 'prompt')
-
-  // The server acknowledges with a queue snapshot carrying the row id; the
-  // optimistic bubble then shows the queued badge and a pull-back action.
-  await pushChatFrame(page, {
-    type: 'queue',
-    steer: true,
-    version: 1,
-    items: [
-      {
-        id: 'db-queued-1',
-        text: '排队一句',
-        clientMsgId: queuedFrame?.clientMsgId,
-      },
-    ],
-  })
-  await expect(page.getByText('排队中')).toBeVisible()
-  await expect(page.getByText('已排队 1 条')).toBeVisible()
-
-  // Pull it back: the client sends unqueue with the persisted row id.
+test('queue, steer and interrupt while sampling or executing a tool', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 770 })
+  const frames = await busyRun(page, true)
+  const box = page.getByLabel('任务描述')
+  await pushChatFrame(page, { type: 'event', runId: 'r1', event: { type: 'agent_thought' } })
+  await box.fill('先处理布局')
+  await box.press('Enter')
+  await expect.poll(() => frames.at(-1)).toMatchObject({ type: 'steer', runId: 'r1', text: '先处理布局' })
+  await expect(box).toHaveValue('')
+  await pushChatFrame(page, { type: 'event', runId: 'r1',
+    event: { type: 'tool_call', toolId: 'tool-1', title: 'Bash', status: 'in_progress' } })
+  await box.fill('跑回归')
+  await box.press('Control+Enter')
+  await expect.poll(() => frames.at(-1)).toMatchObject({ type: 'enqueue', runId: 'r1', text: '跑回归' })
+  await expect(box).toHaveValue('')
+  await pushChatFrame(page, { type: 'queue', version: 2, items: [] })
   await page.getByRole('button', { name: '撤回' }).click()
-  await expect
-    .poll(() => frames.find((f) => f.type === 'unqueue'))
-    .toMatchObject({ id: 'db-queued-1' })
-
-  // The server confirms with an empty snapshot; the bubble flips to withdrawn.
-  await pushChatFrame(page, {
-    type: 'queue',
-    steer: true,
-    version: 2,
-    items: [],
-  })
-  await expect(page.getByText('已撤回')).toBeVisible()
+  await expect.poll(() => frames.at(-1)).toMatchObject({ type: 'unqueue', id: 'q-1' })
+  await expect(box).toHaveValue('原定工作')
+  await page.getByRole('button', { name: '中断并发送' }).click()
+  await expect.poll(() => frames.at(-1)).toMatchObject({ type: 'interrupt', runId: 'r1', text: '原定工作' })
+  await expect(box).toHaveValue('')
+  expect(await page.locator('.run-composer').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
 })
 
-test('a server-queued message arriving after reconnect shows the badge', async ({ page }) => {
-  skipIfNoLivePassword()
-  await loginViaApi(page)
+test('queue stays available without steer and follows the next live Run', async ({ page }) => {
+  const frames = await busyRun(page, false)
+  const box = page.getByLabel('任务描述')
+  await expect(page.getByRole('button', { name: '补充到本轮' })).toHaveCount(0)
+  await box.fill('稍后检查')
+  await box.press('Enter')
+  await expect.poll(() => frames.at(-1)).toMatchObject({ type: 'enqueue', runId: 'r1', text: '稍后检查' })
+  await expect(box).toHaveValue('')
+  await pushChatFrame(page, { type: 'done', runId: 'r1', runStatus: 'finished', stopReason: 'end_turn' })
+  await pushChatFrame(page, { type: 'event', runId: 'r2', event: { type: 'run_started', number: 2, text: '原定工作' } })
+  await pushChatFrame(page, { type: 'status', runId: 'r2', busy: true, steer: false, queueVersion: 5 })
+  await page.getByRole('button', { name: '停止运行' }).click()
+  await expect.poll(() => frames.at(-1)).toMatchObject({ type: 'interrupt', runId: 'r2', text: '' })
+})
 
-  // The history row comes from the stub transcript; queue it via the status
-  // snapshot to prove a reconnecting client rebuilds queue UI from the server.
-  const res = await page.request.get('/v1/agent-sessions/sess-seed/messages')
-  const body = (await res.json()) as {
-    messages?: { id: string; role: string; content: string }[]
-  }
-  const userRow = (body.messages ?? []).find((m) => m.role === 'user')
-  test.skip(!userRow, 'stub transcript has no user row to queue')
+test('a full queue allows steering and a failed dequeue returns the text alongside the draft', async ({ page }) => {
+  const frames = await busyRun(page, true)
+  const box = page.getByLabel('任务描述')
+  const items = Array.from({ length: 8 }, (_, i) => ({ id: 'q-' + i, text: '排队任务 ' + i }))
+  await pushChatFrame(page, { type: 'queue', version: 5, items })
+  await expect(page.getByText(/队列已满/)).toBeVisible()
+  await box.fill('进行中')
+  await expect(page.getByRole('button', { name: '排到下一轮' })).toBeDisabled()
+  await expect(page.getByRole('button', { name: '中断并发送' })).toBeDisabled()
+  await expect(page.getByRole('button', { name: '停止运行' })).toBeEnabled()
+  await box.press('Control+Enter')
+  await expect(box).toHaveValue('进行中')
+  await box.press('Enter')
+  await expect.poll(() => frames.at(-1)).toMatchObject({ type: 'steer', text: '进行中' })
+  await expect(box).toHaveValue('')
+  await box.fill('草稿')
+  await pushChatFrame(page, { type: 'queue_failed', message: '仓库不可用', event: items[0] })
+  await expect(page.getByText('仓库不可用')).toBeVisible()
+  await expect(box).toHaveValue('草稿\n排队任务 0')
+})
 
-  const frames: Frame[] = []
-  await installChatStreamMock(page, {
-    initialFrames: [
-      { type: 'hello', message: 'ok' },
-      { type: 'status', busy: false, steer: false, queueVersion: 0 },
-    ],
-    onAction: (f) => frames.push(f),
-  })
-
-  await page.goto(SESSION_PATH)
-  await expect(page.getByText(userRow!.content, { exact: false })).toBeVisible()
-
-  await pushChatFrame(page, {
-    type: 'status',
-    busy: true,
-    steer: false,
-    queueVersion: 5,
-    pending: [{ id: userRow!.id, text: userRow!.content }],
-  })
-  await expect(page.getByText('排队中')).toBeVisible()
-
-  // steer=false arrived with the snapshot: the send key must queue via a
-  // prompt frame instead of promising mid-turn injection.
-  const editor = page.locator('.chat-composer-dock [contenteditable="true"]')
-  await editor.click()
-  await page.keyboard.type('只能排队')
-  await page.locator('.chat-midturn-send').click()
-
-  await expect
-    .poll(() => frames.find((f) => f.type === 'prompt'))
-    .toMatchObject({ text: '只能排队' })
-  expect(frames.find((f) => f.type === 'steer')).toBeUndefined()
+test('queueing during approval does not answer the permission or lose the draft on rejection', async ({ page }) => {
+  const frames = await busyRun(page, true)
+  await pushChatFrame(page, { type: 'permission_request', runId: 'r1', ticketId: 'ticket-1', requestId: 'write-1', title: 'Write',
+    options: [{ optionId: 'allow', name: 'Allow once', kind: 'allow_once' }] })
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await page.keyboard.press('Escape')
+  const box = page.getByLabel('任务描述')
+  await box.fill('等待确认')
+  await box.press('Enter')
+  await expect.poll(() => frames.at(-1)).toMatchObject({ type: 'enqueue', text: '等待确认' })
+  await expect(box).toHaveValue('')
+  expect(frames.some(f => f.type === 'permission')).toBe(false)
+  await page.route('**/v1/agent-sessions/*/actions', route => route.fulfill({ status: 409, json: { error: '队列已满' } }))
+  await box.fill('稍后重试')
+  await box.press('Enter')
+  await expect(page.getByText('队列已满')).toBeVisible()
+  await expect(box).toHaveValue('稍后重试')
 })

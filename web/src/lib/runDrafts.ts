@@ -1,7 +1,7 @@
 import { createContext, useContext } from 'react'
 
 type Target = { id: string; assistantId: string; url: string }
-export type DraftImage = { file: File; path: string }
+export type DraftImage = { file?: File; path: string }
 
 // In-memory only. The authenticated shell owns this store, so logging out
 // discards all drafts. Never submit a draft just because the user navigated.

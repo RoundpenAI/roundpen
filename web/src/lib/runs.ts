@@ -59,7 +59,6 @@ function newWork(request: AgentMessage): RunWork {
 
 export type Run = {
   plan: { content: string; status: string }[]
-  steers: string[]
   rules?: string
   number: number
   request: AgentMessage
@@ -72,7 +71,6 @@ export type Run = {
   commands: RunCommand[]
   otherTools: ToolStep[]
   decisions: AgentMessage[]
-  updates: string[]
   model?: string
   pending?: ToolBucket
   failures: number
@@ -225,7 +223,6 @@ function addTool(run: Run, message: AgentMessage, recovered: boolean) {
 function recordProgress(run: Run, message: AgentMessage) {
   const progress = message.meta?.progress?.trim() || run.reply?.trim()
   if (progress) {
-    run.updates.push(progress)
     run.work.entries.push({ type: 'progress', text: progress })
   }
   run.reply = undefined
@@ -244,7 +241,6 @@ export function collectRuns(messages: AgentMessage[], live?: 'queued' | 'running
   const finish = () => {
     if (!run) return
     if (run.request.runStatus) run.state = run.request.runStatus
-    if (run.state === 'finished' && (!run.reply || run.failures > run.priorFailures)) run.state = 'review'
     run.issue = run.state === 'review' ? reviewIssue(step, run.decisions.slice(decisionStart)) : undefined
     step = undefined
     decisionStart = 0
@@ -255,7 +251,6 @@ export function collectRuns(messages: AgentMessage[], live?: 'queued' | 'running
       if (run && run.request.runId === message.runId) {
         recordProgress(run, message)
         run.work.entries.push({ type: 'steer', text: content })
-        run.steers.push(content)
       }
       continue
     }
@@ -284,7 +279,7 @@ export function collectRuns(messages: AgentMessage[], live?: 'queued' | 'running
       highest = Math.max(highest, number)
       run = {
         number, request: message, state: 'unknown', work: newWork(message), followUps: [], priorFailures: 0,
-        plan: [], steers: [], files: new Map(), commands: [], otherTools: [], decisions: [], updates: [], failures: 0,
+        plan: [], files: new Map(), commands: [], otherTools: [], decisions: [], failures: 0,
       }
       runs.push(run)
       continue
@@ -327,7 +322,6 @@ export function collectRuns(messages: AgentMessage[], live?: 'queued' | 'running
           // Older histories have just one combined prefix and no action boundaries.
           if (!run.work.entries.some(e => e.type === 'progress')) {
             const prefix = chars.slice(0, meta.answerStart).join('').trim()
-            run.updates.push(prefix)
             run.work.entries.unshift({ type: 'progress', text: prefix, legacy: true })
           }
           answer = chars.slice(meta.answerStart).join('')

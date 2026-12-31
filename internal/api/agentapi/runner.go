@@ -127,6 +127,7 @@ type runner struct {
 	perms map[string]*permWait
 
 	// Active Run for the in-flight turn (empty when none / steer-only).
+	interrupting   bool
 	runID          string
 	reviewOf       string
 	useRules       bool
@@ -168,9 +169,14 @@ func (r *runner) broadcast(v any) {
 	}
 }
 
+func (r *runner) canSteerLocked() bool {
+	return r.rt.SteerCapable() && r.openCodeCtx == nil && r.reviewOf == "" && !r.interrupting
+}
+
 // snapshot returns the current runner state so a freshly-connected client can
 // rebuild its UI without losing the in-progress turn.
 type statusSnapshot struct {
+	RunID   string        `json:"runId,omitempty"`
 	Type    string        `json:"type"` // "status"
 	Busy    bool          `json:"busy"`
 	Reply   string        `json:"reply,omitempty"`
@@ -209,11 +215,12 @@ func (r *runner) snapshot() statusSnapshot {
 	copy(items, r.pending)
 	s := statusSnapshot{
 		Type:     "status",
+		RunID:    r.runID,
 		Busy:     r.busy,
 		Reply:    r.reply.String(),
 		Thought:  r.thought.String(),
 		Pending:  items,
-		Steer:    r.rt.SteerCapable() && r.openCodeCtx == nil && r.reviewOf == "",
+		Steer:    r.canSteerLocked(),
 		QueueVer: r.queueVer,
 	}
 	for reqID, pw := range r.perms {
@@ -246,7 +253,7 @@ func (r *runner) queueFrameLocked() queueSnapshot {
 	copy(items, r.pending)
 	return queueSnapshot{
 		Type:    "queue",
-		Steer:   r.rt.SteerCapable() && r.openCodeCtx == nil && r.reviewOf == "",
+		Steer:   r.canSteerLocked(),
 		Version: r.queueVer,
 		Items:   items,
 	}
@@ -605,7 +612,12 @@ func (r *runner) executeTurn(ctx context.Context, text string, job *manager.Open
 
 	var stop acp.StopReason
 	var err error
-	if reviewOf != "" {
+	r.mu.Lock()
+	interrupted := r.interrupting
+	r.mu.Unlock()
+	if interrupted {
+		stop = acp.StopReasonCancelled
+	} else if reviewOf != "" {
 		stop, err = r.acp.PromptReview(ctx, r.session.ID, reviewText, executor)
 	} else if openCodeCtx != nil {
 		turnCtx, cancel := context.WithCancel(openCodeCtx)
@@ -624,6 +636,11 @@ func (r *runner) executeTurn(ctx context.Context, text string, job *manager.Open
 	} else {
 		stop, err = r.acp.PromptInRepository(ctx, r.session.ID, promptText, repo)
 	}
+	r.mu.Lock()
+	if r.interrupting {
+		stop, err = acp.StopReasonCancelled, nil
+	}
+	r.mu.Unlock()
 	if err != nil {
 		r.flushThought()
 		// Client wait ended (timeout / cancel / transport); stop the in-process
@@ -648,12 +665,21 @@ func (r *runner) executeTurn(ctx context.Context, text string, job *manager.Open
 	r.mu.Unlock()
 	r.persist(agentsession.RoleAssistant, assistant, meta)
 	r.notifyTurnDone()
-	status := "finished"
-	if string(stop) == "cancelled" || string(stop) == "refusal" {
-		status = "cancelled"
-	}
-	r.finishTrackedRun(ctx, status, string(stop))
+	r.finishTrackedRun(ctx, replyStatus(assistant, meta), string(stop))
 	return nil
+}
+
+// Use the same public answer boundary as the transcript. FinishRun may
+// additionally mark a complete answer for review due to unresolved tools.
+func replyStatus(reply string, meta map[string]any) string {
+	if stop := meta["stopReason"]; stop == "cancelled" || stop == "refusal" {
+		return "cancelled"
+	}
+	start, _ := meta["answerStart"].(int)
+	if reply == "(no response)" || start >= utf8.RuneCountInString(reply) {
+		return "review"
+	}
+	return "finished"
 }
 
 // Keep the full reply for model replay and older clients. Mark the start of
@@ -682,36 +708,35 @@ func (r *runner) finishTurn() {
 	r.answerStart = 0
 	r.thought.Reset()
 	r.thinkAt = time.Time{}
-	if r.clearPending {
-		r.clearPending = false
-		r.mu.Unlock()
-		go r.reset()
-		return
-	}
-	// Keep the workspace reserved while BeginRun revalidates the queued
-	// selection and writes its user row. A follow-up must not overtake it.
-	r.busy = len(r.pending) > 0
-	var next pendingItem
-	haveNext := r.busy
-	if haveNext {
-		next = r.pending[0]
+	// Reserve the workspace through validation. A bad repository in one
+	// entry must not block every later prompt or let a new turn overtake it.
+	for {
+		if r.clearPending {
+			r.clearPending = false
+			r.mu.Unlock()
+			go r.reset()
+			return
+		}
+		r.busy = len(r.pending) > 0
+		if !r.busy {
+			r.mu.Unlock()
+			break
+		}
+		next := r.pending[0]
 		r.pending = r.pending[1:]
 		r.queueVer++
-	}
-	r.mu.Unlock()
-	if haveNext {
+		r.mu.Unlock()
+
 		run, err := r.beginTrackedRun(r.ctx, next.Text, next.Repository, next.RetryOf, next.Meta)
 		if err != nil {
+			r.broadcast(streamOut{Type: "queue_failed", Event: next, Message: err.Error()})
 			r.mu.Lock()
-			r.busy = false
-			r.mu.Unlock()
-			r.broadcast(streamOut{Type: "error", Message: err.Error()})
-			r.broadcast(r.snapshot())
-			return
+			continue
 		}
 		r.mu.Lock()
 		r.beginTurnLocked(run.Prompt)
 		r.mu.Unlock()
+		break
 	}
 	// Post-`done` snapshot: if a queued turn began, busy is already true again
 	// and clients must not flip back to idle.

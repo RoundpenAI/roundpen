@@ -4,8 +4,6 @@ import { Banner, Button, Modal, Toast } from '@douyinfe/semi-ui-19'
 import { adminSettings, type AppSettings } from '../../api'
 import { useAuth } from '../../auth'
 import { useT } from '../../i18n'
-import { OAuthProvidersPanel } from '../../components/OAuthProvidersPanel'
-import { PluginsPanel } from '../../components/PluginsPanel'
 import { SETTINGS_AREAS } from '../../lib/appNav'
 import { emptySettings } from './constants'
 import { BrowserSection } from './BrowserSection'
@@ -98,10 +96,6 @@ export function AdminSettingsPage() {
           <Banner fullMode={false} type="danger" description={error} closeIcon={null} />
         </div>
       )}
-
-      {section === 'oauth' && <OAuthProvidersPanel />}
-
-      {section === 'plugins' && <PluginsPanel />}
 
       {section === 'prompts' && <UnsavedChanges dirty={dirty} />}
       {section === 'prompts' && (

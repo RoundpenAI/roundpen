@@ -208,10 +208,11 @@ export function ProjectRuns({ project: p, onChange }: Props) {
     if (!current) return
     setBusy(true)
     try {
+      if (!p.automatic && p.repoUrl?.trim()) await projects.ensureRepo(p.key)
       const { sessionId } = await projects.runSession(p.key, current.id)
       navigate('/a/' + current.id + '/s/' + sessionId)
-    } catch {
-      Toast.error(t('projects.runFailed'))
+    } catch (error) {
+      Toast.error(error instanceof Error ? error.message : t('projects.runFailed'))
     } finally {
       setBusy(false)
     }

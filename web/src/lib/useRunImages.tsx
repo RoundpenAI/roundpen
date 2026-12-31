@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ClipboardEvent } from 'react'
 import { IconImageStroked } from '@douyinfe/semi-icons'
 import { meWorkspace } from '../api'
 import { useT } from '../i18n'
-import { useRunDrafts, type DraftImage } from './runDrafts'
+import { splitImagePrompt, useRunDrafts, type DraftImage } from './runDrafts'
 import { Preview } from '../components/RunImages'
 
 const formats = new Map([['image/png', 'png'], ['image/jpeg', 'jpg'], ['image/gif', 'gif'], ['image/webp', 'webp']])
@@ -30,6 +30,15 @@ export function useRunImages(sessionId: string) {
     setImages(next)
     setError('')
   }
+  // Decode the wire format before editing. Restored workspace references
+  // can be removed and reordered with fresh images without uploading again.
+  const restore = (prompt: string) => {
+    const { text, paths } = splitImagePrompt(prompt)
+    const current = drafts.images.get(sessionId) ?? []
+    const extra = [...new Set(paths)].filter(path => !current.some(img => img.path === path))
+    if (extra.length) change([...current, ...extra.map(path => ({ path }))])
+    return text
+  }
   const add = (files: File[]) => {
     if (!files.length || pending.current) return
     if (images.length + files.length > 4 || files.some(f => !formats.has(f.type) || !f.size || f.size > 8 * 1024 * 1024)) {
@@ -45,14 +54,14 @@ export function useRunImages(sessionId: string) {
     add(files)
   }
   const send = async (draft: string, submit: (text: string) => Promise<boolean>) => {
-    if (pending.current) return
+    if (pending.current || images.length > 4) return
     if (!images.length) return submit(draft.trim())
     pending.current = true
     setSending(true)
     setError('')
     try {
       for (const image of images) {
-        if (!uploaded.current.has(image.path)) {
+        if (image.file && !uploaded.current.has(image.path)) {
           await meWorkspace.upload(image.path, image.file)
           uploaded.current.add(image.path)
         }
@@ -72,7 +81,7 @@ export function useRunImages(sessionId: string) {
     }
   }
   return {
-    paste, send, sending, attached: !!images.length,
+    paste, send, sending, restore, attached: !!images.length,
     button: <>
       <input hidden type="file" ref={picker} multiple accept={[...formats.keys()].join(',')} onChange={e => {
         add(Array.from(e.target.files ?? []))
@@ -83,11 +92,11 @@ export function useRunImages(sessionId: string) {
     </>,
     preview: <>
       {!!images.length && <div className="run-images">
-        {images.map(({ file, path }, i) => <Preview key={path} file={file} index={i}
+        {images.map(({ file, path }, i) => <Preview key={path} path={path} file={file} index={i}
           remove={sending ? undefined : () => change(images.filter(img => img.path !== path))} />)}
         <small role="status">{t(sending ? 'run.uploadingImages' : 'run.imageHint')}</small>
       </div>}
-      {error && <small role="alert">{error}</small>}
+      {(images.length > 4 || error) && <small role="alert">{images.length > 4 ? t('run.imageLimit') : error}</small>}
     </>,
   }
 }

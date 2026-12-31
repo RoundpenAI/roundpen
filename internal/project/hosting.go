@@ -84,8 +84,7 @@ func inspectHosting(repo *os.Root) (hostingInfo, *os.Root) {
 }
 
 func (h *Handler) mountHosting(mux *http.ServeMux) {
-	sites := &preview.Sites{}
-	sites.Mount(mux)
+	h.sites.Mount(mux)
 	load := func(w http.ResponseWriter, r *http.Request, launch bool) {
 		user := auth.GetUser(r.Context())
 		if user == nil {
@@ -95,6 +94,11 @@ func (h *Handler) mountHosting(mux *http.ServeMux) {
 		p, err := h.Store.Get(r.Context(), user.Username, r.PathValue("key"))
 		if err != nil {
 			writeStoreErr(w, err)
+			return
+		}
+		if r.Method == http.MethodDelete {
+			h.sites.RevokeProject(user.Username, p.ID)
+			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		if !fs.ValidPath(p.RepoPath) || strings.Contains(p.RepoPath, "\\") {
@@ -131,10 +135,25 @@ func (h *Handler) mountHosting(mux *http.ServeMux) {
 			httpx.WriteErr(w, 404, "build a site with index.html in dist, build, out or public")
 			return
 		}
-		token, err := sites.Issue(root)
+		share := r.Method == http.MethodPost
+		token, err := h.sites.Issue(root, user.Username, p.ID, share)
 		if err != nil {
 			root.Close()
-			httpx.WriteErr(w, 503, "preview unavailable")
+			if err == preview.ErrSiteLimit {
+				httpx.WriteErr(w, 429, "preview limit reached, revoke existing previews or wait for expiry")
+			} else {
+				httpx.WriteErr(w, 503, "preview unavailable")
+			}
+			return
+		}
+		// A concurrent deletion may have revoked the project before Issue.
+		if _, err := h.Store.Get(r.Context(), user.Username, p.ID); err != nil {
+			h.sites.RevokeProject(user.Username, p.ID)
+			writeStoreErr(w, err)
+			return
+		}
+		if share {
+			httpx.WriteJSON(w, 201, map[string]string{"path": "/p/site/" + token + "/"})
 			return
 		}
 		// Keep the external console prefix behind the fnOS gateway.
@@ -142,5 +161,7 @@ func (h *Handler) mountHosting(mux *http.ServeMux) {
 		w.WriteHeader(http.StatusFound)
 	}
 	mux.HandleFunc("GET /v1/projects/{key}/hosting", func(w http.ResponseWriter, r *http.Request) { load(w, r, false) })
-	mux.HandleFunc("GET /v1/projects/{key}/preview", func(w http.ResponseWriter, r *http.Request) { load(w, r, true) })
+	for _, method := range []string{"GET", "POST", "DELETE"} {
+		mux.HandleFunc(method+" /v1/projects/{key}/preview", func(w http.ResponseWriter, r *http.Request) { load(w, r, true) })
+	}
 }

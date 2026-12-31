@@ -85,7 +85,23 @@ export function ProjectHosting({ project }: { project: Project }) {
   const [version, refresh] = useState(0)
   const [info, setInfo] = useState<Hosting | null>()
   const path = '/v1/projects/' + encodeURIComponent(project.key)
-  const preview = apiUrl(path + '/preview')
+  const endpoint = path + '/preview'
+  const preview = apiUrl(endpoint)
+  const [share, setShare] = useState('')
+  const [busy, setBusy] = useState(false)
+  async function manage(method: 'POST' | 'DELETE') {
+    if (method === 'DELETE' && !window.confirm(t('projects.revokeConfirm'))) return
+    setBusy(true)
+    try {
+      const result = await api<{ path: string } | undefined>(endpoint, { method })
+      setShare(result ? new URL(apiUrl(result.path), location.href).href : '')
+      if (method === 'DELETE') Toast.success(t('projects.revoked'))
+    } catch {
+      Toast.error(t('projects.previewFailed'))
+    } finally {
+      setBusy(false)
+    }
+  }
   useEffect(() => {
     const controller = new AbortController()
     api<Hosting>(path + '/hosting', { signal: controller.signal }).then(data => {
@@ -108,6 +124,13 @@ export function ProjectHosting({ project }: { project: Project }) {
     <details>
       <summary>{t('projects.hosting')}</summary>
       <p>{t('projects.previewData')}</p>
+      {info && <div className="project-actions">
+        {info.directory && <button type="button" className="rp-link" disabled={busy}
+          onClick={() => void manage('POST')}>{t('projects.sharePreview')}</button>}
+        <button type="button" className="rp-link" disabled={busy}
+          onClick={() => void manage('DELETE')}>{t('projects.revokePreview')}</button>
+        {share && <CopyText key={share} text={share} label={t('projects.copyShare')} />}
+      </div>}
       {info?.script ? <ReleaseCommand info={info} project={project} /> : <p>{t('projects.noScript')}</p>}
     </details>
   </section>

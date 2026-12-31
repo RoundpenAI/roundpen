@@ -178,10 +178,13 @@ function consumeSSE(chunk: string, onData: (json: string) => void): string {
   return rest
 }
 
-export function useRunSession(id: string, refreshPending: () => Promise<void>, client: 'review' | { onRejected: (text: string, options: RunOptions) => void }) {
+export function useRunSession(id: string, refreshPending: () => Promise<void>, client: 'review' | { onRejected: (text: string, options: RunOptions) => void; onQueueFailure: (text: string) => void }) {
   const reviewing = client === 'review'
   const restoreDraft = useEffectEvent((text: string, options: RunOptions) => {
     if (client !== 'review') client.onRejected(text, options)
+  })
+  const restoreQueued = useEffectEvent((text: string) => {
+    if (client !== 'review') client.onQueueFailure(text)
   })
   const submitted = useRef<AgentMessage | null>(null)
   const [retry, setRetry] = useState(0)
@@ -189,6 +192,7 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, c
   const [session, setSession] = useState<AgentSession | null>(null)
   const [messages, setMessages] = useState<AgentMessage[]>([])
   const [busy, setBusy] = useState(false)
+  const [activeRunId, setActiveRunId] = useState('')
   const [canSteer, setCanSteer] = useState(false)
   const [pendingRuns, setPendingRuns] = useState<{id: string; text: string}[]>([])
   const [directing, setDirecting] = useState(false)
@@ -437,6 +441,11 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, c
           observing = true
           void syncHistory(handle)
         }
+        if (msg.type === 'queue_failed') {
+          if (msg.event?.text) restoreQueued(msg.event.text)
+          setError(msg.message || 'error')
+          return
+        }
         if (msg.type === 'queue') {
           if (msg.version != null && msg.version < queueVersion) return
           queueVersion = msg.version ?? queueVersion
@@ -444,6 +453,7 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, c
           return
         }
         if (msg.type === 'status') {
+          setActiveRunId(msg.busy ? msg.runId ?? '' : '')
           setCanSteer(!!msg.steer)
           if ((msg.queueVersion ?? 0) >= queueVersion) {
             queueVersion = msg.queueVersion ?? 0
@@ -451,7 +461,7 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, c
           }
           statusReadyRef.current = true
           setStatusReady(true)
-          if (msg.busy) setBusy(true)
+          if (msg.busy || !localTurn.current) setBusy(!!msg.busy)
           if (msg.perm?.ticketId) {
             setPerm(msg.perm)
             setApprovalError(null)
@@ -465,6 +475,7 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, c
           const e = msg.event
           const runId = msg.runId || e.id
           if ((e.type === 'run_started' || e.type === 'run_follow_up') && runId) {
+            setActiveRunId(runId)
             const followUp = e.type === 'run_follow_up'
             const user: AgentMessage = {
               role: 'user', id: followUp && e.id ? e.id : runId, sessionId: id, runId, runNumber: e.number,
@@ -613,6 +624,7 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, c
             },
           ])
         } else if (msg.type === 'done') {
+          setActiveRunId('')
           setBusy(false)
           setPerm(null)
           setDeciding(null)
@@ -857,8 +869,8 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, c
     }
   }
 
-  const direct = async (type: 'steer' | 'enqueue' | 'unqueue', runId: string, text: string) => {
-    if (!wsOpen || directing || !text.trim()) return false
+  const direct = async (type: 'steer' | 'enqueue' | 'unqueue' | 'interrupt', runId: string, text: string) => {
+    if (!wsOpen || directing || (!text.trim() && type !== 'interrupt')) return false
     setDirecting(true)
     setError(null)
     try {
@@ -880,7 +892,7 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, c
       return text
     }
     if (streamLooksOpen(wsRef.current)) {
-      void agents.sessionAction(id, { type: 'cancel' }).catch(() => undefined)
+      void agents.sessionAction(id, { type: 'cancel' }).catch(e => setError(String(e)))
     }
   }
 
@@ -918,6 +930,6 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, c
     session, messages, busy, queued, error, perm, browserSeen,
     histReady, statusReady, pendingReady, reload: () => { setError(null); setRetry(n => n + 1) }, wsStatus, wsDetail,
     wsOpen, autoMode, deciding, approvalError, toggleAuto, submit, followUp, cancel, answerPerm,
-    direct, canSteer, pendingRuns, directing,
+    direct, activeRunId, canSteer, pendingRuns, directing,
   }
 }

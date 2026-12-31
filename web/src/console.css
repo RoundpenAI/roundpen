@@ -279,7 +279,7 @@ body[theme-mode=dark] {
 .run-oc-options input, .run-oc-options select { max-width: 100%; border: 1px solid var(--outline); background: var(--panel); color: var(--ink); border-radius: 6px; padding: 6px; }
 .run-oc-options input { flex: 1; min-width: 120px; }
 .run-external-note [role=alert] { color: var(--bad); }
-.run-oc-options [aria-pressed=true], .run-opencode[aria-pressed=true] { color: var(--accent); background: var(--panel); }
+.run-oc-options [aria-pressed=true] { color: var(--accent); background: var(--panel); }
 .run-composer-actions .rp-link { color: var(--muted); }
 .run-composer-actions .rp-link[aria-pressed=true] { color: var(--accent); }
 .run-path { font: 12px var(--mono); }
@@ -901,3 +901,11 @@ body[theme-mode=dark] {
 .project-hosting input { min-width: 0; box-sizing: border-box; width: 100%; flex: 1 1 190px; background: var(--panel); color: var(--ink); padding: 7px; border-radius: 6px; border: 1px solid var(--outline); }
 .release-config .rp-link { color: var(--accent); }
 .release-config pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 var(--mono); color: var(--body); }
+
+.run-controls { gap: 6px 12px; }
+.run-controls > span { font: 12px var(--mono); color: var(--muted); }
+.run-controls .interrupt { color: var(--bad); }
+.run-queue { max-height: 104px; overflow: auto; font-size: 13px; }
+.run-queue > div { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; padding-block: 4px; border-bottom: 1px solid var(--line); }
+.run-queue > div > span:first-child { color: var(--muted); }
+.run-queue .rp-link { color: var(--accent); }

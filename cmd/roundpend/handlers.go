@@ -731,7 +731,7 @@ type projectDirSeeder struct {
 	}
 }
 
-func (s projectDirSeeder) EnsureProjectTree(ctx context.Context, userID, slug string) error {
+func (s projectDirSeeder) EnsureProjectRepo(ctx context.Context, userID, slug, repoURL string) error {
 	if s.Envs == nil || s.Paths == nil {
 		return fmt.Errorf("workspace seeder not configured")
 	}
@@ -743,12 +743,12 @@ func (s projectDirSeeder) EnsureProjectTree(ctx context.Context, userID, slug st
 	if err != nil {
 		return err
 	}
-	return workspace.SeedProject(host, slug)
-}
-
-func (s projectDirSeeder) EnsureProjectRepo(ctx context.Context, userID, slug, repoURL string) error {
-	if err := s.EnsureProjectTree(ctx, userID, slug); err != nil {
+	if err := workspace.SeedProject(host, slug); err != nil {
 		return err
+	}
+	// Existing checkouts need neither remote connectivity nor a clone token.
+	if workspace.HasGitRepo(host, slug) {
+		return nil
 	}
 	// SSH → HTTP(S); prefer :443 then fall back to :80 for internal GitLab.
 	repoURL = vcs.PreferReachableCloneURL(repoURL)
@@ -761,17 +761,6 @@ func (s projectDirSeeder) EnsureProjectRepo(ctx context.Context, userID, slug, r
 	gitHost := vcs.CloneHost(repoURL)
 	if gitHost != "" && !cloneHostAllowsAnonymous(gitHost) && !s.hasTokenForHost(ctx, userID, gitHost) {
 		return fmt.Errorf("clone failed: no Git token for %s — add one in Settings → Git personal tokens (Roundpen clones over HTTP(S), not SSH)", gitHost)
-	}
-	sb, err := s.Envs.EnsureAgent(ctx, userID)
-	if err != nil {
-		return err
-	}
-	host, err := s.Paths.WorkspaceHostPath(ctx, sb.ID)
-	if err != nil {
-		return err
-	}
-	if workspace.HasGitRepo(host, slug) {
-		return nil
 	}
 	if s.Exec == nil {
 		return fmt.Errorf("workspace exec not configured")

@@ -33,11 +33,11 @@ func TestSiteIsolation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		token, err := sites.Issue(root)
+		token, err := sites.Issue(root, "one", "demo", true)
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { sites.revoke(token) })
+		t.Cleanup(func() { sites.RevokeProject("one", "demo") })
 		return token
 	}
 	a, b := issue(), issue()
@@ -73,4 +73,61 @@ func TestSiteIsolation(t *testing.T) {
 	sites.live[a].expires = time.Now().Add(-time.Second)
 	get(a, "GET", "", "", 404)
 	get(a, "GET", "_data/score", "", 404)
+}
+
+func TestProjectPreviewReuseAndIsolation(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "index.html")
+	if err := os.WriteFile(path, []byte("first"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var sites Sites
+	issue := func(owner, project string, shared bool) (string, error) {
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		token, err := sites.Issue(root, owner, project, shared)
+		if err != nil {
+			root.Close()
+		}
+		return token, err
+	}
+	open := func(owner, project string, shared bool) string {
+		key, err := issue(owner, project, shared)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { sites.RevokeProject(owner, project) })
+		return key
+	}
+	a := open("a", "one", false)
+	expires := sites.live[a].expires
+	for i := 0; i < 300; i++ {
+		key, err := issue("a", "one", false)
+		if err != nil || key != a || !sites.live[key].expires.Equal(expires) {
+			t.Fatal("repeat visit renewed or lost the preview", i, err)
+		}
+	}
+	if len(sites.live) != 1 {
+		t.Fatal(len(sites.live))
+	}
+	if err := os.WriteFile(path, []byte("second build"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if next := open("a", "one", false); next == a || sites.live[a] != nil {
+		t.Fatal("stale build")
+	}
+	other := open("a", "two", false)
+	for i := 2; i < maxOwnerSites; i++ {
+		open("a", "one", true)
+	}
+	if _, err := issue("a", "one", true); err != ErrSiteLimit {
+		t.Fatal(err)
+	}
+	b := open("b", "one", false)
+	sites.RevokeProject("a", "one")
+	if len(sites.live) != 2 || sites.live[b] == nil || sites.live[other] == nil {
+		t.Fatal("cross-project or cross-owner revocation")
+	}
 }

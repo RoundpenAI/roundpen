@@ -151,3 +151,36 @@ func TestMigrateFromPreItemsSchema(t *testing.T) {
 		t.Fatalf("llmgw_upstreams still exists: %s", upstreams)
 	}
 }
+
+func TestMigrateRunAnswerStatus(t *testing.T) {
+	ctx := t.Context()
+	db := scratchDB(t, testDSN(t), "answer")
+	if err := db.MigrateEmbedded(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, err := db.SQL.ExecContext(ctx, `
+INSERT INTO users(username,api_key) VALUES ('tester','test');
+INSERT INTO agent_sessions(id,user_id) VALUES ('s','tester');
+INSERT INTO agent_runs(id,session_id,ordinal,status) VALUES ('a','s',1,'finished'),('b','s',2,'finished'),('c','s',3,'finished'),('d','s',4,'cancelled');
+INSERT INTO agent_messages(id,session_id,run_id,role,content,meta,created_at)
+SELECT id,'s',id,'user','ask',null,now() FROM agent_runs;
+INSERT INTO agent_messages(id,session_id,run_id,role,content,meta,created_at) VALUES
+ ('a1','s','a','assistant','(no response)','{"type":"assistant"}',now()),
+ ('b1','s','b','assistant','检查🔍','{"type":"assistant","answerStart":3}',now()),
+ ('c1','s','c','assistant','(no response)','{"type":"assistant"}',now()),
+ ('c2','s','c','user','next','{"type":"follow_up"}',now()+interval '1 second'),
+ ('c3','s','c','assistant','ok','{"type":"assistant"}',now()+interval '2 seconds'),
+ ('d1','s','d','assistant','(no response)','{"type":"assistant"}',now());
+UPDATE schema_migrations SET hash='old' WHERE id='embedded';
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.MigrateEmbedded(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var statuses string
+	if err := db.SQL.QueryRowContext(ctx, "SELECT string_agg(status,',' ORDER BY ordinal) FROM agent_runs").Scan(&statuses); err != nil || statuses != "review,review,finished,cancelled" {
+		t.Fatalf("%v %s", err, statuses)
+	}
+}

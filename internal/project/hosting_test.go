@@ -2,6 +2,7 @@ package project
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -69,8 +70,8 @@ func TestProjectPreview(t *testing.T) {
 		return dir, nil
 	}}
 	h.Mount(mux)
-	read := func(path, owner string, want int) *httptest.ResponseRecorder {
-		req := httptest.NewRequest("GET", path, nil)
+	request := func(method, path, owner string, want int) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, nil)
 		if owner != "" {
 			req = req.WithContext(auth.WithUser(ctx, &storage.User{Username: owner}))
 		}
@@ -80,6 +81,9 @@ func TestProjectPreview(t *testing.T) {
 			t.Fatalf("code %d want %d body %s", w.Code, want, w.Body.String())
 		}
 		return w
+	}
+	read := func(path, owner string, want int) *httptest.ResponseRecorder {
+		return request("GET", path, owner, want)
 	}
 	base := "/v1/projects/" + p.Key
 	read(base+"/hosting", "", 401)
@@ -96,4 +100,26 @@ func TestProjectPreview(t *testing.T) {
 	if !strings.Contains(read(entry.Path, "", 200).Body.String(), "hello world") {
 		t.Fatal("missing build")
 	}
+	if again := read(base+"/preview", user, 302).Header().Get("Location"); again != loc.String() {
+		t.Fatal("unstable preview")
+	}
+	request("POST", base+"/preview", "other", 404)
+	share := request("POST", base+"/preview", user, 201)
+	var result struct{ Path string }
+	if err := json.Unmarshal(share.Body.Bytes(), &result); err != nil || result.Path == entry.Path {
+		t.Fatal("missing isolated share", err)
+	}
+	request("DELETE", base+"/preview", "other", 404)
+	read(result.Path, "", 200)
+	request("DELETE", base+"/preview", user, 204)
+	read(entry.Path, "", 404)
+	read(result.Path, "", 404)
+	fresh, err := read(base+"/preview", user, 302).Result().Location()
+	if err != nil {
+		t.Fatal(err)
+	}
+	freshPath := httptest.NewRequest("GET", base+"/preview", nil).URL.ResolveReference(fresh).Path
+	read(freshPath, "", 200)
+	request("DELETE", base, user, 204)
+	read(freshPath, "", 404)
 }

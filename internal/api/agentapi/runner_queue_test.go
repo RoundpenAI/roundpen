@@ -353,7 +353,7 @@ func TestCodingRunLifecycle(t *testing.T) {
 	check(err)
 	r.setActiveRun(run)
 	setBusy(r, true)
-	if !run.UseRules || r.direct("other", "stale", true) || r.direct("other", "wrong", false) || !r.direct(run.ID, "next", true) {
+	if !run.UseRules || r.direct("other", "stale", "enqueue") || r.direct("other", "wrong", "steer") || !r.direct(run.ID, "next", "enqueue") {
 		t.Fatal("unexpected routing")
 	}
 	if p := r.pendingSnapshot(); len(p) != 1 || p[0].Repository != repo || p[0].Meta.(map[string]any)["useRules"] != nil {
@@ -428,7 +428,7 @@ func TestDirectedInstructionSurvivesReloadOnce(t *testing.T) {
 		t.Fatal("no model request")
 	}
 	id := r.activeRunID()
-	if !r.direct(id, "preserve API", false) {
+	if !r.direct(id, "preserve API", "steer") {
 		t.Fatal("rejected active steer")
 	}
 	unblock()
@@ -458,7 +458,91 @@ func TestDirectedInstructionSurvivesReloadOnce(t *testing.T) {
 	if users != 1 || steers != 1 || requests.Load() != 2 {
 		t.Fatalf("user %d steers %d model calls %d", users, steers, requests.Load())
 	}
-	if r.direct(id, "too late", false) || len(r.pendingSnapshot()) != 0 {
+	if r.direct(id, "too late", "steer") || len(r.pendingSnapshot()) != 0 {
 		t.Fatal("late injection became a new Run")
+	}
+}
+
+func TestRunControlBadQueueEntryDoesNotBlockLaterWork(t *testing.T) {
+	llm := queueLLM(t)
+	r, _ := queueTestRunner(t, llm.URL)
+	setBusy(r, true)
+	r.prompt("restore this draft", "", "../removed", "")
+	r.prompt("next", "", "", "")
+	client := newStreamClient(32)
+	r.subscribe(client)
+	defer r.unsubscribe(client)
+	r.finishTurn()
+	select {
+	case frame := <-client.ch:
+		out, ok := frame.(streamOut)
+		if !ok || out.Type != "queue_failed" || out.Message == "" || out.Event.(pendingItem).Text != "restore this draft" {
+			t.Fatalf("missing failed queue entry: %+v", frame)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("missing failed queue entry")
+	}
+	waitFor(t, "remaining queue to drain", func() bool { return !r.snapshot().Busy })
+	rows := r.testRows(t)
+	if len(rows) == 0 || rows[0].Content != "next" {
+		t.Fatalf("later prompt did not run: %+v", rows)
+	}
+}
+
+func TestRunControlInterruptAndResumeQueue(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		var body any
+		_ = json.NewDecoder(req.Body).Decode(&body)
+		if requests.Add(1) == 1 {
+			close(started)
+			select {
+			case <-release:
+			case <-req.Context().Done():
+			}
+			return
+		}
+		fmt.Fprint(w, `{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"ok"}}]}`)
+	}))
+	defer srv.Close()
+	defer close(release)
+	r, store := queueTestRunner(t, srv.URL)
+	r.rt.SetEventHandler(r.onEvent)
+	r.prompt("first", "", "", "")
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("missing initial sample")
+	}
+	id := r.activeRunID()
+	if id == "" || r.snapshot().RunID != id || r.direct("stale", "wrong", "interrupt") ||
+		!r.direct(id, "later", "enqueue") || !r.direct(id, "urgent", "interrupt") {
+		t.Fatal("unexpected admission")
+	}
+	waitFor(t, "interrupted task to yield to queued work", func() bool { return !r.snapshot().Busy })
+	list, err := store.Runs(r.ctx, r.session.UserID, "", "", "")
+	if err != nil || len(list) != 3 || list[2].Status != "cancelled" || list[1].Prompt != "urgent" ||
+		list[0].Prompt != "later" || list[0].Status != "finished" || list[1].Status != "finished" ||
+		requests.Load() != 3 || r.direct(id, "", "interrupt") {
+		t.Fatalf("wrong completion order or statuses: %v, calls=%d, %+v", err, requests.Load(), list)
+	}
+}
+
+func TestRunControlExternalApproval(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	pw := &permWait{cancel: make(chan struct{})}
+	r := &runner{busy: true, runID: "one", runRepo: "checkout", runExecutor: "codex", openCodeCtx: ctx, openCodeCancel: cancel, perms: map[string]*permWait{"p": pw}}
+	if r.direct("one", "wrong", "steer") || !r.direct("one", "later", "enqueue") || ctx.Err() != nil {
+		t.Fatal("queue must work without steering or approving a tool")
+	}
+	if !r.direct("one", "", "interrupt") || ctx.Err() == nil || len(r.pending) != 1 || r.pending[0].Repository != "checkout" || r.pending[0].Meta.(map[string]any)["executor"] != "codex" {
+		t.Fatal("interrupt must keep queued work and the selected executor")
+	}
+	select {
+	case <-pw.cancel:
+	default:
+		t.Fatal("approval still waiting")
 	}
 }
