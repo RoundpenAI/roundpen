@@ -41,6 +41,7 @@ type site struct {
 }
 
 const (
+	MaxHTMLBytes  = 2 << 20
 	siteLifetime  = time.Hour
 	maxOwnerSites = 32
 	maxSites      = 256
@@ -168,7 +169,7 @@ func (s *Sites) serve(w http.ResponseWriter, r *http.Request) {
 	defer f.Close()
 	w.Header().Set("Content-Type", mime.TypeByExtension(path.Ext(name)))
 	if strings.EqualFold(path.Ext(name), ".html") {
-		if info.Size() > 2<<20 {
+		if info.Size() > MaxHTMLBytes {
 			w.WriteHeader(http.StatusRequestEntityTooLarge)
 			return
 		}

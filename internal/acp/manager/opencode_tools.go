@@ -35,7 +35,7 @@ func openCodeTool(name, profile string, routine RoutineStart) bool {
 	case "browser_start", "browser_hover", "HostMove", "HostRename", "HostCopy", "HostMkdir", "ScanTVGaps", "OpenHostPath", "OnThisDay",
 		"browser_click", "browser_type", "browser_press", "browser_set_viewport",
 		"ListEnvironments", "ListRoutines", "GetRoutine", "CreateRoutine", "UpdateRoutine",
-		"ListProjects", "GetProject", "ListProjectWorkers", "DelegateProjectWork":
+		"ListProjects", "GetProject", "GetProjectHosting", "ListProjectWorkers", "DelegateProjectWork":
 		return routine.RunKey == "" && (profile == "" || profile == tools.ProfileCoordinator)
 	}
 	return false

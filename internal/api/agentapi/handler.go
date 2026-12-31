@@ -75,6 +75,8 @@ type Handler struct {
 
 	// RunGit snapshots workspace repos for control-plane patch export / local commit.
 	RunGit *rungit.Service
+	// Workspace resolves the owner's existing mount without booting an agent.
+	Workspace func(context.Context, string) (string, error)
 
 	runnersMu sync.RWMutex
 	runners   map[string]*runner

@@ -336,6 +336,7 @@ func (a *Agent) Prompt(_ context.Context, params acp.PromptRequest) (acp.PromptR
 	// Capture the grant scope with the prompt. A late decision for another
 	// turn must never be applied to whichever Run happens to be active now.
 	runID, _ := params.Meta[PromptMetaRunIDKey].(string)
+	ctx = tools.WithOutputRun(ctx, runID)
 	ctx = context.WithValue(ctx, grantKey{}, s.grantsFor(runID))
 	s.cancel = cancel
 	s.turnSeq++

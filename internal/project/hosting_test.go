@@ -12,6 +12,7 @@ import (
 
 	"github.com/RoundpenAI/roundpen/internal/api/auth"
 	"github.com/RoundpenAI/roundpen/internal/assistant"
+	"github.com/RoundpenAI/roundpen/internal/httpx"
 	"github.com/RoundpenAI/roundpen/internal/storage"
 )
 
@@ -86,11 +87,28 @@ func TestProjectPreview(t *testing.T) {
 		return request("GET", path, owner, want)
 	}
 	base := "/v1/projects/" + p.Key
+	httpx.SetUIBase("/app/roundpen")
+	t.Cleanup(func() { httpx.SetUIBase("") })
 	read(base+"/hosting", "", 401)
+	read(base+"/hosting", "other", 404)
 	read(base+"/preview", "other", 404)
 	info := read(base+"/hosting", user, 200).Body.String()
 	if strings.Contains(info, "private") || !strings.Contains(info, "SITE_URL") {
 		t.Fatal(info)
+	}
+	var host hostingInfo
+	if err := json.Unmarshal([]byte(info), &host); err != nil || host.PreviewPath != "/app/roundpen"+base+"/preview" || host.SettingsPath != "/app/roundpen/projects/"+p.Key+"#hosting" || host.ProjectKey != p.Key || host.RepoPath != p.RepoPath || strings.Contains(info, "/p/site/") {
+		t.Fatal(info)
+	}
+	index := filepath.Join(repo, "dist/index.html")
+	if err := os.Rename(index, index+".moved"); err != nil {
+		t.Fatal(err)
+	}
+	if missing := read(base+"/hosting", user, 200).Body.String(); strings.Contains(missing, "previewPath") {
+		t.Fatal(missing)
+	}
+	if err := os.Rename(index+".moved", index); err != nil {
+		t.Fatal(err)
 	}
 	loc, err := read(base+"/preview", user, 302).Result().Location()
 	if err != nil {

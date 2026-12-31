@@ -32,4 +32,4 @@ service_port          = 9527
 checkport             = true
 ctl_stop              = true
 disable_authorization_path = false
-changelog             = 2.6.43 浏览器任务提交后可关页继续，遇到登录、验证码或人机验证会暂停并提醒你接管。登录态加密保存，也可选择临时会话，点击和提交前需单次确认。
+changelog             = 2.6.44 助手会在完成任务后主动提供预览和下载，图片、音视频可在回复中查看。项目对话可直接查看当前预览、检查发布条件。

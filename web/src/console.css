@@ -817,6 +817,13 @@ body[theme-mode=dark] {
 .project-header-link { max-width: 30%; }
 .project-history-filter { margin: 8px 0; }
 .run-project-link { font-size: 13px; margin: 0 0 8px; }
+.run-outputs { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); margin: 14px 0; }
+.run-outputs figure { display: flex; flex-direction: column; justify-content: center; min-width: 0; margin: 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.run-outputs :is(img, video, audio) { display: block; width: 100%; max-height: min(60vh, 540px); object-fit: contain; background: var(--inset); }
+.run-outputs figcaption { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 12px; }
+.run-outputs figcaption a { color: var(--accent); min-width: 0; text-align: left; }
+.run-outputs figcaption span { overflow-wrap: anywhere; }
+.run-outputs small { color: var(--muted); white-space: nowrap; }
 .run-project-link .rp-link { padding: 4px 6px; color: var(--muted); }
 .run-project-link a.rp-link { padding-left: 0; color: var(--accent); }
 .rp-assistants { flex-shrink: 0; }

@@ -16,7 +16,7 @@ import { RunActivity } from './RunActivity'
 import { SentImages } from './RunImages'
 import { splitImagePrompt } from '../lib/runDrafts'
 import { RunStatus, RunTime } from './RunHome'
-import { RunDelivery } from './RunDelivery'
+import { RunDelivery, RunOutputs } from './RunDelivery'
 
 function Request({ text: raw }: { text: string }) {
   const { text, paths } = splitImagePrompt(raw)
@@ -175,6 +175,7 @@ export function RunDetail({ run, latest, assistantName, fill, shell, retry, stor
         {run.reply && (run.request.meta?.reviewOf
           ? active ? <pre>{run.reply}</pre> : <PatchReview run={run} fix={run.state === 'finished' ? launch : undefined} />
           : <MarkdownRender className="run-markdown" raw={run.reply} format="md" />)}
+        {!active && <RunOutputs outputs={record?.outputs} />}
         {run.error && <details className="run-error">
           <summary>{t('run.errorDetail')}</summary>
           <pre>{run.error}</pre>

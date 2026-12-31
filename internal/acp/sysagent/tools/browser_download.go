@@ -34,7 +34,11 @@ func (b *BrowserBinder) downloadTool() Tool {
 			if err != nil {
 				return "", err
 			}
-			rel := "outputs/browser-" + info.ID + info.Extension
+			dir := OutputDirectory(ctx)
+			if dir == "" {
+				dir = "outputs"
+			}
+			rel := dir + "/browser-" + info.ID + info.Extension
 			if err = b.Workspace.Files.WriteFile(ctx, id, rel, bytes.NewReader(data)); err != nil {
 				return "", err
 			}

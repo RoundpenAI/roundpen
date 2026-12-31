@@ -319,6 +319,13 @@ func main() {
 		return a.ID, nil
 	}
 	browserHub.OnVerification = agentHandler.BrowserVerification
+	agentHandler.Workspace = func(ctx context.Context, owner string) (string, error) {
+		slot, err := envSvc.Store.Get(ctx, owner, userenv.SlotAgent)
+		if err != nil || slot == nil {
+			return "", fmt.Errorf("workspace unavailable")
+		}
+		return sbSvc.WorkspaceHostPath(ctx, slot.SandboxID)
+	}
 	agentHandler.Mount(mux)
 	issueStore := &issue.Store{DB: db.SQL}
 	projectStore := &project.Store{DB: db.SQL}
@@ -378,13 +385,7 @@ func main() {
 		},
 	}
 	(&project.Handler{
-		Workspace: func(ctx context.Context, owner string) (string, error) {
-			slot, err := envSvc.Store.Get(ctx, owner, userenv.SlotAgent)
-			if err != nil || slot == nil {
-				return "", fmt.Errorf("workspace unavailable")
-			}
-			return sbSvc.WorkspaceHostPath(ctx, slot.SandboxID)
-		},
+		Workspace:  agentHandler.Workspace,
 		Summarize:  promptSuggestSvc.LLM.Complete,
 		Store:      projectStore,
 		Assistants: assistantStore,

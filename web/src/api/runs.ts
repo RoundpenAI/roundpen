@@ -15,6 +15,14 @@ export type ReviewReason =
   | 'commandFailed' | 'toolFailed' | 'toolIncomplete' | 'answerIncomplete'
 
 export type StoredRun = {
+  outputs?: Array<{
+    name: string
+    bytes: number
+    downloadPath: string
+    previewPath?: string
+    media?: 'image' | 'video' | 'audio'
+    inlinePath?: string
+  }>
   projectKey?: string
   projectName?: string
   projectDetached?: boolean

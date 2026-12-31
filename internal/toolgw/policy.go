@@ -44,7 +44,7 @@ func checkPolicy(p *policy.Profile, name string, args json.RawMessage) (deny boo
 
 func capabilityForTool(name string) string {
 	switch {
-	case name == "Bash" || name == "KillShell":
+	case name == "Bash" || name == "KillShell" || name == "CheckProjectRelease":
 		return "shell"
 	case strings.HasPrefix(name, "browser_"):
 		return "browser"

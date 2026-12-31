@@ -19,10 +19,14 @@ type releaseField struct {
 }
 
 type hostingInfo struct {
-	Directory string         `json:"directory,omitempty"`
-	Script    bool           `json:"script"`
-	Variables []releaseField `json:"variables,omitempty"`
-	Tools     []string       `json:"tools,omitempty"`
+	ProjectKey   string         `json:"projectKey"`
+	RepoPath     string         `json:"repoPath"`
+	PreviewPath  string         `json:"previewPath,omitempty"`
+	SettingsPath string         `json:"settingsPath,omitempty"`
+	Directory    string         `json:"directory,omitempty"`
+	Script       bool           `json:"script"`
+	Variables    []releaseField `json:"variables,omitempty"`
+	Tools        []string       `json:"tools,omitempty"`
 }
 
 var shellInput = regexp.MustCompile(`\$\{([A-Z][A-Z0-9_]{0,79}):([?-])`)
@@ -74,7 +78,7 @@ func inspectHosting(repo *os.Root) (hostingInfo, *os.Root) {
 			continue
 		}
 		index, err := root.Lstat("index.html")
-		if err == nil && index.Mode().IsRegular() && index.Size() > 0 {
+		if err == nil && index.Mode().IsRegular() && index.Size() > 0 && index.Size() <= preview.MaxHTMLBytes {
 			info.Directory = dir
 			return info, root
 		}
@@ -125,8 +129,13 @@ func (h *Handler) mountHosting(mux *http.ServeMux) {
 		info, root := inspectHosting(repo)
 		w.Header().Set("Cache-Control", "no-store")
 		if !launch {
+			info.ProjectKey, info.RepoPath = p.Key, p.RepoPath
+			info.SettingsPath = httpx.ConsolePath("/projects/" + p.Key + "#hosting")
 			if root != nil {
 				root.Close()
+				// The owner entry rechecks authentication on open. Do not issue
+				// a bearer ticket just to describe a build to a Run.
+				info.PreviewPath = httpx.ConsolePath("/v1/projects/" + p.Key + "/preview")
 			}
 			httpx.WriteJSON(w, 200, info)
 			return

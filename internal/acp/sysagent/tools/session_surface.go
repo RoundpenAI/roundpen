@@ -57,6 +57,15 @@ func RegisterSession(reg *Registry, s SessionSurface) {
 	}
 	if s.API != nil {
 		RegisterIssues(reg, s.API, s.SessionID, s.AssistantID)
+		if !routine {
+			switch profile {
+			case "", ProfileImplementer:
+				registerHosting(reg, s.API, s.ProjectKey, s.Agent)
+				registerOutputs(reg, s.API)
+			case ProfileCoordinator:
+				registerHosting(reg, s.API, s.ProjectKey, nil)
+			}
+		}
 		if profile == ProfileCoordinator {
 			RegisterProjects(reg, s.API, s.SessionID, s.ProjectKey)
 		} else if !routine {

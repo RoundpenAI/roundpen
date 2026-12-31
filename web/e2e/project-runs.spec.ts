@@ -39,7 +39,18 @@ for (const width of [1280, 390]) {
       finishedAt: '2026-12-01T10:10:00Z',
       git: {},
       prompt: '修复重复导入',
+      outputs: [
+        { name: '样图.png', bytes: 68, media: 'image', inlinePath: '/output-fixtures/sample.png', downloadPath: '/output-fixtures/sample.png?save' },
+        { name: 'demo.mp4', bytes: 4800, media: 'video', inlinePath: '/output-fixtures/demo.mp4', downloadPath: '/output-fixtures/demo.mp4?save' },
+        { name: 'index.html', bytes: 1024, previewPath: '/output-fixtures/report', downloadPath: '/output-fixtures/index.html' },
+        { name: '结果.csv', bytes: 128, downloadPath: '/output-fixtures/data.csv' },
+      ],
     }
+    await page.route('**/output-fixtures/sample.png', r => r.fulfill({
+      contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'),
+    }))
+    await page.route('**/output-fixtures/demo.mp4', r => r.fulfill({ status: 204 }))
+    await page.route('**/output-fixtures/data.csv', r => r.fulfill({ body: 'name,score\n' }))
     const actions: ChatActionFrame[] = []
     await installChatStreamMock(page, { initialFrames: [], onAction: (frame) => actions.push(frame) })
     await page.route('**/v1/assistants', (r) => r.fulfill({ json: { assistants: [assistant] } }))
@@ -50,7 +61,7 @@ for (const width of [1280, 390]) {
       return r.fulfill({ json: { project } })
     })
     await page.route('**/v1/projects/PRJ-1/hosting', r => r.fulfill({ json: {
-      directory: 'dist', script: true, tools: ['ssh', 'rsync'],
+      repoPath: project.repoPath, directory: 'dist', script: true, tools: ['ssh', 'rsync'],
       variables: [{ name: 'APP_DEPLOY_HOST', required: true }, { name: 'APP_DEPLOY_PORT', required: false }],
     } }))
     await page.route('**/v1/projects/PRJ-1/recap?*', (r) =>
@@ -77,7 +88,7 @@ for (const width of [1280, 390]) {
           run,
           messages: [
             { id: 'r1', runId: 'r1', runNumber: 1, role: 'user', content: run.prompt, runStatus: 'finished' },
-            { role: 'assistant', content: '已修复', meta: { stopReason: 'end_turn' } },
+            { role: 'assistant', content: '已修复。[打开预览](/v1/projects/PRJ-1/preview)', meta: { stopReason: 'end_turn' } },
           ],
         },
       }),
@@ -128,10 +139,29 @@ for (const width of [1280, 390]) {
     await page.locator('.project-header-link').click()
     await page.getByRole('link', { name: /修复重复导入/ }).click()
     await expect(page.locator('.run-project-link')).toContainText(project.name)
+    const owner = page.getByRole('link', { name: '打开当前预览' })
+    await expect(owner).toHaveAttribute('href', '/v1/projects/PRJ-1/preview')
+    await expect(page.locator('.run-answer a', { hasText: '打开预览' })).toHaveAttribute('href', '/v1/projects/PRJ-1/preview')
+    const outputs = page.getByRole('region', { name: '本次交付' })
+    await expect(outputs.getByRole('link', { name: '快速预览' })).toHaveAttribute('href', '/output-fixtures/report')
+    await expect(outputs.getByRole('img', { name: '样图.png' })).toHaveJSProperty('naturalWidth', 1)
+    await expect(outputs.locator('video[controls]')).toHaveAttribute('src', '/output-fixtures/demo.mp4')
+    const downloaded = page.waitForEvent('download')
+    await outputs.getByRole('link', { name: '下载 结果.csv' }).click()
+    expect((await downloaded).suggestedFilename()).toBe('结果.csv')
+    expect(await outputs.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    expect(methods).toEqual(['POST', 'DELETE'])
+    await page.getByRole('link', { name: '发布设置' }).click()
+    await expect(page).toHaveURL(/PRJ-1#hosting$/)
+    await expect(page.getByLabel('APP_DEPLOY_HOST')).toHaveValue('user@host')
+    await expect(page.getByLabel('APP_DEPLOY_HOST')).toBeVisible()
+    await page.goBack()
+    await expect(owner).toBeVisible()
     await page.getByRole('button', { name: '更改归属' }).click()
     await page.getByLabel('关联项目').selectOption('')
     await expect(page.getByRole('button', { name: '关联项目' })).toBeVisible()
     expect(run.projectKey).toBe('')
+    await expect(owner).toHaveCount(0)
 
     const created = {
       ...project,

@@ -4,7 +4,7 @@ import { IconChevronRight, IconFolder, IconPlay, IconRefresh } from '@douyinfe/s
 import { Toast } from '@douyinfe/semi-ui-19'
 import { projects, runsApi, type Project, type StoredRun } from '../api'
 import { useT } from '../i18n'
-import { ProjectHosting } from './ProjectHosting'
+import { ProjectHosting, RunHosting } from './ProjectHosting'
 import { IssueBoardPanel } from './IssueBoardPanel'
 import { AssistantActions } from './AssistantActions'
 import { DeleteProjectButton } from './DeleteProjectButton'
@@ -51,6 +51,8 @@ export function RunProject({ stored, active }: { stored: StoredRun; active: bool
           <span className="rp-truncate">{record.projectName}</span>
         </Link>
       )}
+      {!active && !editing && record.projectKey && !record.projectDetached &&
+        <RunHosting key={record.projectKey} projectKey={record.projectKey} repository={record.repository} />}
       {!active &&
         (editing ? (
           <>
