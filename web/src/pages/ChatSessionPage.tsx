@@ -83,6 +83,16 @@ function Session({ id }: { id: string }) {
     }
     return collectRuns(messages, state)
   }, [messages, state, history, first])
+  // Routine summaries have their own channel on the source chat home.
+  const notices = useMemo(() => {
+    const latest = new Map<string, AgentMessage>()
+    for (const m of messages) {
+      if (m.role === 'event' && m.meta?.type === 'routine_result' && m.meta.routineKey) {
+        latest.set(m.meta.routineKey, m)
+      }
+    }
+    return [...latest]
+  }, [messages])
   const current = runs.at(-1)
   const nextNumber = runs.reduce((max, item) => Math.max(max, item.number), 0) + 1
   const recent = selected === null ? undefined : runs.find(r => r.number === Number(selected))
@@ -282,6 +292,22 @@ function Session({ id }: { id: string }) {
           <div ref={scroller} className="run-scroll chat-pane-scroll">
             <div className={run ? 'run-width run-detail' : 'run-width'}>
               {!run && tools}
+              {!selected && session?.assistantId && notices.length > 0 && (
+                <section className="routine-notices" aria-label={t('routines.section')}>
+                  {notices.map(([key, notice]) => {
+                    const { title, status, summary, routineRunKey } = notice.meta!
+                    const label = status === 'succeeded' ? t('routines.runStatus.succeeded')
+                      : status === 'failed' ? t('routines.runStatus.failed') : t('routines.runStatus.cancelled')
+                    return <Link key={key} to={`/a/${session.assistantId}/routines/${encodeURIComponent(key)}?run=${encodeURIComponent(routineRunKey ?? '')}`}>
+                      <span>{t('routines.section')} · <strong>{title}</strong></span>
+                      <span data-status={status}>{label}</span>
+                      <time dateTime={notice.createdAt}>{new Date(notice.createdAt).toLocaleString()}</time>
+                      <IconChevronRight />
+                      {summary && <small>{summary}</small>}
+                    </Link>
+                  })}
+                </section>
+              )}
               {selected && !run && (lookup && archived?.id !== lookup ? <Spin /> :
                 <p role="alert" className="run-warning">{t('run.missing')}</p>)}
               {run ? (

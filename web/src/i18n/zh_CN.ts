@@ -1588,6 +1588,8 @@ export const zh_CN: Record<MessageKey, string> = {
   'routines.detail.cancelRun': '取消这次运行',
   'routines.detail.openSession': '打开这次运行',
   'routines.detail.openTicket': '去处理协助单',
+  'routines.detail.imFailed': '最近一次结果已保存到运行记录，IM 通知未送达。请检查助手的消息渠道设置。',
+  'routines.detail.agentAuthFailed': 'Agent 环境鉴权失败，无法验证任务所属用户',
   'routines.detail.emptyRuns': '还没有运行记录。',
   'routines.runStatus.queued': '排队',
   'routines.runStatus.running': '运行中',

@@ -26,6 +26,9 @@ export type AgentSession = {
 }
 
 export type AgentMessageMeta = {
+  routineKey?: string
+  routineRunKey?: string
+  summary?: string
   reviewOf?: string
   useRules?: boolean
   changes?: { path: string; line?: number; before?: string; after?: string }[]

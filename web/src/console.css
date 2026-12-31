@@ -912,3 +912,14 @@ body[theme-mode=dark] {
 .run-queue .rp-link { color: var(--accent); font-size: 12px; padding: 3px 5px; }
 .run-queue .interrupt { color: var(--bad); }
 .run-queue .rp-link:last-child { color: var(--muted); }
+
+.routine-notices { margin: 8px 0; font-size: 13px; }
+.routine-notices a { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: 4px 8px; padding: 8px 0; color: var(--muted); }
+.routine-notices strong, .routine-notices a:hover { color: var(--ink); }
+.routine-notices [data-status="failed"] { color: var(--warn); }
+.routine-notices small { grid-column: 1 / -1; font-size: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.routine-notices span { overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  .routine-notices a { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .routine-notices time { grid-row: 3; grid-column: 1 / -1; font-size: 12px; }
+}

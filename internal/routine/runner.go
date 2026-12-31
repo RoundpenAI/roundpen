@@ -13,6 +13,7 @@ import (
 	"github.com/RoundpenAI/roundpen/internal/agentsession"
 	"github.com/RoundpenAI/roundpen/internal/assistant"
 	"github.com/RoundpenAI/roundpen/internal/assistticket"
+	"github.com/RoundpenAI/roundpen/internal/authz"
 	"github.com/RoundpenAI/roundpen/internal/sandbox"
 	"github.com/RoundpenAI/roundpen/internal/storage"
 	"github.com/RoundpenAI/roundpen/internal/userenv"
@@ -134,23 +135,22 @@ func (r *Runner) execute(ctx context.Context, c Claim) {
 	}
 	c.Run = *rn
 	if reason, pause := r.blocked(ctx, c); reason != "" {
-		_ = r.Store.FailRun(ctx, c.Run.ID, reason, reason)
-		if pause {
-			_ = r.Store.Pause(ctx, c.Routine.ID)
-		}
-		r.deliver(ctx, c, RunFailed, reason)
+		r.fail(ctx, c, reason, reason, pause)
+		return
+	}
+	user, ctx, err := r.ownerContext(ctx, c)
+	if err != nil {
+		r.fail(ctx, c, "找不到任务所属用户", err.Error(), false)
 		return
 	}
 	if r.Envs != nil {
 		if err := r.ensureJobEnv(ctx, c.Routine.UserID); err != nil {
-			_ = r.Store.FailRun(ctx, c.Run.ID, "Agent 环境没有就绪", err.Error())
-			r.deliver(ctx, c, RunFailed, "Agent 环境没有就绪")
+			r.failEnv(ctx, c, "Agent", err)
 			return
 		}
 		if c.Routine.Autonomy == AutonomyBrowse {
 			if _, err := r.Envs.EnsureBrowser(ctx, c.Routine.UserID); err != nil {
-				_ = r.Store.FailRun(ctx, c.Run.ID, "浏览器环境没有就绪", err.Error())
-				r.deliver(ctx, c, RunFailed, "浏览器环境没有就绪")
+				r.failEnv(ctx, c, "浏览器", err)
 				return
 			}
 		}
@@ -158,24 +158,17 @@ func (r *Runner) execute(ctx context.Context, c Claim) {
 	if c.Routine.MaxTokens > 0 {
 		used, err := r.Store.ChainTokensUsed(ctx, c.Routine.ID)
 		if err == nil && used >= c.Routine.MaxTokens {
-			_ = r.Store.FailRun(ctx, c.Run.ID, "已达 token 预算", "")
-			r.deliver(ctx, c, RunFailed, "已达 token 预算")
+			r.fail(ctx, c, "已达 token 预算", "", false)
 			return
 		}
 	}
-	user, err := r.user(ctx, c.Routine.UserID)
-	if err != nil {
-		_ = r.Store.FailRun(ctx, c.Run.ID, "找不到任务所属用户", err.Error())
-		return
-	}
 	sessionID, promptText, err := r.openSession(ctx, user, c)
 	if err != nil {
-		_ = r.Store.FailRun(ctx, c.Run.ID, "无法启动执行会话", err.Error())
-		r.deliver(ctx, c, RunFailed, "无法启动执行会话")
+		r.fail(ctx, c, "无法启动执行会话", err.Error(), false)
 		return
 	}
 	if err := r.Store.AttachSession(ctx, c.Run.ID, sessionID); err != nil {
-		_ = r.Store.FailRun(ctx, c.Run.ID, "无法绑定执行会话", err.Error())
+		r.fail(ctx, c, "无法绑定执行会话", err.Error(), false)
 		return
 	}
 	c.Run.SessionID = sessionID
@@ -269,17 +262,14 @@ func (r *Runner) prompt(ctx context.Context, user *storage.User, c Claim, sessio
 		return
 	}
 	if err != nil && runCtx.Err() != nil && ctx.Err() == nil {
-		_ = r.Store.FailRun(ctx, c.Run.ID, "超过时限", err.Error())
-		r.deliver(ctx, c, RunFailed, "超过时限")
+		r.fail(ctx, c, "超过时限", err.Error(), false)
 		return
 	}
 	if err != nil {
-		_ = r.Store.FailRun(ctx, c.Run.ID, "运行失败", err.Error())
-		r.deliver(ctx, c, RunFailed, "运行失败")
+		r.fail(ctx, c, "运行失败", err.Error(), false)
 		return
 	}
-	_ = r.Store.FailRun(ctx, c.Run.ID, "运行结束但没有提交结果", "")
-	r.deliver(ctx, c, RunFailed, "运行结束但没有提交结果")
+	r.fail(ctx, c, "运行结束但没有提交结果", "", false)
 }
 
 func (r *Runner) watch(ctx context.Context, runID, sessionID string, budget time.Duration, cancel context.CancelFunc, stop <-chan struct{}) {
@@ -354,7 +344,7 @@ func (r *Runner) blocked(ctx context.Context, c Claim) (reason string, pause boo
 		return "负责人不在了", true
 	}
 	a, err := r.Assistants.Get(ctx, c.Routine.AssigneeAssistantID)
-	if err != nil {
+	if err != nil || a.UserID != c.Routine.UserID {
 		return "负责人不在了", true
 	}
 	if a.Status != assistant.StatusActive {
@@ -369,19 +359,54 @@ func (r *Runner) blocked(ctx context.Context, c Claim) (reason string, pause boo
 	return "", false
 }
 
-func (r *Runner) user(ctx context.Context, username string) (*storage.User, error) {
-	if r.Users == nil {
-		return nil, errors.New("user lookup unavailable")
+// Scheduled work has no HTTP actor. Resolve the stored owner on every entry,
+// including ticket resumes, and never inherit the caller's sandbox privileges.
+func (r *Runner) ownerContext(ctx context.Context, c Claim) (*storage.User, context.Context, error) {
+	if r.Users == nil || c.Run.UserID == "" || c.Run.UserID != c.Routine.UserID || c.Run.RoutineID != c.Routine.ID {
+		return nil, ctx, errors.New("invalid routine owner")
 	}
-	return r.Users.GetByUsername(ctx, username)
+	user, err := r.Users.GetByUsername(ctx, c.Run.UserID)
+	if err != nil {
+		return nil, ctx, err
+	}
+	if user == nil || user.Username != c.Run.UserID {
+		return nil, ctx, errors.New("routine owner mismatch")
+	}
+	return user, authz.WithActor(ctx, authz.Actor{Username: user.Username}), nil
+}
+
+func (r *Runner) failEnv(ctx context.Context, c Claim, env string, err error) {
+	summary := env + " 环境没有就绪"
+	switch {
+	case errors.Is(err, sandbox.ErrUnauthorized):
+		summary = env + " 环境鉴权失败，无法验证任务所属用户"
+	case errors.Is(err, context.DeadlineExceeded):
+		summary = env + " 环境启动超时"
+	}
+	r.fail(ctx, c, summary, err.Error(), false)
+}
+
+func (r *Runner) fail(ctx context.Context, c Claim, summary, detail string, pause bool) {
+	summary, err := r.Store.failRun(ctx, c.Run.ID, summary, detail, pause)
+	if err != nil {
+		r.log().Error("fail routine run", "run", c.Run.Key, "err", err)
+		return
+	}
+	if summary != "" {
+		r.deliver(ctx, c, RunFailed, summary)
+	}
 }
 
 func (r *Runner) deliver(ctx context.Context, c Claim, status, summary string) {
-	line := SummaryLine(c.Routine.Key, c.Run.Key, status, summary)
-	if r.Sessions != nil && c.Routine.AssigneeAssistantID != "" {
-		list, err := r.Sessions.ListByAssistant(ctx, c.Routine.UserID, c.Routine.AssigneeAssistantID, 1)
-		if err == nil && len(list) > 0 {
-			_, _ = r.Sessions.AddMessage(ctx, list[0].ID, agentsession.RoleAssistant, line, nil)
+	rt := c.Routine
+	line := SummaryLine(rt.Title, status, summary)
+	if r.Sessions != nil && rt.CreatedBySessionID != "" {
+		meta := map[string]string{
+			"type": "routine_result", "routineKey": rt.Key, "routineRunKey": c.Run.Key,
+			"title": rt.Title, "status": status, "summary": summary,
+		}
+		if err := r.Sessions.SaveRoutineNotice(ctx, rt.UserID, rt.CreatedBySessionID, rt.CreatedByAssistantID, rt.Key, line, meta); err != nil {
+			r.log().Warn("deliver routine result to source chat", "run", c.Run.Key, "err", err)
 		}
 	}
 	if c.Routine.DeliverIM && r.Notify != nil && c.Routine.AssigneeAssistantID != "" {
@@ -410,8 +435,7 @@ func (r *Runner) HandleTicket(ctx context.Context, t *assistticket.Ticket) {
 		if note == "" {
 			note = "用户否决了这一步"
 		}
-		_ = r.Store.FailRun(ctx, rn.ID, note, "")
-		r.deliver(ctx, c, RunFailed, note)
+		r.fail(ctx, c, note, "", false)
 		return
 	}
 	resumed, err := r.Store.Resume(ctx, rn.ID)
@@ -419,13 +443,13 @@ func (r *Runner) HandleTicket(ctx context.Context, t *assistticket.Ticket) {
 		return
 	}
 	c.Run = *resumed
-	user, err := r.user(ctx, rn.UserID)
+	user, ctx, err := r.ownerContext(ctx, c)
 	if err != nil {
+		r.fail(ctx, c, "找不到任务所属用户", err.Error(), false)
 		return
 	}
 	if err := r.Starter.ResumeRoutine(ctx, user, rn.SessionID, rn.Key, rt.Autonomy, r.tokenBudgetRemaining(ctx, *rt)); err != nil {
-		_ = r.Store.FailRun(ctx, rn.ID, "无法恢复执行会话", err.Error())
-		r.deliver(ctx, c, RunFailed, "无法恢复执行会话")
+		r.fail(ctx, c, "无法恢复执行会话", err.Error(), false)
 		return
 	}
 	left := DefaultMaxDuration
@@ -450,12 +474,11 @@ func (r *Runner) sweepWaiting(ctx context.Context) {
 		return
 	}
 	for _, rn := range stale {
-		_ = r.Store.FailRun(ctx, rn.ID, "等待确认超过 24 小时", "")
 		rt, _, err := r.Store.Get(ctx, rn.UserID, rn.RoutineID)
 		if err != nil {
 			continue
 		}
-		r.deliver(ctx, Claim{Routine: *rt, Run: rn}, RunFailed, "等待确认超过 24 小时")
+		r.fail(ctx, Claim{Routine: *rt, Run: rn}, "等待确认超过 24 小时", "", false)
 	}
 }
 

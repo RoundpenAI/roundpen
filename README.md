@@ -91,6 +91,7 @@ A temporary selection applies to one Run, then your chat default is restored. **
 
 - **Browser and NAS** actions include navigating, inspecting, clicking and typing, listing granted folders, finding files, reading text, creating folders, copying, moving and renaming. Approve each action and workspace edit individually. Assistant capabilities, network rules and directory grants still apply. Deletion, page scripts and batch file operations are unavailable.
 - **Schedules and background agents** can use separate executors. Select a Go model above first if desired. Save your choices in the OpenCode panel. Both default to the platform assistant. Changes apply to future jobs across your account, including existing schedules. If your allowance runs out, a model becomes unavailable or you disconnect Go, affected jobs stop with an error. You can switch back to the default assistant.
+- **Scheduled task results** appear by name on the home screen of the originating chat. Select a result to open its run, or use assistant details for tasks created outside a chat. Three consecutive failures pause the schedule. Success or manual resumption resets the count.
 - **Scheduled tasks** can read granted files, save progress, request confirmation and submit results. Browse mode allows navigation and snapshots of listed sites. **Project workers** require Shell access. Implementers and testers can edit project files directly. Reviewers are read-only. Keep the default assistant for jobs requiring terminal commands.
 
 ### On-demand development environments

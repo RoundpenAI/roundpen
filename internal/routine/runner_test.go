@@ -86,10 +86,12 @@ func TestRunner_ExecutesAndSummarizes(t *testing.T) {
 	insertUser(t, st, "routine-run")
 	insertAssistant(t, st, "asst-run", "routine-run")
 	sessions := &agentsession.Store{DB: st.DB}
-	if _, err := sessions.CreateKind(ctx, "routine-run", "主对话", "sysadmin", "", "asst-run", "chat"); err != nil {
+	source, err := sessions.Create(ctx, "routine-run", "主对话", "sysadmin", "", "asst-run")
+	if err != nil {
 		t.Fatal(err)
 	}
 	rt, err := st.Create(ctx, "routine-run", CreateInput{
+		CreatedBySessionID: source.ID, CreatedByAssistantID: source.AssistantID,
 		AssigneeAssistantID: "asst-run", Title: "周报", Autonomy: AutonomyRead,
 		Cron: "0 8 * * 1", Timezone: "UTC",
 	})
@@ -105,7 +107,11 @@ func TestRunner_ExecutesAndSummarizes(t *testing.T) {
 		Assistants: &assistant.Store{DB: st.DB}, Envs: readyEnv{},
 		Starter: exec, ACP: exec, Sessions: sessions,
 	}
-	r.TickOnce(ctx)
+	claims, err := st.ClaimDue(ctx, 1)
+	if err != nil || len(claims) != 1 {
+		t.Fatalf("claim: %v %+v", err, claims)
+	}
+	r.execute(ctx, claims[0])
 	got := waitRun(t, st, "routine-run", rt.Key, RunSucceeded)
 	if exec.starts != 1 || exec.autonomy != AutonomyRead {
 		t.Fatalf("starts=%d autonomy=%s", exec.starts, exec.autonomy)
@@ -121,7 +127,7 @@ func TestRunner_ExecutesAndSummarizes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(msgs) != 1 || !strings.Contains(msgs[0].Content, "写好了") || !strings.Contains(msgs[0].Content, rt.Key) {
+	if len(msgs) != 1 || !strings.Contains(msgs[0].Content, "写好了") || !strings.Contains(msgs[0].Content, rt.Title) || msgs[0].Role != agentsession.RoleEvent || !strings.Contains(string(msgs[0].Meta), got.Key) {
 		t.Fatalf("primary summary = %+v", msgs)
 	}
 }
@@ -199,10 +205,12 @@ func TestRunner_RejectFailsAndSummarizes(t *testing.T) {
 	insertUser(t, st, "routine-reject")
 	insertAssistant(t, st, "asst-reject", "routine-reject")
 	sessions := &agentsession.Store{DB: st.DB}
-	if _, err := sessions.CreateKind(ctx, "routine-reject", "主对话", "sysadmin", "", "asst-reject", "chat"); err != nil {
+	source, err := sessions.Create(ctx, "routine-reject", "主对话", "sysadmin", "", "asst-reject")
+	if err != nil {
 		t.Fatal(err)
 	}
 	rt, err := st.Create(ctx, "routine-reject", CreateInput{
+		CreatedBySessionID: source.ID, CreatedByAssistantID: source.AssistantID,
 		AssigneeAssistantID: "asst-reject", Title: "付款", Autonomy: AutonomyRead,
 		Cron: "0 8 * * 1", Timezone: "UTC",
 	})

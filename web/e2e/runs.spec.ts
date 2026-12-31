@@ -1695,3 +1695,33 @@ test('paste previews locally and retries a failed image upload without losing te
   expect(sent[1].text).toBe('确认图中内容\n再检查一下布局\n\n[Image #1] /workspace/' + paths[0])
   expect(paths).toHaveLength(2)
 })
+
+test('scheduled results stay on the source chat home and outside the Run answer', async ({ page }) => {
+  await openRuns(page)
+  await page.setViewportSize({ width: 375, height: 640 })
+  const notice = '定时检查 · 失败 · Agent 环境没有就绪'
+  const event = { ...rows[5], role: 'event', content: notice, meta: { type: 'routine_result', routineKey: 'RTN-3', routineRunKey: 'RUN-36', title: '定时检查', status: 'failed', summary: 'Agent 环境没有就绪' } }
+  await page.route('**/v1/agent-sessions/sess-seed/messages', r => r.fulfill({ json: { messages: [
+    ...rows, { ...event, id: 'first', content: 'older notice' }, { ...event, id: 'latest' },
+  ] } }))
+  await page.route('**/v1/routines/RTN-3', r => r.fulfill({ json: {
+    routine: { key: 'RTN-3', title: '定时检查', status: 'active', state: {}, timezone: 'UTC' },
+    runs: [{ id: 'run', key: 'RUN-36', status: 'failed', summary: 'Agent 环境没有就绪', error: 'unauthorized', deliverError: 'no IM engine' }],
+  } }))
+  await page.route('**/v1/routines/RTN-3/runs/RUN-31', r => r.fulfill({ json: {
+    run: { id: 'older', key: 'RUN-31', status: 'failed', summary: '较早的运行结果' },
+  } }))
+  await page.goto(session + '?run=2')
+  await expect(page.locator('.run-detail')).toContainText('见 README')
+  await expect(page.getByText(notice)).toHaveCount(0)
+  await page.goto(session)
+  await expect(page.locator('.routine-notices a')).toHaveCount(1)
+  expect(await page.locator('.routine-notices').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await expect(page.locator('.routine-notices')).not.toContainText('RTN-3')
+  await page.getByRole('link', { name: /定时检查.*失败/ }).click()
+  await expect(page.locator('#routine-run-RUN-36')).toHaveAttribute('aria-current', 'true')
+  await expect(page.getByText(/Agent 环境鉴权失败/)).toBeVisible()
+  await expect(page.getByText(/IM 通知未送达/)).toBeVisible()
+  await page.goto('/a/as-seed/routines/RTN-3?run=RUN-31')
+  await expect(page.locator('#routine-run-RUN-31[aria-current=true]')).toContainText('较早的运行结果')
+})

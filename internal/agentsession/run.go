@@ -251,7 +251,8 @@ BEGIN
         ON CONFLICT DO NOTHING;
         UPDATE agent_messages m SET run_id=r.id
         FROM legacy_run_rows l JOIN agent_runs r USING (session_id, ordinal)
-        WHERE m.id=l.id AND m.run_id IS NULL;
+        WHERE m.id=l.id AND m.run_id IS NULL
+          AND COALESCE(m.meta->>'type','') NOT IN ('routine_result','routine_misrouted');
     END IF;
 END;
 $backfill$`)

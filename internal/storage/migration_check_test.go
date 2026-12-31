@@ -184,3 +184,38 @@ UPDATE schema_migrations SET hash='old' WHERE id='embedded';
 		t.Fatalf("%v %s", err, statuses)
 	}
 }
+
+func TestMigrateRoutineNotices(t *testing.T) {
+	ctx := t.Context()
+	db := scratchDB(t, testDSN(t), "notices")
+	if err := db.MigrateEmbedded(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, err := db.SQL.ExecContext(ctx, `
+INSERT INTO users(username,api_key) VALUES ('owner','test');
+INSERT INTO assistants(id,user_id,name) VALUES ('a','owner','test');
+INSERT INTO agent_sessions(id,user_id,assistant_id) VALUES ('src','owner','a'),('later','owner','a');
+ALTER TABLE routines DROP COLUMN consecutive_failures;
+INSERT INTO routines(id,key,user_id,assignee_assistant_id,created_by_session_id,title,autonomy,cron,timezone)
+    VALUES ('r','RTN-3','owner','a','src','Check site','read','0 * * * *','UTC');
+INSERT INTO routine_runs(id,key,routine_id,user_id,assistant_id,status,scheduled_at,finished_at,summary)
+    VALUES ('x','RUN-31','r','owner','a','failed',now(),now(),'unavailable');
+INSERT INTO agent_messages(id,session_id,role,content,created_at) VALUES
+    ('ok','src','assistant','RTN-3 RUN-31（failed）：unavailable',now()),
+    ('wrong','later','assistant','RTN-3 RUN-31（failed）：unavailable',now()),
+    ('person','later','user','RTN-3 RUN-31（failed）：unavailable',now()),
+    ('reply','later','assistant','RTN-3 RUN-31（failed）：unavailable',now()+interval '1 hour');
+UPDATE schema_migrations SET hash='old' WHERE id='embedded';`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.MigrateEmbedded(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var roles string
+	err = db.SQL.QueryRowContext(ctx, `SELECT string_agg(role||'/'||coalesce(meta->>'type',''),',' ORDER BY id)
+		FROM agent_messages WHERE (SELECT consecutive_failures FROM routines WHERE id='r')=0`).Scan(&roles)
+	if err != nil || roles != "event/routine_result,user/,assistant/,event/routine_misrouted" {
+		t.Fatalf("%v %s", err, roles)
+	}
+}

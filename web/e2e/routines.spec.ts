@@ -21,7 +21,6 @@ test.describe('standing routines', () => {
     await page.getByLabel('说明').fill('汇总过去七天的 AI Agent 论文')
     await page.getByRole('button', { name: '创建' }).click()
 
-    await expect(page.getByText(/RTN-/)).toBeVisible()
-    await expect(page.getByText('论文周报')).toBeVisible()
+    await expect(page.getByRole('link', { name: '论文周报' }).first()).toBeVisible()
   })
 })

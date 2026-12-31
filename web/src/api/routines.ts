@@ -89,6 +89,8 @@ export const routines = {
       method: 'PATCH',
       body: JSON.stringify(body),
     }),
+  getRun: (key: string, runKey: string) =>
+    api<{ run: RoutineRun }>(`/v1/routines/${encodeURIComponent(key)}/runs/${encodeURIComponent(runKey)}`),
   cancelRun: (key: string, runKey: string) =>
     api<{ run: RoutineRun }>(`/v1/routines/${key}/runs/${runKey}/cancel`, {
       method: 'POST',

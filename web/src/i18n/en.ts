@@ -1621,6 +1621,8 @@ export const en = {
   'routines.detail.cancelRun': 'Cancel run',
   'routines.detail.openSession': 'Open the run',
   'routines.detail.openTicket': 'Open the assist ticket',
+  'routines.detail.imFailed': 'The latest result was saved here. IM delivery failed. Check the assistant’s messaging settings.',
+  'routines.detail.agentAuthFailed': 'Agent authentication failed. The task owner could not be verified.',
   'routines.detail.emptyRuns': 'No runs yet.',
   'routines.runStatus.queued': 'Queued',
   'routines.runStatus.running': 'Running',
