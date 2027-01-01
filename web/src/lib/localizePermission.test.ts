@@ -49,6 +49,10 @@ describe('localizePermission', () => {
       'Bash · 高副作用 — 此工具可能改动系统或已登录的浏览器会话，运行前请确认',
     )
     assert.equal(
+      localizePermissionOptionName('allow_all', 'Allow all tools for this Run', tZh),
+      '本次 Run 允许所有工具',
+    )
+    assert.equal(
       localizePermissionOptionName('allow_all', 'Allow all tools (session)', tZh),
       '允许全部工具（本会话）',
     )

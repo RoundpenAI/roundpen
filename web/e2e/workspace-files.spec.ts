@@ -122,7 +122,11 @@ test('file manager renames inline and selects via checkbox only', async ({ page 
     .poll(() => calls.find((c) => c.method === 'POST' && c.path === 'notes.txt'))
     .toMatchObject({ dest: 'renamed.txt' })
 
-  // Row click opens preview; selection is checkbox-only.
+  // The context menu selected notes.txt. Start the row-click check with
+  // an empty selection so that it measures the preview action alone.
+  await page.getByRole('button', { name: '已选 1 项' }).click()
+  await page.getByRole('menuitem', { name: '取消选择' }).click()
+  await expect(page.getByText('已选 1 项')).toHaveCount(0)
   await page.getByText('blob.bin').click()
   await expect(page.locator('.rp-ws-split')).toBeVisible()
   await expect(page.getByText('已选 1 项')).toHaveCount(0)
@@ -137,7 +141,7 @@ test('file manager renames inline and selects via checkbox only', async ({ page 
   await checkboxFor('blob.bin').click()
   await checkboxFor('pic.png').click()
   await expect(page.getByText('已选 2 项')).toBeVisible()
-}
+})
 
 test('file manager cuts, pastes, and previews through the context menu', async ({ page }) => {
   skipIfNoLivePassword()

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import {
   Banner,
   Button,
@@ -58,16 +58,21 @@ export type IssueBoardPanelProps = {
   workers?: ProjectWorker[]
   /** Compact chrome for embedding under a project detail page. */
   embedded?: boolean
+  /** Show direct issue links above the Run history, with an optional full board. */
+  compact?: boolean
 }
 
 export function IssueBoardPanel({
   projectId,
   workers,
   embedded = false,
+  compact = false,
 }: IssueBoardPanelProps) {
   const t = useT()
   const navigate = useNavigate()
 
+  const [boardOpen, setBoardOpen] = useState(false)
+  const condensed = compact && !boardOpen
   const [showTerminal, setShowTerminal] = useState(false)
   const [reloadToken, setReloadToken] = useState(0)
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
@@ -91,7 +96,6 @@ export function IssueBoardPanel({
 
   useEffect(() => {
     let cancelled = false
-    setSnapshot(null)
     issues
       .board(projectId)
       .then((res) => {
@@ -116,6 +120,7 @@ export function IssueBoardPanel({
 
   useEffect(() => {
     let cancelled = false
+    if (condensed) return
     assistantsApi
       .list()
       .then((res) => {
@@ -128,7 +133,7 @@ export function IssueBoardPanel({
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [condensed])
 
   // Embedded project boards poll so claim_owner / WRK tags catch work-pulse advances.
   useEffect(() => {
@@ -222,7 +227,7 @@ export function IssueBoardPanel({
   }
 
   return (
-    <div style={{ width: '100%' }}>
+    <div style={{ width: '100%', marginBottom: compact ? 18 : 0 }}>
       <div
         style={{
           display: 'flex',
@@ -234,16 +239,21 @@ export function IssueBoardPanel({
       >
         {embedded ? (
           <Typography.Title heading={5} style={{ margin: 0, marginRight: 8 }}>
-            {t('projects.issues.title')}
+            {t(compact ? 'issues.title' : 'projects.issues.title')}
           </Typography.Title>
         ) : null}
-        <Button type="tertiary" onClick={() => setShowTerminal((v) => !v)}>
+        {compact && (
+          <Button type="tertiary" aria-expanded={boardOpen} onClick={() => setBoardOpen(!boardOpen)}>
+            {t(boardOpen ? 'issues.view.list' : 'issues.view.board')}
+          </Button>
+        )}
+        {!condensed && <Button type="tertiary" onClick={() => setShowTerminal((v) => !v)}>
           {showTerminal
             ? t('issues.board.hideTerminal')
             : t('issues.board.showTerminal')}
-        </Button>
+        </Button>}
         <div style={{ flex: 1 }} />
-        <Button
+        {!condensed && <Button
           icon={<IconRefresh />}
           type="tertiary"
           onClick={() => {
@@ -252,7 +262,7 @@ export function IssueBoardPanel({
           }}
         >
           {t('issues.refresh')}
-        </Button>
+        </Button>}
         <Button
           theme="solid"
           type="primary"
@@ -267,7 +277,7 @@ export function IssueBoardPanel({
         </Button>
       </div>
 
-      {embedded ? (
+      {embedded && !compact ? (
         <Typography.Paragraph type="tertiary" style={{ marginBottom: 12 }}>
           {t('projects.issues.guide')}
         </Typography.Paragraph>
@@ -287,6 +297,25 @@ export function IssueBoardPanel({
       {loading ? (
         <div style={{ padding: '24px 0', textAlign: 'center' }}>
           <Spin />
+        </div>
+      ) : condensed ? (
+        <div className="project-issues">
+          {!error && list.length === 0 && <span>{t('projects.issues.empty')}</span>}
+          {list
+            .filter((it) => it.status !== 'closed' && it.status !== 'cancelled')
+            .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+            .map((it) => (
+              <Link key={it.id} to={'/issues/' + it.key}>
+                <small>{it.key}</small>
+                <span>{it.title}</span>
+                <Tag size="small">{t(statusKey(it.status))}</Tag>
+              </Link>
+            ))}
+          {list.length > 0 && list.every((it) => it.status === 'closed' || it.status === 'cancelled') && (
+            <Button onClick={() => { setBoardOpen(true); setShowTerminal(true) }}>
+              {t('issues.board.showTerminal')}
+            </Button>
+          )}
         </div>
       ) : (
         <div

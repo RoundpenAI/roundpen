@@ -11,16 +11,23 @@ import (
 	"time"
 
 	"github.com/RoundpenAI/roundpen/internal/config"
+	"github.com/RoundpenAI/roundpen/internal/secretbox"
 )
 
 const cdpReadyWait = 45 * time.Second
 
 // Hub owns per-key browser Sessions attached via a Runtime (CDP provider).
 type Hub struct {
-	mu       sync.Mutex
-	sessions map[string]*Session
-	dataDir  string
-	logger   *slog.Logger
+	OnVerification func(user, assistant, chat, reason string) func(bool)
+	box            *secretbox.Box
+	locks          sync.Map
+
+	mu        sync.Mutex
+	sessions  map[string]*Session
+	pages     map[string]*agentPage // survives an upstream disconnect
+	attaching map[string]chan struct{}
+	dataDir   string
+	logger    *slog.Logger
 
 	sources  map[string]Source  // hub key → CDP source
 	profiles map[string]Profile // hub key → user-data profile
@@ -52,11 +59,10 @@ type Session struct {
 	Tabs      []Tab
 	ActiveTab string
 
-	Engine   Engine
-	Width    int
-	Height   int
-	Takeover bool
-	release  func()
+	Engine  Engine
+	Width   int
+	Height  int
+	release func()
 }
 
 // NewHub returns a session hub. dataDir holds per-session scratch dirs and
@@ -66,10 +72,12 @@ func NewHub(dataDir string, logger *slog.Logger) *Hub {
 		logger = slog.Default()
 	}
 	return &Hub{
-		sessions: map[string]*Session{},
-		dataDir:  dataDir,
-		logger:   logger,
-		driver:   &pwDriver{},
+		sessions:  map[string]*Session{},
+		pages:     make(map[string]*agentPage),
+		attaching: make(map[string]chan struct{}),
+		dataDir:   dataDir,
+		logger:    logger,
+		driver:    &pwDriver{},
 	}
 }
 
@@ -147,6 +155,11 @@ func (h *Hub) browserToken(sandboxID string) string {
 // record falls back to the process config / sourceResolver.
 func (h *Hub) SetSource(key string, src Source) {
 	h.mu.Lock()
+	// A settings refresh cannot rebind a paused attachment to another provider.
+	if h.pages[key] != nil {
+		h.mu.Unlock()
+		return
+	}
 	if h.sources == nil {
 		h.sources = map[string]Source{}
 	}
@@ -199,11 +212,16 @@ func (h *Hub) CloseSandbox(id string) {
 	if h == nil || id == "" {
 		return
 	}
-	h.ForgetSource(id)
-	h.ForgetProfile(id)
 	h.mu.Lock()
+	delete(h.sources, id)
+	delete(h.profiles, id)
+	delete(h.attaching, id)
 	sess := h.sessions[id]
 	delete(h.sessions, id)
+	if p := h.pages[id]; p != nil {
+		p.signal()
+	}
+	delete(h.pages, id)
 	h.mu.Unlock()
 	disposeSession(sess)
 }
@@ -264,22 +282,31 @@ func (h *Hub) StatusEx(id string) SessionStatus {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	sess := h.sessions[id]
-	if sess == nil || sess.Engine == nil {
-		return SessionStatus{}
-	}
-	if !engineConnected(sess.Engine) {
-		return SessionStatus{}
+	if sess == nil || sess.Engine == nil || !engineConnected(sess.Engine) {
+		return SessionStatus{Takeover: h.pausedLocked(id)}
 	}
 	return SessionStatus{
 		Attached:  true,
-		URL:       sess.Engine.URL(),
+		URL:       PublicURL(sess.Engine.URL()),
 		Width:     sess.Width,
 		Height:    sess.Height,
-		Takeover:  sess.Takeover,
+		Takeover:  h.pausedLocked(id),
 		Runtime:   sess.Runtime.Kind,
 		ProfileID: sess.Profile.ID,
 		ActiveTab: sess.ActiveTab,
 	}
+}
+
+// SetViewport keeps the dimensions used for takeover coordinates in sync
+// with the engine without holding the hub lock during the CDP call.
+func (h *Hub) SetViewport(ctx context.Context, sess *Session, width, height int) error {
+	if err := sess.Engine.SetViewport(ctx, width, height); err != nil {
+		return err
+	}
+	h.mu.Lock()
+	sess.Width, sess.Height = width, height
+	h.mu.Unlock()
+	return nil
 }
 
 // Takeover reports whether the session is under human control.
@@ -289,86 +316,89 @@ func (h *Hub) Takeover(id string) bool {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	sess := h.sessions[id]
-	return sess != nil && sess.Takeover
+	return h.pausedLocked(id)
 }
 
-// SetTakeover enables or disables human takeover for an existing session.
-// If the session is not attached yet, Ensure is required first when enabling.
-func (h *Hub) SetTakeover(id string, on bool) error {
-	if h == nil {
-		return fmt.Errorf("browser hub not configured")
-	}
-	if id == "" {
-		return fmt.Errorf("session id is required")
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	sess := h.sessions[id]
-	if sess == nil {
-		if !on {
-			return nil
-		}
-		return fmt.Errorf("browser session not attached")
-	}
-	sess.Takeover = on
-	return nil
-}
-
-// Ensure attaches a Session for the hub key if needed.
+// Ensure serializes attachment per key. Concurrent screenshot and agent
+// requests must not open competing contexts writing the same profile.
 func (h *Hub) Ensure(ctx context.Context, id string) (*Session, error) {
-	if id == "" {
-		return nil, fmt.Errorf("sandbox id is required")
+	if h.Takeover(id) {
+		return nil, ErrTakeover
 	}
-	live, stale := h.cachedSession(id)
-	if live != nil {
-		return live, nil
+	if h.AgentSessionID(id) != "" {
+		return nil, ErrBusy
 	}
-	if stale != nil {
-		disposeSession(stale)
-		h.logger.Info("browser session dropped", slog.String("sandbox", id),
-			slog.String("reason", "upstream browser is gone"))
-	}
-
-	sess, err := h.attachReady(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	h.mu.Lock()
-	if existing := h.sessions[id]; existing != nil && existing.Engine != nil && engineConnected(existing.Engine) {
-		h.mu.Unlock()
-		disposeSession(sess)
-		return existing, nil
-	}
-	replaced := h.sessions[id]
-	h.sessions[id] = sess
-	h.mu.Unlock()
-	disposeSession(replaced)
-	h.logger.Info("browser session started",
-		slog.String("sandbox", id),
-		slog.String("runtime", string(sess.Runtime.Kind)),
-		slog.String("profile", sess.Profile.ID),
-		slog.String("tab", sess.ActiveTab),
-	)
-	return sess, nil
+	return h.ensure(ctx, id, nil)
 }
 
-// cachedSession returns the session recorded for id when its engine still
-// talks to an upstream browser. A session that lost its browser (an idle
-// remote browserless reaped it) is removed and reported as stale instead, so
-// Ensure re-attaches rather than handing out an engine that can only fail.
-func (h *Hub) cachedSession(id string) (live, stale *Session) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	sess := h.sessions[id]
-	if sess == nil || sess.Engine == nil {
-		return nil, nil
+func (h *Hub) ensure(ctx context.Context, id string, restoring *agentPage) (*Session, error) {
+	if id == "" {
+		return nil, fmt.Errorf("session id is required")
 	}
-	if !engineConnected(sess.Engine) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		h.mu.Lock()
+		if restoring != nil && h.pages[id] != restoring {
+			h.mu.Unlock()
+			return nil, ErrPageChanged
+		}
+		sess := h.sessions[id]
+		if sess != nil && sess.Engine != nil && engineConnected(sess.Engine) {
+			h.mu.Unlock()
+			return sess, nil
+		}
+		if wait := h.attaching[id]; wait != nil {
+			h.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-wait:
+				continue
+			}
+		}
+		if p := h.pages[id]; p != nil && sess != nil {
+			p.remember(sess.Engine.URL())
+		}
 		delete(h.sessions, id)
-		return nil, sess
+		done := make(chan struct{})
+		h.attaching[id] = done
+		h.mu.Unlock()
+
+		if sess != nil {
+			disposeSession(sess)
+			h.logger.Info("browser session dropped", slog.String("sandbox", id),
+				slog.String("reason", "upstream browser is gone"))
+		}
+		sess, err := h.attachReady(ctx, id)
+		h.mu.Lock()
+		if h.attaching[id] != done {
+			// Explicit close while connecting. Do not resurrect this browser.
+			close(done)
+			h.mu.Unlock()
+			disposeSession(sess)
+			return nil, fmt.Errorf("browser closed while attaching")
+		}
+		if err == nil {
+			h.sessions[id] = sess
+			if p := h.pages[id]; p != nil {
+				p.renew()
+			}
+		}
+		delete(h.attaching, id)
+		close(done)
+		h.mu.Unlock()
+		if err != nil {
+			return nil, err
+		}
+		h.logger.Info("browser session started",
+			slog.String("sandbox", id),
+			slog.String("runtime", string(sess.Runtime.Kind)),
+			slog.String("tab", sess.ActiveTab),
+		)
+		return sess, nil
 	}
-	return sess, nil
 }
 
 func (h *Hub) attachReady(ctx context.Context, id string) (*Session, error) {
@@ -395,7 +425,7 @@ func (h *Hub) attachReady(ctx context.Context, id string) (*Session, error) {
 			return nil, err
 		}
 		if h.logger != nil {
-			h.logger.Info("waiting for guest chrome CDP", slog.String("sandbox", id), slog.Any("err", err))
+			h.logger.Info("waiting for guest chrome CDP", slog.String("sandbox", id))
 		}
 		select {
 		case <-ctx.Done():
@@ -510,7 +540,8 @@ func (h *Hub) attach(ctx context.Context, id string) (*Session, error) {
 	att := pwAttach{
 		Width:            width,
 		Height:           height,
-		StorageStatePath: profile.StatePath,
+		StorageStatePath: profile.StatePath, box: h.box, scope: profile.ID,
+		SelfHosted: rt.Kind == RuntimeDocker || rt.Kind == RuntimeRemote,
 	}
 
 	sessBase := func(eng Engine, release func()) *Session {
@@ -530,7 +561,7 @@ func (h *Hub) attach(ctx context.Context, id string) (*Session, error) {
 			if src.Token != "" {
 				att.Token = src.Token
 			}
-			eng, err := newPlaywrightEngine(driver, att)
+			eng, err := newPlaywrightEngine(ctx, driver, att)
 			if err != nil {
 				return nil, fmt.Errorf("host cdp: %w", err)
 			}
@@ -541,7 +572,7 @@ func (h *Hub) attach(ctx context.Context, id string) (*Session, error) {
 			return nil, fmt.Errorf("host chrome not found (set CHROME_PATH)")
 		}
 		att.LaunchPath = bin
-		eng, err := newPlaywrightEngine(driver, att)
+		eng, err := newPlaywrightEngine(ctx, driver, att)
 		if err != nil {
 			return nil, fmt.Errorf("host chrome: %w", err)
 		}
@@ -550,7 +581,7 @@ func (h *Hub) attach(ctx context.Context, id string) (*Session, error) {
 	case RuntimeRemote, RuntimeCloud:
 		att.Endpoint = src.Endpoint
 		att.Token = src.Token
-		eng, err := newPlaywrightEngine(driver, att)
+		eng, err := newPlaywrightEngine(ctx, driver, att)
 		if err != nil {
 			return nil, fmt.Errorf("%s cdp: %w", rt.Kind, err)
 		}
@@ -570,7 +601,7 @@ func (h *Hub) attach(ctx context.Context, id string) (*Session, error) {
 		}
 		att.Endpoint = localURL
 		att.Token = h.browserToken(id)
-		eng, err := newPlaywrightEngine(driver, att)
+		eng, err := newPlaywrightEngine(ctx, driver, att)
 		if err != nil {
 			stop()
 			return nil, fmt.Errorf("env cdp (Browser env :%d not serving CDP): %w", port, err)

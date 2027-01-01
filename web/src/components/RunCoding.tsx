@@ -80,15 +80,6 @@ function LivePatch({ id, revision }: { id: string; revision: number }) {
   </details>
 }
 
-function Elapsed({ start }: {start: string}) {
-  const [now, setNow] = useState(Date.now)
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(timer)
-  }, [])
-  return <span>{Math.max(0, Math.floor((now - Date.parse(start)) / 1000))}s</span>
-}
-
 const check = /^(?:go test|go build|cargo (?:test|check|build)|(?:npm|pnpm|yarn|bun) (?:run )?(?:test|build|lint|typecheck)|(?:python3? -m )?pytest|make (?:test|check|build)|node --test|npx (?:vitest|playwright test|tsc)|mvn test|\.\/gradlew test)(?:\s|$)/
 
 type Props = {run: Run; active: boolean; stored?: StoredRun; fill?: (text: string) => void}
@@ -96,35 +87,15 @@ type Props = {run: Run; active: boolean; stored?: StoredRun; fill?: (text: strin
 export function CodingProgress({ run, active, stored, fill }: Props) {
   const t = useT()
   const repo = run.request.repository
-  const explore = run.otherTools.filter(item => ['search','explore'].includes(item.kind))
-  const searches = explore.filter(item => item.kind === 'search').length
-  const commands = run.commands.filter(c => active || c.job || check.test(c.command.trim()))
-  const checks = commands.filter(c => check.test(c.command.trim()))
-  if (!repo && !run.plan.length && !run.steers.length) return null
+  const checks = run.commands.filter(c => check.test(c.command.trim()))
+  if (!repo && !run.plan.length && !(checks.length && fill && !active)) return null
   if (run.request.meta?.reviewOf) return null
   return <section className="coding-log" aria-label={t('coding.plan')}>
     {repo && <code>{repo}{run.rules && ' · ' + run.rules}</code>}
     {!!run.plan.length && <ol>{run.plan.map((step, i) =>
       <li key={i} className={step.status}>{step.status === 'completed' ? '✓' : step.status === 'in_progress' ? '●' : '○'} {step.content}</li>)}</ol>}
-    {run.steers.map((s, i) => <p key={i}>{t('coding.steered')} · {s}</p>)}
-    {active && explore.length > 0 && <details><summary>{t('coding.explore', { n: explore.length - searches, s: searches })}</summary>
-      {explore.map(({message: m, failed}) => {
-        const input = m.meta?.input as Record<string, unknown> | undefined
-        return <div key={m.id}>{failed ? '× ' : ''}{m.meta?.title} <code>{String(input?.pattern ?? input?.file_path ?? m.meta?.changes?.[0]?.path ?? '')}</code></div>
-      })}</details>}
     {active && repo && run.request.runId && <LivePatch id={run.request.runId}
-      revision={Array.from(run.files.values()).reduce((n, ops) => n + ops.length, 0) + commands.filter(c => !c.pending).length} />}
-    {active && !!run.files.size && <><strong>{t('coding.edits')}</strong>
-      {Array.from(run.files, ([path, rows]) => <details key={path}><summary>{path}</summary>
-        {rows.map(e => <Delta key={e.id} before={e.before} after={e.after ?? e.content} />)}</details>)}</>}
-    {!!commands.length && <strong>{t(active ? 'run.commands' : 'coding.checks')}</strong>}
-    {commands.map(c => <details key={c.id}><summary>
-      <code>{c.command}</code>{' '}
-      {c.pending && active ? <Elapsed start={c.started} /> : <span className={c.recovered ? '' : c.failed ? 'exit-fail' : c.exitCode === 0 && !c.stale ? 'exit-ok' : ''}>
-        {(c.recovered || c.exitCode === 0) && c.stale ? t('coding.stale') : c.recovered ? t('coding.recovered')
-          : c.exitCode != null ? 'exit ' + c.exitCode : t('coding.unconfirmed')}
-      </span>}
-    </summary><pre>{c.workdir}{'\n'}{c.output}</pre></details>)}
+      revision={Array.from(run.files.values()).reduce((n, ops) => n + ops.length, 0) + run.commands.filter(c => !c.pending).length} />}
     {!active && !!stored?.patchBytes && !checks.length && <small>{t('coding.noChecks')}</small>}
     {!active && !!checks.length && fill && <button className="rp-link" onClick={() => fill(
       t('coding.rerunPrompt') + '\n' + Array.from(new Set(checks.map(c => JSON.stringify({cwd: c.workdir, command: c.command})))).join('\n')

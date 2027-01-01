@@ -63,11 +63,19 @@ func RenderContinuePrompt(c Claim, lastSummary string) string {
 	return b.String()
 }
 
-// SummaryLine is the one line written into the assistant's primary chat.
-func SummaryLine(routineKey, runKey, status, summary string) string {
-	summary = strings.TrimSpace(summary)
-	if summary == "" {
-		summary = status
+// SummaryLine identifies the task even when delivered outside Roundpen.
+func SummaryLine(title, status, summary string) string {
+	switch status {
+	case RunSucceeded:
+		status = "成功"
+	case RunFailed:
+		status = "失败"
+	case RunCancelled:
+		status = "已取消"
 	}
-	return fmt.Sprintf("%s %s（%s）：%s", routineKey, runKey, status, summary)
+	line := fmt.Sprintf("%s · %s", title, status)
+	if summary = strings.TrimSpace(summary); summary != "" {
+		line += " · " + summary
+	}
+	return line
 }

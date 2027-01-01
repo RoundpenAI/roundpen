@@ -3,10 +3,15 @@ package backend
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"time"
 )
+
+// ErrContainerMissing means Docker confirmed that the container itself is gone.
+// A stopped container or an unreachable daemon must not trigger replacement.
+var ErrContainerMissing = errors.New("container missing")
 
 // CreateOpts configures engine-level sandbox creation.
 type CreateOpts struct {

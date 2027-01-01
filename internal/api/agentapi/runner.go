@@ -127,6 +127,7 @@ type runner struct {
 	perms map[string]*permWait
 
 	// Active Run for the in-flight turn (empty when none / steer-only).
+	interrupting   bool
 	runID          string
 	reviewOf       string
 	useRules       bool
@@ -134,6 +135,7 @@ type runner struct {
 	runExecutor    string
 	openCodeCtx    context.Context
 	openCodeCancel context.CancelFunc
+	inspectCancel  context.CancelFunc
 }
 
 // subscribe attaches a stream client to the runner's broadcast.
@@ -168,17 +170,21 @@ func (r *runner) broadcast(v any) {
 	}
 }
 
+func (r *runner) canSteerLocked() bool {
+	return r.rt.SteerCapable() && r.openCodeCtx == nil && r.reviewOf == "" && !r.interrupting
+}
+
 // snapshot returns the current runner state so a freshly-connected client can
 // rebuild its UI without losing the in-progress turn.
 type statusSnapshot struct {
+	RunID   string        `json:"runId,omitempty"`
 	Type    string        `json:"type"` // "status"
 	Busy    bool          `json:"busy"`
 	Reply   string        `json:"reply,omitempty"`
 	Thought string        `json:"thought,omitempty"`
 	Perm    *permSnapshot `json:"perm,omitempty"`
 	Pending []pendingItem `json:"pending,omitempty"`
-	// Steer reports whether this runtime accepts mid-turn injection; false
-	// tells the composer to queue instead.
+	// Steer controls whether queued messages can be sent to the active Run.
 	Steer    bool   `json:"steer"`
 	QueueVer uint64 `json:"queueVersion"`
 }
@@ -209,11 +215,12 @@ func (r *runner) snapshot() statusSnapshot {
 	copy(items, r.pending)
 	s := statusSnapshot{
 		Type:     "status",
+		RunID:    r.runID,
 		Busy:     r.busy,
 		Reply:    r.reply.String(),
 		Thought:  r.thought.String(),
 		Pending:  items,
-		Steer:    r.rt.SteerCapable() && r.openCodeCtx == nil && r.reviewOf == "",
+		Steer:    r.canSteerLocked(),
 		QueueVer: r.queueVer,
 	}
 	for reqID, pw := range r.perms {
@@ -246,7 +253,7 @@ func (r *runner) queueFrameLocked() queueSnapshot {
 	copy(items, r.pending)
 	return queueSnapshot{
 		Type:    "queue",
-		Steer:   r.rt.SteerCapable() && r.openCodeCtx == nil && r.reviewOf == "",
+		Steer:   r.canSteerLocked(),
 		Version: r.queueVer,
 		Items:   items,
 	}
@@ -296,6 +303,14 @@ func (r *runner) flushBefore(typ string) {
 	}
 }
 
+// Attach only public assistant text to the next action. The complete reply
+// stays intact for history replay. Call with r.mu held.
+func (r *runner) takeProgressLocked() string {
+	text := strings.TrimSpace(r.reply.String()[r.answerStart:])
+	r.answerStart = r.reply.Len()
+	return text
+}
+
 // onEvent is wired to the ACP bridge exactly once per runtime.
 func (r *runner) onEvent(ev acpclient.Event) {
 	r.broadcast(streamOut{Type: "event", Event: ev})
@@ -320,9 +335,10 @@ func (r *runner) onEvent(ev acpclient.Event) {
 		r.mu.Unlock()
 	case "tool_call", "tool_call_update":
 		// Late updates to a running tool must not split an answer in progress.
+		var progress string
 		if ev.Type == "tool_call" {
 			r.mu.Lock()
-			r.answerStart = r.reply.Len()
+			progress = r.takeProgressLocked()
 			r.mu.Unlock()
 		}
 		var changes any
@@ -330,14 +346,15 @@ func (r *runner) onEvent(ev acpclient.Event) {
 			changes = ev.Changes
 		}
 		_, _ = r.handler.Store.UpsertRunTool(r.ctx, r.session.ID, r.activeRunID(), agentsession.ToolMeta{
-			Changes: changes,
-			Type:    "tool_call",
-			ToolID:  ev.ToolID,
-			Title:   ev.Title,
-			Status:  ev.Status,
-			Kind:    ev.Kind,
-			Input:   ev.Input,
-			Output:  ev.Output,
+			Progress: progress,
+			Changes:  changes,
+			Type:     "tool_call",
+			ToolID:   ev.ToolID,
+			Title:    ev.Title,
+			Status:   ev.Status,
+			Kind:     ev.Kind,
+			Input:    ev.Input,
+			Output:   ev.Output,
 		})
 	case "repo_rules", "executor_model":
 		r.persist(agentsession.RoleEvent, ev.Text, map[string]string{"type": ev.Type})
@@ -462,18 +479,21 @@ func (r *runner) steer(text, clientMsgID string) {
 	r.broadcast(r.queueFrame())
 }
 
+func (r *runner) pendingIndexLocked(id string) int {
+	for i, item := range r.pending {
+		if item.ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
 // unqueue pulls a queued message back before it runs. The store call runs
 // under the lock so a message can never be drained into a turn between the
 // queue removal and the cancelled marker.
 func (r *runner) unqueue(messageID string, c *streamClient) {
 	r.mu.Lock()
-	idx := -1
-	for i, it := range r.pending {
-		if it.ID == messageID {
-			idx = i
-			break
-		}
-	}
+	idx := r.pendingIndexLocked(messageID)
 	if idx < 0 {
 		r.mu.Unlock()
 		c.write(streamOut{Type: "error", Message: "消息已开始执行，无法撤回"})
@@ -558,6 +578,9 @@ func (r *runner) executeTurn(ctx context.Context, text string, job *manager.Open
 	var reviewText string
 	openCodeCtx, executor := r.openCodeCtx, r.runExecutor
 	r.mu.Unlock()
+	if runID != "" {
+		ctx = manager.WithRunID(ctx, runID)
+	}
 	if runID != "" && repo != "" && r.handler.RunGit != nil {
 		run := &agentsession.Run{ID: runID, SessionID: r.session.ID, Repository: repo}
 		var err error
@@ -595,7 +618,34 @@ func (r *runner) executeTurn(ctx context.Context, text string, job *manager.Open
 
 	var stop acp.StopReason
 	var err error
-	if reviewOf != "" {
+	r.mu.Lock()
+	interrupted := r.interrupting
+	r.mu.Unlock()
+	jobInspect, _ := ctx.Value(inspectionKey{}).(*inspection)
+	if interrupted {
+		stop = acp.StopReasonCancelled
+	} else if jobInspect != nil {
+		defer r.handler.Hub.ReleaseAgent(r.session.ID)
+		var input string
+		inspectCtx, stopInspect := context.WithCancel(ctx)
+		r.mu.Lock()
+		r.inspectCancel = stopInspect
+		if r.interrupting {
+			stopInspect()
+		}
+		r.mu.Unlock()
+		input, err = r.inspect(inspectCtx, jobInspect)
+		stopInspect()
+		r.mu.Lock()
+		r.inspectCancel = nil
+		if r.interrupting {
+			err = context.Canceled
+		}
+		r.mu.Unlock()
+		if err == nil {
+			stop, err = r.acp.PromptInRepository(ctx, r.session.ID, input, "")
+		}
+	} else if reviewOf != "" {
 		stop, err = r.acp.PromptReview(ctx, r.session.ID, reviewText, executor)
 	} else if openCodeCtx != nil {
 		turnCtx, cancel := context.WithCancel(openCodeCtx)
@@ -614,13 +664,21 @@ func (r *runner) executeTurn(ctx context.Context, text string, job *manager.Open
 	} else {
 		stop, err = r.acp.PromptInRepository(ctx, r.session.ID, promptText, repo)
 	}
+	r.mu.Lock()
+	if r.interrupting {
+		stop, err = acp.StopReasonCancelled, nil
+	}
+	r.mu.Unlock()
 	if err != nil {
 		r.flushThought()
 		// Client wait ended (timeout / cancel / transport); stop the in-process
 		// agent so the next turn does not collide with leftover work.
 		r.cancelTurn()
 		msg := turnErrorMessage(err)
-		r.persist(agentsession.RoleEvent, msg, map[string]string{"type": "error"})
+		r.mu.Lock()
+		progress := r.takeProgressLocked()
+		r.mu.Unlock()
+		r.persist(agentsession.RoleEvent, msg, map[string]string{"type": "error", "progress": progress})
 		status := "failed"
 		if isDeadlineExceeded(err) || errors.Is(err, context.Canceled) {
 			status = "interrupted"
@@ -635,12 +693,29 @@ func (r *runner) executeTurn(ctx context.Context, text string, job *manager.Open
 	r.mu.Unlock()
 	r.persist(agentsession.RoleAssistant, assistant, meta)
 	r.notifyTurnDone()
-	status := "finished"
-	if string(stop) == "cancelled" || string(stop) == "refusal" {
-		status = "cancelled"
+	r.finishTrackedRun(ctx, replyStatus(assistant, meta), string(stop))
+	if jobInspect != nil {
+		jobInspect.status = "review"
+		if stop == acp.StopReasonCancelled {
+			jobInspect.status = "cancelled"
+		} else if run, e := r.handler.Store.GetRun(ctx, r.session.UserID, runID); e == nil && run.Status == "finished" && jobInspect.report.Confirms(jobInspect.task.Kind) {
+			jobInspect.status = "finished"
+		}
 	}
-	r.finishTrackedRun(ctx, status, string(stop))
 	return nil
+}
+
+// Use the same public answer boundary as the transcript. FinishRun may
+// additionally mark a complete answer for review due to unresolved tools.
+func replyStatus(reply string, meta map[string]any) string {
+	if stop := meta["stopReason"]; stop == "cancelled" || stop == "refusal" {
+		return "cancelled"
+	}
+	start, _ := meta["answerStart"].(int)
+	if reply == "(no response)" || start >= utf8.RuneCountInString(reply) {
+		return "review"
+	}
+	return "finished"
 }
 
 // Keep the full reply for model replay and older clients. Mark the start of
@@ -669,36 +744,35 @@ func (r *runner) finishTurn() {
 	r.answerStart = 0
 	r.thought.Reset()
 	r.thinkAt = time.Time{}
-	if r.clearPending {
-		r.clearPending = false
-		r.mu.Unlock()
-		go r.reset()
-		return
-	}
-	// Keep the workspace reserved while BeginRun revalidates the queued
-	// selection and writes its user row. A follow-up must not overtake it.
-	r.busy = len(r.pending) > 0
-	var next pendingItem
-	haveNext := r.busy
-	if haveNext {
-		next = r.pending[0]
+	// Reserve the workspace through validation. A bad repository in one
+	// entry must not block every later prompt or let a new turn overtake it.
+	for {
+		if r.clearPending {
+			r.clearPending = false
+			r.mu.Unlock()
+			go r.reset()
+			return
+		}
+		r.busy = len(r.pending) > 0
+		if !r.busy {
+			r.mu.Unlock()
+			break
+		}
+		next := r.pending[0]
 		r.pending = r.pending[1:]
 		r.queueVer++
-	}
-	r.mu.Unlock()
-	if haveNext {
+		r.mu.Unlock()
+
 		run, err := r.beginTrackedRun(r.ctx, next.Text, next.Repository, next.RetryOf, next.Meta)
 		if err != nil {
+			r.broadcast(streamOut{Type: "queue_failed", Event: next, Message: err.Error()})
 			r.mu.Lock()
-			r.busy = false
-			r.mu.Unlock()
-			r.broadcast(streamOut{Type: "error", Message: err.Error()})
-			r.broadcast(r.snapshot())
-			return
+			continue
 		}
 		r.mu.Lock()
 		r.beginTurnLocked(run.Prompt)
 		r.mu.Unlock()
+		break
 	}
 	// Post-`done` snapshot: if a queued turn began, busy is already true again
 	// and clients must not flip back to idle.
@@ -729,6 +803,12 @@ func (r *runner) autoResolve(req acp.RequestPermissionRequest, reqID string, tit
 		kind = string(*req.ToolCall.Kind)
 	}
 
+	if strings.HasPrefix(toolName, "browser_") && automode.RequiresConfirm(toolName) {
+		if r.session != nil && r.session.Kind != "chat" {
+			return acp.RequestPermissionResponse{Outcome: acp.RequestPermissionOutcome{Cancelled: &acp.RequestPermissionOutcomeCancelled{}}}, true
+		}
+		return acp.RequestPermissionResponse{}, false
+	}
 	// In-process agent already escalated SoftDeny/L2 — do not re-classify for
 	// interactive chats. Workers have no console operator; treat as ModeAll
 	// (L3 HardDeny still applied) so Bash is not cancelled into a fake reject.
@@ -961,7 +1041,7 @@ func (r *runner) waitPermission(ctx context.Context, req acp.RequestPermissionRe
 	}
 	r.flushThought()
 
-	askHuman := "请选择允许一次、本会话记住，或拒绝"
+	askHuman := "请选择允许一次、在本次 Run 内记住决定，或拒绝"
 	if manual {
 		askHuman = "请选择允许一次或拒绝"
 		if len(req.ToolCall.Locations) > 0 {
@@ -999,6 +1079,7 @@ func (r *runner) waitPermission(ctx context.Context, req acp.RequestPermissionRe
 			ContextSummary: title,
 			AskHuman:       askHuman,
 			Payload: map[string]any{
+				"runId":     r.runID,
 				"requestId": reqID,
 				"options":   req.Options,
 				"toolTitle": title,
@@ -1318,6 +1399,9 @@ func permissionOptionLabel(options any, optionID string) string {
 func (r *runner) cancelTurn() {
 	r.mu.Lock()
 	cancel := r.openCodeCancel
+	if r.inspectCancel != nil {
+		cancel = r.inspectCancel
+	}
 	r.mu.Unlock()
 	if cancel != nil {
 		cancel()

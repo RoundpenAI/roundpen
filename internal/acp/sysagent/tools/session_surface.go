@@ -48,12 +48,27 @@ func RegisterSession(reg *Registry, s SessionSurface) {
 	}
 	routine := s.RunKey != ""
 	profile := s.Profile
+	if profile == "browser-inspect" {
+		return
+	}
 
 	if s.Roundpen != nil {
 		RegisterRoundpen(reg, s.Roundpen)
 	}
 	if s.API != nil {
 		RegisterIssues(reg, s.API, s.SessionID, s.AssistantID)
+		if !routine {
+			if profile == "" || profile == ProfileImplementer || profile == ProfileTester {
+				registerPreviewCheck(reg, s)
+			}
+			switch profile {
+			case "", ProfileImplementer:
+				registerHosting(reg, s.API, s.ProjectKey, s.Agent)
+				registerOutputs(reg, s.API)
+			case ProfileCoordinator, ProfileTester:
+				registerHosting(reg, s.API, s.ProjectKey, nil)
+			}
+		}
 		if profile == ProfileCoordinator {
 			RegisterProjects(reg, s.API, s.SessionID, s.ProjectKey)
 		} else if !routine {
@@ -194,8 +209,7 @@ func registerReviewerTools(reg *Registry, s SessionSurface) {
 }
 
 func registerTesterTools(reg *Registry, s SessionSurface) {
-	// Browser is required for UI / e2e verification (ModeAll on worker sessions
-	// auto-approves L2 browser_click/type/evaluate; HardDeny still applies).
+	// Workers can inspect pages. Submission requires an interactive session.
 	if s.Browser != nil {
 		RegisterBrowser(reg, s.Browser)
 	}

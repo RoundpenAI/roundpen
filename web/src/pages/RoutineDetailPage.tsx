@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { Banner, Button, Typography } from '@douyinfe/semi-ui-19'
 import {
   ApiError,
@@ -27,6 +27,8 @@ const openRun = new Set<RoutineRunStatus>(['queued', 'running', 'waiting_user'])
 export function RoutineDetailPage() {
   const t = useT()
   const { assistantId = '', key = '' } = useParams()
+  const [params] = useSearchParams()
+  const selected = params.get('run')
   const [routine, setRoutine] = useState<Routine | null>(null)
   const [runs, setRuns] = useState<RoutineRun[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -36,18 +38,27 @@ export function RoutineDetailPage() {
     try {
       const res = await routines.get(key)
       setRoutine(res.routine)
-      setRuns(res.runs ?? [])
+      const recent = res.runs ?? []
+      setRuns(recent)
+      if (selected && !recent.some(run => run.key === selected)) {
+        const { run } = await routines.getRun(key, selected)
+        setRuns([...recent, run])
+      }
       setError(null)
     } catch (err) {
       setError(err instanceof ApiError ? err.message : t('routines.loadFailed'))
     } finally {
       setLoading(false)
     }
-  }, [key, t])
+  }, [key, selected, t])
 
   useEffect(() => {
     void load()
   }, [load])
+
+  useEffect(() => {
+    if (!loading && selected) document.getElementById('routine-run-' + selected)?.scrollIntoView({ block: 'center' })
+  }, [loading, runs, selected])
 
   const cancel = async (run: RoutineRun) => {
     try {
@@ -122,17 +133,25 @@ export function RoutineDetailPage() {
         <Typography.Title heading={6} style={{ margin: '0 0 8px' }}>
           {t('routines.detail.runs')}
         </Typography.Title>
+        {runs[0]?.deliverError && (
+          <Typography.Paragraph type="warning" size="small">{t('routines.detail.imFailed')}</Typography.Paragraph>
+        )}
         {runs.length === 0 && (
           <Typography.Text type="tertiary" size="small">
             {t('routines.detail.emptyRuns')}
           </Typography.Text>
         )}
         {runs.map((run) => (
-          <div key={run.id} style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 12 }}>
+          <div key={run.id} id={'routine-run-' + run.key} aria-current={selected === run.key || undefined}
+            style={{ borderLeft: selected === run.key ? '3px solid var(--semi-color-primary)' : undefined,
+              paddingLeft: selected === run.key ? 10 : undefined, display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 12 }}>
             <Typography.Text size="small">
               {run.key} · {formatWhen(run.scheduledAt)} · {t(runStatusKey(run.status))}
             </Typography.Text>
-            {run.summary && <Typography.Text size="small">{run.summary}</Typography.Text>}
+            {run.summary && <Typography.Text size="small">
+              {run.summary === 'Agent 环境没有就绪' && run.error === 'unauthorized'
+                ? t('routines.detail.agentAuthFailed') : run.summary}
+            </Typography.Text>}
             <div style={{ display: 'flex', gap: 8 }}>
               {run.sessionId && (run.status === 'running' || run.status === 'waiting_user') && (
                 <Link to={`/a/${assistantId}/s/${run.sessionId}`}>

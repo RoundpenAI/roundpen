@@ -15,6 +15,7 @@ import (
 	acpclient "github.com/RoundpenAI/roundpen/internal/acp/client"
 	"github.com/RoundpenAI/roundpen/internal/acp/opencode"
 	"github.com/RoundpenAI/roundpen/internal/acp/providers"
+	"github.com/RoundpenAI/roundpen/internal/acp/sysagent"
 	"github.com/RoundpenAI/roundpen/internal/acp/sysagent/tools"
 	"github.com/RoundpenAI/roundpen/internal/authz"
 	"github.com/RoundpenAI/roundpen/internal/automode"
@@ -97,6 +98,7 @@ func (m *Manager) PromptOpenCode(ctx context.Context, parent *Runtime, t OpenCod
 		cancel()
 		return "", errors.New("OpenCode session busy")
 	}
+	defer m.sys.BrowserHub.ReleaseAgent(parent.SessionID)
 	parent.externalCancel = cancel
 	routine := parent.routine
 	parent.mu.Unlock()
@@ -124,7 +126,7 @@ func (m *Manager) PromptOpenCode(ctx context.Context, parent *Runtime, t OpenCod
 			default:
 				return "", errors.New("未知后台角色")
 			}
-			text = "Work only in the current project directory. No shell is available. Report any verification you could not perform.\n" + text
+			text = "Work only in the current project directory. No shell is available. Reopen edited files with the provided file tools and check the result. Report any verification you could not perform.\n" + sysagent.WorkflowGuide + "\n" + sysagent.VerificationGuide + "\n" + text
 		}
 	} else if routine.RunKey != "" || (parent.Profile != "" && parent.Profile != tools.ProfileCoordinator) || permission == nil {
 		return "", errors.New("OpenCode 仅允许任务调度器启动后台执行")

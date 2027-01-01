@@ -220,8 +220,7 @@ export function RoutinesSection({ assistantId }: { assistantId: string }) {
           }}
         >
           <div style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}>
-            <Link to={`/a/${assistantId}/routines/${rt.key}`}>{rt.key}</Link>
-            <Typography.Text strong>{rt.title}</Typography.Text>
+            <Link to={`/a/${assistantId}/routines/${rt.key}`}><strong>{rt.title}</strong></Link>
             <Typography.Text type="tertiary" size="small">
               {t(statusKey(rt.status))}
             </Typography.Text>

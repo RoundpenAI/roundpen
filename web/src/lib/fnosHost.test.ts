@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { parseFnosClientAction } from './fnosHost.ts'
+import { parseFnosClientAction } from './fnosClientAction.ts'
 
 describe('parseFnosClientAction', () => {
   it('reads nested _clientAction from JSON string', () => {

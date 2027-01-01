@@ -17,6 +17,7 @@ import (
 	"github.com/RoundpenAI/roundpen/internal/audit"
 	"github.com/RoundpenAI/roundpen/internal/authz"
 	"github.com/RoundpenAI/roundpen/internal/automode"
+	"github.com/RoundpenAI/roundpen/internal/browser"
 	"github.com/RoundpenAI/roundpen/internal/policy"
 )
 
@@ -30,14 +31,14 @@ const (
 
 // Call is one tool invocation after automode (or human) has already allowed it.
 type Call struct {
-	Actor         tools.Actor
-	SessionID     string
-	AssistantID   string
-	Name          string
-	Args          json.RawMessage
-	AutoVerdict   automode.Verdict // informational; HardDeny here still blocks
-	Policy        *policy.Profile  // nil = skip soft policy (NAS zero-config)
-	SkipPolicy    bool             // force-skip capability/network/dir checks
+	Actor       tools.Actor
+	SessionID   string
+	AssistantID string
+	Name        string
+	Args        json.RawMessage
+	AutoVerdict automode.Verdict // informational; HardDeny here still blocks
+	Policy      *policy.Profile  // nil = skip soft policy (NAS zero-config)
+	SkipPolicy  bool             // force-skip capability/network/dir checks
 }
 
 // Result is the gateway response returned to the agent loop.
@@ -122,6 +123,14 @@ func (g *Gateway) Invoke(ctx context.Context, c Call) Result {
 		return res
 	}
 
+	if c.AssistantID != "" && c.Policy == nil && strings.HasPrefix(name, "browser_") {
+		res.Decision = DecisionDeny
+		res.Rule = "browser_policy_unavailable"
+		res.Reason = "browser policy unavailable"
+		res.Content = denyMessage(res)
+		res.Err = fmt.Errorf("browser policy unavailable")
+		return res
+	}
 	if !c.SkipPolicy {
 		if deny, rule, reason := checkPolicy(c.Policy, name, args); deny {
 			res.Decision = DecisionDeny
@@ -133,6 +142,9 @@ func (g *Gateway) Invoke(ctx context.Context, c Call) Result {
 		}
 	}
 
+	if strings.HasPrefix(name, "browser_") && c.Policy != nil {
+		ctx = browser.WithPagePolicy(ctx, func(raw string) bool { return policy.CheckNetwork(c.Policy, raw).Allowed })
+	}
 	out, err := g.Builtin.Call(ctx, c.Actor, name, args)
 	res.Content = out
 	res.Err = err

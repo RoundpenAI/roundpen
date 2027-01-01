@@ -7,9 +7,11 @@ import {
   type AgentMessage,
   type AgentMessageMeta,
   type AgentSession,
+  type AssistTicket,
   type StoredRunStatus,
   ApiError,
 } from '../api'
+import { pendingPermForSession } from './pendingPerm'
 import {
   WS_CONNECT_TIMEOUT_MS,
   wsCloseDetail,
@@ -54,6 +56,11 @@ function isStreamingMessage(m: AgentMessage): boolean {
   return m.meta?.status === 'in_progress' || m.meta?.status === 'pending'
 }
 
+export type RunAction =
+  | { type: 'enqueue'; text: string }
+  | { type: 'interrupt' }
+  | { type: 'steer_queued' | 'interrupt_queued' | 'unqueue'; id: string }
+
 type RunOptions = { reviewOf?: string; useRules?: boolean; executor?: string; continueChat?: boolean; repository?: string; retryOf?: string }
 
 function finishTurn(prev: AgentMessage[], stopReason: string, status?: StoredRunStatus): AgentMessage[] {
@@ -70,7 +77,7 @@ function finishTurn(prev: AgentMessage[], stopReason: string, status?: StoredRun
     return { ...m, meta: { ...m.meta, status } }
   })
   if (last.meta?.type === 'agent_message') {
-    rows[rows.length - 1] = { ...last, meta: { type: 'assistant', stopReason } }
+    rows[rows.length - 1] = { ...last, createdAt: nowIso(), meta: { type: 'assistant', stopReason } }
   } else {
     rows.push({
       id: 'end-' + last.id, sessionId: last.sessionId, role: 'event', content: '',
@@ -176,10 +183,13 @@ function consumeSSE(chunk: string, onData: (json: string) => void): string {
   return rest
 }
 
-export function useRunSession(id: string, refreshPending: () => Promise<void>, client: 'review' | { onRejected: (text: string, options: RunOptions) => void }) {
+export function useRunSession(id: string, refreshPending: () => Promise<void>, client: 'review' | { onRejected: (text: string, options: RunOptions) => void; onQueueFailure: (text: string) => void }) {
   const reviewing = client === 'review'
   const restoreDraft = useEffectEvent((text: string, options: RunOptions) => {
     if (client !== 'review') client.onRejected(text, options)
+  })
+  const restoreQueued = useEffectEvent((text: string) => {
+    if (client !== 'review') client.onQueueFailure(text)
   })
   const submitted = useRef<AgentMessage | null>(null)
   const [retry, setRetry] = useState(0)
@@ -187,6 +197,7 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, c
   const [session, setSession] = useState<AgentSession | null>(null)
   const [messages, setMessages] = useState<AgentMessage[]>([])
   const [busy, setBusy] = useState(false)
+  const [activeRunId, setActiveRunId] = useState('')
   const [canSteer, setCanSteer] = useState(false)
   const [pendingRuns, setPendingRuns] = useState<{id: string; text: string}[]>([])
   const [directing, setDirecting] = useState(false)
@@ -200,6 +211,9 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, c
   const localTurn = useRef(false)
   const [histReady, setHistReady] = useState(false)
   const [statusReady, setStatusReady] = useState(false)
+  const [pendingReady, setPendingReady] = useState(false)
+  const statusReadyRef = useRef(false)
+  const answeredTickets = useRef(new Set<string>())
   const [wsStatus, setWsStatus] = useState<WsUiStatus>('connecting')
   const [wsDetail, setWsDetail] = useState<string | null>(null)
   const wsOpen = wsStatus === 'open'
@@ -227,6 +241,45 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, c
       cancelled = true
     }
   }, [id, retry])
+
+  // The phone WebView can open the event stream without delivering its body.
+  // Pending tickets already carry the request id and options, so approval
+  // can be shown and answered from REST while the stream stays silent.
+  useEffect(() => {
+    if (!id || !histReady) return
+    let disposed = false
+    let restTicket: string | null = null
+    const apply = (tickets: AssistTicket[]) => {
+      if (disposed || statusReadyRef.current) return
+      const next = pendingPermForSession(tickets, id)
+      setPendingReady(true)
+      if (next) {
+        if (answeredTickets.current.has(next.ticketId)) return
+        restTicket = next.ticketId
+        setPerm(next)
+        return
+      }
+      if (restTicket) {
+        const gone = restTicket
+        restTicket = null
+        setPerm((current) => current?.ticketId === gone ? null : current)
+      }
+    }
+    const load = async () => {
+      try {
+        const res = await assistantsApi.pendingTickets()
+        apply(res.tickets ?? [])
+      } catch {
+        if (!disposed) setPendingReady(true)
+      }
+    }
+    void load()
+    const timer = window.setInterval(() => { void load() }, 3000)
+    return () => {
+      disposed = true
+      window.clearInterval(timer)
+    }
+  }, [id, histReady])
 
   useEffect(() => {
     if (!id || !histReady) return
@@ -393,6 +446,11 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, c
           observing = true
           void syncHistory(handle)
         }
+        if (msg.type === 'queue_failed') {
+          if (msg.event?.text) restoreQueued(msg.event.text)
+          setError(msg.message || 'error')
+          return
+        }
         if (msg.type === 'queue') {
           if (msg.version != null && msg.version < queueVersion) return
           queueVersion = msg.version ?? queueVersion
@@ -400,16 +458,20 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, c
           return
         }
         if (msg.type === 'status') {
+          setActiveRunId(msg.busy ? msg.runId ?? '' : '')
           setCanSteer(!!msg.steer)
           if ((msg.queueVersion ?? 0) >= queueVersion) {
             queueVersion = msg.queueVersion ?? 0
             setPendingRuns(msg.pending ?? [])
           }
+          statusReadyRef.current = true
           setStatusReady(true)
-          if (msg.busy) setBusy(true)
+          if (msg.busy || !localTurn.current) setBusy(!!msg.busy)
           if (msg.perm?.ticketId) {
             setPerm(msg.perm)
             setApprovalError(null)
+          } else {
+            setPerm(null)
           }
           return
         }
@@ -418,6 +480,7 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, c
           const e = msg.event
           const runId = msg.runId || e.id
           if ((e.type === 'run_started' || e.type === 'run_follow_up') && runId) {
+            setActiveRunId(runId)
             const followUp = e.type === 'run_follow_up'
             const user: AgentMessage = {
               role: 'user', id: followUp && e.id ? e.id : runId, sessionId: id, runId, runNumber: e.number,
@@ -566,6 +629,7 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, c
             },
           ])
         } else if (msg.type === 'done') {
+          setActiveRunId('')
           setBusy(false)
           setPerm(null)
           setDeciding(null)
@@ -632,8 +696,8 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, c
       }
       clearOpenTimer()
       announcedOpen = false
+      statusReadyRef.current = false
       setStatusReady(false)
-      setPerm(null)
       setAutoMode(false)
       setWsStatus('connecting')
       if (attempt === 0) setWsDetail(null)
@@ -705,7 +769,8 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, c
           localTurn.current = false
           observing = false
           setDeciding(null)
-          setPerm(null)
+          statusReadyRef.current = false
+          setStatusReady(false)
           setAutoMode(false)
           scheduleReconnect(wsCloseDetail(1000, 'stream ended'))
         } catch (err) {
@@ -717,7 +782,8 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, c
           localTurn.current = false
           observing = false
           setDeciding(null)
-          setPerm(null)
+          statusReadyRef.current = false
+          setStatusReady(false)
           setAutoMode(false)
           const detail = err instanceof Error && err.message ? err.message : '事件流连接失败'
           scheduleReconnect(detail)
@@ -808,12 +874,12 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, c
     }
   }
 
-  const direct = async (type: 'steer' | 'enqueue' | 'unqueue', runId: string, text: string) => {
-    if (!wsOpen || directing || !text.trim()) return false
+  const direct = async (runId: string, action: RunAction) => {
+    if (!wsOpen || directing || (action.type === 'enqueue' && !action.text.trim())) return false
     setDirecting(true)
     setError(null)
     try {
-      await agents.sessionAction(id, type === 'unqueue' ? { type, id: text } : { type, runId, text })
+      await agents.sessionAction(id, action.type === 'unqueue' ? action : { ...action, runId })
       return true
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -831,16 +897,18 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, c
       return text
     }
     if (streamLooksOpen(wsRef.current)) {
-      void agents.sessionAction(id, { type: 'cancel' }).catch(() => undefined)
+      void agents.sessionAction(id, { type: 'cancel' }).catch(e => setError(String(e)))
     }
   }
 
   const answerPerm = async (option: PermReq['options'][number]) => {
     if (!perm || deciding === perm.ticketId) return
     const ticketId = perm.ticketId
-    const resolution = option.kind === 'allow_always'
-      ? 'permanent'
-      : option.kind === 'allow_once' ? 'allow_once' : 'reject'
+    // The runtime remembers Run decisions. The ticket only resolves this request.
+    const runGrant = option.optionId === 'allow_tool' || option.optionId === 'allow_all'
+    const resolution = runGrant || option.kind === 'allow_once'
+      ? 'allow_once'
+      : option.kind === 'allow_always' ? 'permanent' : 'reject'
     setDeciding(ticketId)
     setApprovalError(null)
     try {
@@ -855,6 +923,10 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, c
         resolution,
         note: option.name || option.optionId,
       })
+      answeredTickets.current.add(ticketId)
+      setPerm((current) => current?.ticketId === ticketId ? null : current)
+      setDeciding((current) => current === ticketId ? null : current)
+      void refreshPending()
     } catch (e) {
       setApprovalError(e instanceof Error ? e.message : '提交失败，请重试')
       setDeciding((current) => current === ticketId ? null : current)
@@ -863,8 +935,8 @@ export function useRunSession(id: string, refreshPending: () => Promise<void>, c
 
   return {
     session, messages, busy, queued, error, perm, browserSeen,
-    histReady, statusReady, reload: () => { setError(null); setRetry(n => n + 1) }, wsStatus, wsDetail,
+    histReady, statusReady, pendingReady, reload: () => { setError(null); setRetry(n => n + 1) }, wsStatus, wsDetail,
     wsOpen, autoMode, deciding, approvalError, toggleAuto, submit, followUp, cancel, answerPerm,
-    direct, canSteer, pendingRuns, directing,
+    direct, activeRunId, canSteer, pendingRuns, directing,
   }
 }

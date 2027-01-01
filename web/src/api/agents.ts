@@ -26,6 +26,9 @@ export type AgentSession = {
 }
 
 export type AgentMessageMeta = {
+  routineKey?: string
+  routineRunKey?: string
+  summary?: string
   reviewOf?: string
   useRules?: boolean
   changes?: { path: string; line?: number; before?: string; after?: string }[]
@@ -40,6 +43,7 @@ export type AgentMessageMeta = {
   output?: unknown
   stopReason?: string
   answerStart?: number
+  progress?: string
   durationMs?: number
   requestId?: string
   optionId?: string
@@ -79,11 +83,18 @@ export type AgentCommand = {
 export type AgentBrowserStatus = {
   sessionId: string
   hubId: string
+  pageId: string
+  reopenUrl?: string
   attached: boolean
   url: string
   width: number
   height: number
   takeover: boolean
+  reason?: 'login' | 'otp' | 'device' | 'challenge' | 'denied'
+  temporary?: boolean
+  saveFailed?: boolean
+  tab?: number
+  tabCount?: number
 }
 
 export type OpenCodeService = {
@@ -160,26 +171,17 @@ export const agents = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  clearBrowserProfile: (id: string) =>
+    api<{ ok: boolean }>(`/v1/agent-sessions/${id}/browser/profile`, { method: 'DELETE' }),
   browserStatus: (id: string) =>
     api<AgentBrowserStatus>(`/v1/agent-sessions/${id}/browser`),
-  browserScreenshotUrl: (id: string, bust?: number) =>
-    apiUrl(
-      `/v1/agent-sessions/${id}/browser/screenshot${bust != null ? `?t=${bust}` : ''}`,
-    ),
-  setBrowserTakeover: (id: string, enabled: boolean) =>
-    api<{
-      ok: boolean
-      attached?: boolean
-      takeover: boolean
-      url: string
-      width: number
-      height: number
-    }>(`/v1/agent-sessions/${id}/browser/takeover`, {
+  setBrowserTakeover: (id: string, pageId: string, enabled: boolean, reopen = false) =>
+    api<AgentBrowserStatus>(`/v1/agent-sessions/${id}/browser/takeover`, {
       method: 'POST',
-      body: JSON.stringify({ enabled }),
+      body: JSON.stringify({ enabled, reopen, pageId }),
     }),
-  browserScreenshotBlob: async (id: string): Promise<Blob> => {
-    const shotPath = `/v1/agent-sessions/${id}/browser/screenshot?t=${Date.now()}`
+  browserScreenshotBlob: async (id: string, pageId: string): Promise<Blob> => {
+    const shotPath = `/v1/agent-sessions/${id}/browser/screenshot?pageId=${encodeURIComponent(pageId)}&t=${Date.now()}`
     const res = await fetch(apiUrl(shotPath), {
       credentials: 'include',
     })
@@ -195,16 +197,25 @@ export const agents = {
     }
     return res.blob()
   },
+  browserUpload: (id: string, pageId: string, target: string, file: File) => {
+    const body = new FormData()
+    body.append('file', file)
+    return api<{ ok: boolean }>(`/v1/agent-sessions/${id}/browser/upload`, {
+      method: 'POST', body, headers: { 'X-Browser-Page': pageId, 'X-Browser-Target': target },
+    })
+  },
   browserInput: (
     id: string,
     body:
-      | { type: 'click' | 'move'; x: number; y: number }
+      | { type: 'next_tab' }
+      | { type: 'click' | 'move' | 'down' | 'up'; x: number; y: number }
       | { type: 'wheel'; x: number; y: number; deltaX: number; deltaY: number }
       | { type: 'type'; text: string }
       | { type: 'key'; key: string },
+    pageId: string,
   ) =>
     api<{ ok: boolean; url?: string }>(`/v1/agent-sessions/${id}/browser/input`, {
       method: 'POST',
-      body: JSON.stringify(body),
+      body: JSON.stringify({ ...body, pageId }),
     }),
 }

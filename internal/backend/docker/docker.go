@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -47,6 +48,7 @@ type Backend struct {
 	// imagePulls dedupes concurrent pulls of the same ref (fresh install +
 	// first browser_navigate often race the same multi-GB download).
 	imagePulls singleflight.Group
+	guestUsers sync.Map // sandbox ID -> *sync.Once, invalidated on replacement
 
 	// Image pull fallbacks when the primary registry is unreachable (e.g. ghcr.io in CN).
 	imageMirrors          []string
@@ -133,6 +135,7 @@ func (b *Backend) Create(ctx context.Context, opts backend.CreateOpts) (string, 
 		return "", err
 	}
 
+	b.guestUsers.Delete(opts.SandboxID)
 	cfg, hostCfg := b.containerConfigs(opts)
 	name := containerName(opts.SandboxID)
 	resp, err := b.cli.ContainerCreate(ctx, cfg, hostCfg, nil, nil, name)
@@ -520,6 +523,9 @@ func (b *Backend) Start(ctx context.Context, sandboxID string) error {
 	if err == nil || errdefs.IsNotModified(err) {
 		return nil
 	}
+	if client.IsErrNotFound(err) && strings.Contains(strings.ToLower(err.Error()), "no such container:") {
+		return fmt.Errorf("%w: %w", backend.ErrContainerMissing, err)
+	}
 	// Some daemons still surface "already started" as a conflict.
 	if errdefs.IsConflict(err) || strings.Contains(strings.ToLower(err.Error()), "already started") {
 		return nil
@@ -588,6 +594,7 @@ func (b *Backend) Stop(ctx context.Context, sandboxID string) error {
 }
 
 func (b *Backend) Remove(ctx context.Context, sandboxID string) error {
+	defer b.guestUsers.Delete(sandboxID)
 	name := containerName(sandboxID)
 	_ = b.cli.ContainerStop(ctx, name, container.StopOptions{})
 	err := b.cli.ContainerRemove(ctx, name, container.RemoveOptions{Force: true, RemoveVolumes: true})
@@ -618,6 +625,9 @@ func (b *Backend) Exec(ctx context.Context, sandboxID string, opts backend.ExecO
 		defer cancel()
 	}
 
+	if opts.Env["HOME"] == guestHome {
+		b.ensureGuestIdentity(execCtx, sandboxID)
+	}
 	createResp, err := b.cli.ContainerExecCreate(execCtx, containerName(sandboxID), types.ExecConfig{
 		AttachStdout: true,
 		AttachStderr: true,
@@ -807,6 +817,9 @@ func (b *Backend) AttachPTY(ctx context.Context, sandboxID, sessionKey string, o
 		cols = 80
 	}
 
+	if slices.Contains(opts.Env, "HOME="+guestHome) {
+		b.ensureGuestIdentity(ctx, sandboxID)
+	}
 	createResp, err := b.cli.ContainerExecCreate(ctx, containerName(sandboxID), types.ExecConfig{
 		AttachStdin:  true,
 		AttachStdout: true,
@@ -899,6 +912,9 @@ func (b *Backend) AttachExec(ctx context.Context, sandboxID string, opts backend
 		stderr = io.Discard
 	}
 
+	if opts.Env["HOME"] == guestHome {
+		b.ensureGuestIdentity(ctx, sandboxID)
+	}
 	createResp, err := b.cli.ContainerExecCreate(ctx, containerName(sandboxID), types.ExecConfig{
 		AttachStdin:  true,
 		AttachStdout: true,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -249,6 +250,13 @@ func TestOpenCodeRetryKeepsOriginalExecutor(t *testing.T) {
 	r.finishTrackedRun(t.Context(), "cancelled", "cancelled")
 }
 
+func TestOpenCodeChatMarkdownGuide(t *testing.T) {
+	got := openCodeChatPrompt("previous turn\n", "给我预览")
+	if !strings.Contains(got, sysagent.WorkflowGuide) || !strings.Contains(got, sysagent.VerificationGuide) || !strings.Contains(got, sysagent.WebMarkdownGuide) || !strings.HasSuffix(got, "previous turn\nCurrent request:\n给我预览") {
+		t.Fatal("missing rendering guidance or changed conversation order")
+	}
+}
+
 func TestOpenCodeHistoryPersistsOnlyOptedInDialogue(t *testing.T) {
 	r, store := queueTestRunner(t, "")
 	ctx := t.Context()
@@ -275,6 +283,78 @@ func TestOpenCodeHistoryPersistsOnlyOptedInDialogue(t *testing.T) {
 		t.Fatal("OpenCode turns in system assistant history")
 	}
 	r.finishTrackedRun(ctx, "finished", "end_turn")
+}
+
+func TestRunControlApprovalScope(t *testing.T) {
+	// Each turn requests Bash, then finishes. Exercise the real runner, ACP
+	// bridge and permission gate without connecting to a model or a sandbox.
+	var samples atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		n := samples.Add(1)
+		if n%2 == 1 {
+			cmd := "echo ok"
+			if n == 11 {
+				// An inert string that matches the mandatory metadata precheck.
+				cmd = "echo metadata.google.internal"
+			}
+			fmt.Fprintf(w, `{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[{"id":"bash-%d","type":"function","function":{"name":"Bash","arguments":"{\"command\":\"%s\"}"}}]}}]}`, n, cmd)
+			return
+		}
+		if n == 12 {
+			body, _ := io.ReadAll(req.Body)
+			if !strings.Contains(string(body), "Blocked by auto mode: Cloud Metadata") {
+				t.Error("allow_all bypassed the mandatory precheck")
+			}
+		}
+		fmt.Fprint(w, `{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"ok"}}]}`)
+	}))
+	defer srv.Close()
+	r, store := queueTestRunner(t, srv.URL)
+	r.rt.SetEventHandler(r.onEvent)
+	r.rt.SetPermissionHandler(r.onPermission)
+	client := newStreamClient(128)
+	r.subscribe(client)
+	defer r.unsubscribe(client)
+	var approvals int32
+	check := func(turn, want int32) {
+		t.Helper()
+		waitFor(t, "turn to finish", func() bool {
+			s := r.snapshot()
+			if s.Perm != nil && s.Perm.Options != nil {
+				approvals++
+				r.answerPermission(s.Perm.RequestID, "allow_all")
+			}
+			return !s.Busy
+		})
+		if samples.Load() != 2*turn || approvals != want {
+			t.Fatalf("turn %d: got %d samples and %d approvals, want %d approvals", turn, samples.Load(), approvals, want)
+		}
+	}
+	r.prompt("first", "", "", "")
+	check(1, 1)
+	runs, err := store.Runs(r.ctx, r.session.UserID, "", "", "")
+	if err != nil || len(runs) != 1 {
+		t.Fatalf("first Run: %v, %v", runs, err)
+	}
+	first := runs[0].ID
+	if err := r.followUp(first, "continue"); err != nil {
+		t.Fatal(err)
+	}
+	check(2, 1)
+	setBusy(r, true)
+	r.prompt("queued", "", "", "")
+	r.finishTurn()
+	check(3, 2)
+	if err := r.followUp(first, "back to first"); err != nil {
+		t.Fatal(err)
+	}
+	check(4, 2)
+	r.prompt("retry", "", "", first)
+	check(5, 3)
+	if err := r.followUp(first, "try blocked input"); err != nil {
+		t.Fatal(err)
+	}
+	check(6, 3)
 }
 
 func TestFollowUpReusesSelectedRun(t *testing.T) {
@@ -353,7 +433,7 @@ func TestCodingRunLifecycle(t *testing.T) {
 	check(err)
 	r.setActiveRun(run)
 	setBusy(r, true)
-	if !run.UseRules || r.direct("other", "stale", true) || r.direct("other", "wrong", false) || !r.direct(run.ID, "next", true) {
+	if !run.UseRules || r.direct(streamIn{RunID: "other", Text: "stale", Type: "enqueue"}) || r.direct(streamIn{RunID: "other", Text: "wrong", Type: "steer"}) || !r.direct(streamIn{RunID: run.ID, Text: "next", Type: "enqueue"}) {
 		t.Fatal("unexpected routing")
 	}
 	if p := r.pendingSnapshot(); len(p) != 1 || p[0].Repository != repo || p[0].Meta.(map[string]any)["useRules"] != nil {
@@ -387,6 +467,15 @@ func TestCodingRunLifecycle(t *testing.T) {
 }
 
 func TestDirectedInstructionSurvivesReloadOnce(t *testing.T) {
+	testSteerOnce(t, false)
+}
+
+func TestRunControlSteerQueuedOnce(t *testing.T) {
+	testSteerOnce(t, true)
+}
+
+func testSteerOnce(t *testing.T, queued bool) {
+	t.Helper()
 	started, release := make(chan struct{}), make(chan struct{})
 	var requests atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -428,8 +517,20 @@ func TestDirectedInstructionSurvivesReloadOnce(t *testing.T) {
 		t.Fatal("no model request")
 	}
 	id := r.activeRunID()
-	if !r.direct(id, "preserve API", false) {
-		t.Fatal("rejected active steer")
+	action := streamIn{RunID: id, Text: "preserve API", Type: "steer"}
+	if queued {
+		if !r.direct(streamIn{RunID: id, Text: action.Text, Type: "enqueue"}) {
+			t.Fatal("enqueue failed")
+		}
+		item := r.pendingSnapshot()[0]
+		action = streamIn{RunID: id, ID: item.ID, Type: "steer_queued"}
+		if r.direct(streamIn{RunID: id, ID: item.ID, Text: "replacement", Type: action.Type}) ||
+			r.direct(streamIn{RunID: "stale", ID: item.ID, Type: action.Type}) || len(r.pendingSnapshot()) != 1 {
+			t.Fatal("invalid steer mutated queue")
+		}
+	}
+	if !r.direct(action) || len(r.pendingSnapshot()) != 0 || (queued && r.direct(action)) {
+		t.Fatal("expected a single active steer")
 	}
 	unblock()
 	waitFor(t, "directed turn", func() bool {
@@ -458,7 +559,127 @@ func TestDirectedInstructionSurvivesReloadOnce(t *testing.T) {
 	if users != 1 || steers != 1 || requests.Load() != 2 {
 		t.Fatalf("user %d steers %d model calls %d", users, steers, requests.Load())
 	}
-	if r.direct(id, "too late", false) || len(r.pendingSnapshot()) != 0 {
+	if r.direct(streamIn{RunID: id, Text: "too late", Type: "steer"}) || len(r.pendingSnapshot()) != 0 {
 		t.Fatal("late injection became a new Run")
+	}
+}
+
+func TestRunControlBadQueueEntryDoesNotBlockLaterWork(t *testing.T) {
+	llm := queueLLM(t)
+	r, _ := queueTestRunner(t, llm.URL)
+	setBusy(r, true)
+	r.prompt("restore this draft", "", "../removed", "")
+	r.prompt("next", "", "", "")
+	client := newStreamClient(32)
+	r.subscribe(client)
+	defer r.unsubscribe(client)
+	r.finishTurn()
+	select {
+	case frame := <-client.ch:
+		out, ok := frame.(streamOut)
+		if !ok || out.Type != "queue_failed" || out.Message == "" || out.Event.(pendingItem).Text != "restore this draft" {
+			t.Fatalf("missing failed queue entry: %+v", frame)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("missing failed queue entry")
+	}
+	waitFor(t, "remaining queue to drain", func() bool { return !r.snapshot().Busy })
+	rows := r.testRows(t)
+	if len(rows) == 0 || rows[0].Content != "next" {
+		t.Fatalf("later prompt did not run: %+v", rows)
+	}
+}
+
+func TestRunControlInterruptAndResumeQueue(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		var body any
+		_ = json.NewDecoder(req.Body).Decode(&body)
+		if requests.Add(1) == 1 {
+			close(started)
+			select {
+			case <-release:
+			case <-req.Context().Done():
+			}
+			return
+		}
+		fmt.Fprint(w, `{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"ok"}}]}`)
+	}))
+	defer srv.Close()
+	defer close(release)
+	r, store := queueTestRunner(t, srv.URL)
+	r.rt.SetEventHandler(r.onEvent)
+	r.prompt("first", "", "", "")
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("missing initial sample")
+	}
+	id := r.activeRunID()
+	if id == "" || r.snapshot().RunID != id || r.direct(streamIn{RunID: "stale", Text: "wrong", Type: "interrupt"}) ||
+		!r.direct(streamIn{RunID: id, Text: "later", Type: "enqueue"}) || !r.direct(streamIn{RunID: id, Text: "urgent", Type: "enqueue"}) {
+		t.Fatal("unexpected admission")
+	}
+	action := streamIn{RunID: id, ID: r.pendingSnapshot()[1].ID, Type: "interrupt_queued"}
+	if !r.direct(action) || r.direct(action) {
+		t.Fatal("expected one priority handoff")
+	}
+	waitFor(t, "interrupted task to yield to queued work", func() bool { return !r.snapshot().Busy })
+	list, err := store.Runs(r.ctx, r.session.UserID, "", "", "")
+	if err != nil || len(list) != 3 || list[2].Status != "cancelled" || list[1].Prompt != "urgent" ||
+		list[0].Prompt != "later" || list[0].Status != "finished" || list[1].Status != "finished" ||
+		requests.Load() != 3 || r.direct(streamIn{RunID: id, Type: "interrupt"}) {
+		t.Fatalf("wrong completion order or statuses: %v, calls=%d, %+v", err, requests.Load(), list)
+	}
+}
+
+func TestRunControlPromoteFullQueue(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r := &runner{busy: true, runID: "one", runRepo: "checkout", runExecutor: "codex", openCodeCtx: ctx, openCodeCancel: cancel}
+	for i := 0; i < 8; i++ {
+		if !r.direct(streamIn{RunID: "one", Text: fmt.Sprint(i), Type: "enqueue"}) {
+			t.Fatal("failed to enqueue")
+		}
+	}
+	before := r.pendingSnapshot()
+	for _, action := range []streamIn{
+		{Type: "enqueue", RunID: "one", Text: "overflow"},
+		{Type: "steer_queued", RunID: "one", ID: before[3].ID},
+		{Type: "interrupt_queued", RunID: "one", ID: "q-removed"},
+		{Type: "interrupt_queued", RunID: "stale", ID: before[3].ID},
+		{Type: "interrupt_queued", RunID: "one", ID: before[3].ID, Text: "replacement"},
+	} {
+		if r.direct(action) || ctx.Err() != nil || len(r.pending) != 8 {
+			t.Fatal("invalid action changed the queue or interrupted", action)
+		}
+	}
+	if !r.direct(streamIn{Type: "interrupt_queued", RunID: "one", ID: before[3].ID}) || ctx.Err() == nil || len(r.pending) != 8 {
+		t.Fatal("full queue cannot promote a pending message")
+	}
+	for index, old := range []int{3, 0, 1, 2, 4, 5, 6, 7} {
+		item := r.pending[index]
+		if item.ID != before[old].ID || item.Text != fmt.Sprint(old) || item.Repository != "checkout" || item.Meta.(map[string]any)["executor"] != "codex" {
+			t.Fatalf("unexpected pending item %#v", item)
+		}
+	}
+}
+
+func TestRunControlExternalApproval(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	pw := &permWait{cancel: make(chan struct{})}
+	r := &runner{busy: true, runID: "one", runRepo: "checkout", runExecutor: "codex", openCodeCtx: ctx, openCodeCancel: cancel, perms: map[string]*permWait{"p": pw}}
+	if r.direct(streamIn{RunID: "one", Text: "wrong", Type: "steer"}) || !r.direct(streamIn{RunID: "one", Text: "later", Type: "enqueue"}) || ctx.Err() != nil {
+		t.Fatal("queue must work without steering or approving a tool")
+	}
+	if !r.direct(streamIn{RunID: "one", Type: "interrupt"}) || ctx.Err() == nil || len(r.pending) != 1 || r.pending[0].Repository != "checkout" || r.pending[0].Meta.(map[string]any)["executor"] != "codex" {
+		t.Fatal("interrupt must keep queued work and the selected executor")
+	}
+	select {
+	case <-pw.cancel:
+	default:
+		t.Fatal("approval still waiting")
 	}
 }

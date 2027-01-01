@@ -16,10 +16,10 @@ import (
 
 func TestMergeToolMeta(t *testing.T) {
 	got := MergeToolMeta(
-		ToolMeta{ToolID: "t1", Title: "Read", Status: "pending", Input: map[string]any{"path": "a.go"}},
+		ToolMeta{ToolID: "t1", Title: "Read", Status: "pending", Progress: "Checking", Input: map[string]any{"path": "a.go"}},
 		ToolMeta{ToolID: "t1", Status: "completed", Output: "ok"},
 	)
-	if got.Title != "Read" || got.Status != "completed" {
+	if got.Title != "Read" || got.Status != "completed" || got.Progress != "Checking" {
 		t.Fatalf("title/status: %+v", got)
 	}
 	in, _ := got.Input.(map[string]any)

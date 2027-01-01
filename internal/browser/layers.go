@@ -73,7 +73,7 @@ func ProfileIDForUser(userID string) string {
 
 // EnsureProfile prepares a per-user Profile under root (usually
 // {dataDir}/browser-profiles). The storage-state file is created lazily on
-// first successful session close.
+// first successful checkpoint or session close.
 func EnsureProfile(root, userID string) (Profile, error) {
 	id := ProfileIDForUser(userID)
 	dir := filepath.Join(root, sanitizeProfilePath(id))

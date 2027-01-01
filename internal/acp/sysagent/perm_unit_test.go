@@ -12,73 +12,106 @@ func newTestAgent(t *testing.T) (*Agent, string) {
 	a := New(Deps{})
 	sid := "s1"
 	a.mu.Lock()
-	a.sessions[sid] = &session{
-		allowTools: map[string]bool{},
-		denyTools:  map[string]bool{},
-	}
+	a.sessions[sid] = newSession(sid, "")
 	a.mu.Unlock()
 	return a, sid
 }
 
 func TestApplyToolPerm(t *testing.T) {
-	a, sid := newTestAgent(t)
+	g := &toolGrants{}
 
-	if !a.applyToolPerm(sid, "Bash", "allow") {
+	if !g.apply("Bash", "allow") {
 		t.Fatal("allow should permit the call")
 	}
-	if _, cached := a.toolPermCached(sid, "Bash"); cached {
-		t.Fatal("allow must not be cached for the session")
+	if _, cached := g.lookup("Bash", nil); cached {
+		t.Fatal("allow must not be cached for the Run")
 	}
 
-	if !a.applyToolPerm(sid, "Write", "allow_tool") {
+	if !g.apply("Write", "allow_tool") {
 		t.Fatal("allow_tool should permit the call")
 	}
-	// Session-scoped allow is cached and survives later denies of other tools.
-	allowed, cached := a.toolPermCached(sid, "Write")
+	// Run-scoped allow is cached and survives later denies of other tools.
+	allowed, cached := g.lookup("Write", nil)
 	if !allowed || !cached {
-		t.Fatalf("Write should be session-allowed, got allowed=%v cached=%v", allowed, cached)
+		t.Fatalf("Write should be Run-allowed, got allowed=%v cached=%v", allowed, cached)
 	}
 
-	if a.applyToolPerm(sid, "WebFetch", "reject") {
+	if g.apply("WebFetch", "reject") {
 		t.Fatal("reject should deny the call")
 	}
-	if _, cached = a.toolPermCached(sid, "WebFetch"); cached {
+	if _, cached = g.lookup("WebFetch", nil); cached {
 		t.Fatal("reject-once must not be cached")
 	}
 
-	if !a.applyToolPerm(sid, "Edit", "allow_all") {
+	if !g.apply("Edit", "allow_all") {
 		t.Fatal("allow_all should permit the call")
 	}
-	allowed, _ = a.toolPermCached(sid, "AnythingElse")
+	allowed, _ = g.lookup("AnythingElse", nil)
 	if !allowed {
 		t.Fatal("allow_all should cover every tool")
 	}
 
-	if a.applyToolPerm(sid, "Bash", "reject_tool") {
+	if g.apply("Bash", "reject_tool") {
 		t.Fatal("reject_tool should deny the call")
 	}
-	allowed, cached = a.toolPermCached(sid, "Bash")
+	allowed, cached = g.lookup("Bash", nil)
 	if allowed || !cached {
-		t.Fatal("Bash should be session-denied")
+		t.Fatal("Bash should be Run-denied")
 	}
 
-	// Unknown sessions have no state to record; the user's explicit choice is
-	// honored directly.
-	if !a.applyToolPerm("missing", "Bash", "allow_tool") {
-		t.Fatal("missing session should honor an explicit allow choice")
+	// Without a Run, explicit choices still work for this request.
+	missing := promptGrants(t.Context())
+	if !missing.apply("Bash", "allow_tool") || !missing.apply("Bash", "allow") || missing.apply("Bash", "reject_tool") {
+		t.Fatal("unexpected response to an explicit choice")
 	}
-	if !a.applyToolPerm("missing", "Bash", "allow") {
-		t.Fatal("missing session should honor an explicit allow choice")
-	}
-	if a.applyToolPerm("missing", "Bash", "reject_tool") {
-		t.Fatal("missing session should honor an explicit reject choice")
+	if _, cached := missing.lookup("Bash", nil); cached {
+		t.Fatal("missing context must not cache decisions")
 	}
 }
 
-func TestToolPermCachedMissingSession(t *testing.T) {
-	a, _ := newTestAgent(t)
-	if _, cached := a.toolPermCached("missing", "Bash"); cached {
-		t.Fatal("missing session must report no cached decision")
+func TestRunGrantIsolation(t *testing.T) {
+	for _, option := range []string{"allow_all", "allow_tool", "reject_tool"} {
+		t.Run(option, func(t *testing.T) {
+			s := newSession("s", "")
+			first := s.grantsFor("run-a")
+			next := s.grantsFor("run-b")
+			first.apply("Bash", option)
+			if allowed, cached := s.grantsFor("run-a").lookup("Bash", nil); !cached || allowed != (option != "reject_tool") {
+				t.Fatal("follow-up lost its Run grant")
+			}
+			for _, other := range []*toolGrants{next, s.grantsFor(""), newSession("s", "").grantsFor("run-a")} {
+				if _, cached := other.lookup("Bash", nil); cached {
+					t.Fatal("grant leaked to a different Run or runtime")
+				}
+			}
+			s.grantsFor("").apply("Write", option)
+			if _, cached := s.grantsFor("").lookup("Write", nil); cached {
+				t.Fatal("untracked prompts shared a grant")
+			}
+		})
+	}
+}
+
+func TestRunGrantCommandScope(t *testing.T) {
+	s := newSession("s", "")
+	args := []byte(`{"command":"go test ./...","workdir":"/workspace/demo"}`)
+	s.grantsFor("first").allowRepeat(args)
+	first := s.grantsFor("first")
+	if allowed, ok := first.lookup("Bash", args); !ok || !allowed {
+		t.Fatal("follow-up lost approval of the same test command")
+	}
+	for _, other := range []struct {
+		g    *toolGrants
+		name string
+		args []byte
+	}{
+		{s.grantsFor("second"), "Bash", args},
+		{first, "Write", args},
+		{first, "Bash", []byte(`{"command":"go test ./...","workdir":"/workspace/other"}`)},
+	} {
+		if _, ok := other.g.lookup(other.name, other.args); ok {
+			t.Fatal("repeat approval exceeded the original Run, tool or arguments")
+		}
 	}
 }
 
@@ -96,7 +129,7 @@ func TestInteractorPlanModeAndAskUserGuard(t *testing.T) {
 	// Session isolation: another session is unaffected.
 	other := "s2"
 	a.mu.Lock()
-	a.sessions[other] = &session{allowTools: map[string]bool{}, denyTools: map[string]bool{}}
+	a.sessions[other] = newSession(other, "")
 	a.mu.Unlock()
 	if a.interactor(other).InPlanMode() {
 		t.Fatal("plan mode leaked across sessions")

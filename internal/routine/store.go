@@ -239,7 +239,8 @@ func (s *Store) Update(ctx context.Context, userID, keyOrID string, in UpdateInp
 		UPDATE routines SET
 			title=$3, brief=$4, autonomy=$5, hosts=$6, cron=$7, timezone=$8,
 			deliver_im=$9, max_duration_sec=$10, max_tokens=$11, status=$12, assignee_assistant_id=NULLIF($13,''),
-			issue_id=NULLIF($14,''), next_run_at=$15, updated_at=$16
+			issue_id=NULLIF($14,''), next_run_at=$15, updated_at=$16,
+			consecutive_failures=CASE WHEN $12='active' AND status<>'active' THEN 0 ELSE consecutive_failures END
 		WHERE user_id=$1 AND id=$2`,
 		userID, rt.ID, rt.Title, rt.Brief, rt.Autonomy, hosts, rt.Cron, rt.Timezone,
 		rt.DeliverIM, rt.MaxDurationSec, rt.MaxTokens, rt.Status, rt.AssigneeAssistantID, rt.IssueID, next, now,
@@ -368,6 +369,10 @@ func (s *Store) FinishRun(ctx context.Context, userID, runKey, sessionID, summar
 		return nil, nil, err
 	}
 
+	if _, err := tx.ExecContext(ctx, `UPDATE routines SET consecutive_failures=0
+		WHERE id=$1 AND consecutive_failures<>0`, rn.RoutineID); err != nil {
+		return nil, nil, err
+	}
 	var next *Claim
 	if wantContinue && rn.SegmentIndex < MaxContinueChain {
 		rtRow := tx.QueryRowContext(ctx, `SELECT `+routineCols+` FROM routines WHERE id=$1 AND user_id=$2`, rn.RoutineID, userID)
@@ -590,22 +595,49 @@ func (s *Store) MarkRunning(ctx context.Context, runID string) (*Run, bool, erro
 	return rn, true, nil
 }
 
-// FailRun closes a non-terminal run as failed.
-func (s *Store) FailRun(ctx context.Context, runID, summary, internal string) error {
-	now := time.Now().UTC()
-	_, err := s.DB.ExecContext(ctx, `
-		UPDATE routine_runs SET status=$2, summary=$3, error=$4, finished_at=$5
-		WHERE id=$1 AND status IN ('queued', 'running', 'waiting_user')`,
-		runID, RunFailed, summary, internal, now)
-	return err
-}
+const failureLimit = 3
 
-// Pause updates one routine to paused. Used when the assignee can no longer run it.
-func (s *Store) Pause(ctx context.Context, routineID string) error {
-	_, err := s.DB.ExecContext(ctx, `
-		UPDATE routines SET status='paused', next_run_at=NULL, updated_at=$2
-		WHERE id=$1 AND status='active'`, routineID, time.Now().UTC())
-	return err
+// failRun records one terminal transition and its scheduling consequence
+// together. A concurrent cancellation or duplicate failure has nothing to send.
+func (s *Store) failRun(ctx context.Context, runID, summary, internal string, pause bool) (string, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	now := time.Now().UTC()
+	var routineID string
+	err = tx.QueryRowContext(ctx, `
+		UPDATE routine_runs SET status=$2, summary=$3, error=$4, finished_at=$5
+		WHERE id=$1 AND status IN ('queued', 'running', 'waiting_user') RETURNING routine_id`,
+		runID, RunFailed, summary, internal, now).Scan(&routineID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	var failures int
+	err = tx.QueryRowContext(ctx, `
+		UPDATE routines SET consecutive_failures=consecutive_failures+1, updated_at=$2
+		WHERE id=$1 AND status='active' RETURNING consecutive_failures`, routineID, now).Scan(&failures)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	if failures > 0 && (pause || failures >= failureLimit) {
+		if _, err := tx.ExecContext(ctx, `UPDATE routines SET status='paused', next_run_at=NULL WHERE id=$1`, routineID); err != nil {
+			return "", err
+		}
+		if pause {
+			summary += "（任务已自动暂停）"
+		} else {
+			summary += fmt.Sprintf("（连续失败 %d 次，任务已自动暂停）", failures)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE routine_runs SET summary=$2 WHERE id=$1`, runID, summary); err != nil {
+			return "", err
+		}
+	}
+	return summary, tx.Commit()
 }
 
 // SetDeliverError records an IM failure without changing run status.

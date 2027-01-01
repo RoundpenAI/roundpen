@@ -49,3 +49,23 @@ test('browser page exposes the live view entry', async ({ page }) => {
   await page.goto('/browser')
   await expect(page.getByRole('button', { name: 'Open live view' })).toBeVisible()
 })
+
+test('browser live view shows the agent session inline without starting a debugger', async ({ page }) => {
+  skipIfNoLivePassword()
+  await loginViaApi(page)
+  const opened: string[] = []
+  page.on('popup', p => opened.push(p.url()))
+  await page.route('**/v1/me/environments/browser/agent-session', route =>
+    route.fulfill({ json: { sessionId: 'current' } }))
+  const path = '**/v1/agent-sessions/current/browser'
+  await page.route(path, route => route.fulfill({ json: { sessionId: 'current', pageId: 'existing',
+    hubId: 'browser-alice', url: 'https://example.test/live', width: 1280, height: 800, attached: true, takeover: false } }))
+  await page.route(path + '/screenshot?pageId=existing*', route => route.fulfill({
+    contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800"/>',
+  }))
+  await page.goto('/browser')
+  await page.getByRole('button', { name: 'Open live view' }).click()
+  await expect(page.getByRole('img', { name: 'Agent browser' })).toBeVisible()
+  await expect(page.locator('.agent-browser-panel')).toContainText('https://example.test/live')
+  expect(opened).toEqual([])
+})

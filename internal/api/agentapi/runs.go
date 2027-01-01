@@ -25,6 +25,8 @@ func (h *Handler) mountRuns(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/agent-sessions/{id}/repository-files", h.repositoryFiles)
 	mux.HandleFunc("GET /v1/runs", h.listRuns)
 	mux.HandleFunc("GET /v1/runs/{runID}", h.getRun)
+	mux.HandleFunc("GET /v1/runs/{runID}/outputs", h.runOutputs)
+	mux.HandleFunc("GET /v1/runs/{runID}/outputs/{name}", h.runOutputs)
 	mux.HandleFunc("PATCH /v1/runs/{runID}/project", h.assignRun)
 	mux.HandleFunc("GET /v1/runs/{runID}/patch", h.getPatch)
 	mux.HandleFunc("POST /v1/runs/{runID}/commit", h.commitRun)
@@ -76,8 +78,12 @@ func (h *Handler) getRun(w http.ResponseWriter, r *http.Request) {
 		runError(w, r, err)
 		return
 	}
+	result := runDelivery{Run: run}
+	if run.Status == "finished" || run.Status == "review" {
+		result.Outputs = h.outputs(r.Context(), owner, run)
+	}
 	if r.URL.Query().Get("messages") == "false" {
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"run": run})
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"run": result})
 		return
 	}
 	messages, err := h.Store.RunMessages(r.Context(), run)
@@ -85,7 +91,7 @@ func (h *Handler) getRun(w http.ResponseWriter, r *http.Request) {
 		runError(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"run": run, "messages": messages})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"run": result, "messages": messages})
 }
 
 func (h *Handler) getPatch(w http.ResponseWriter, r *http.Request) {

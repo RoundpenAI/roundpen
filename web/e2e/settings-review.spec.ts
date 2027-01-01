@@ -290,9 +290,10 @@ test('OpenCode providers use workspace billing and leave Run accounts alone', as
     { id: 'as-seed', name: '助手', kind: 'system', status: 'active', networkTier: 'all' },
   ] } }))
   await page.goto('/a/as-seed/s/sess-seed')
-  await page.getByRole('button', { name: 'OpenCode', exact: true }).click()
-  await expect(page.getByRole('button', { name: /OpenCode Go · qwen4-max · 共享订阅/ })).toHaveAttribute('aria-pressed', 'true')
-  await expect(page.getByRole('button', { name: /OpenCode · deepseek-v4-pro · 按量计费/ })).toBeVisible()
+  const models = page.getByRole('combobox', { name: '选择模型' })
+  await models.selectOption('opencode-system/opencode-go/opencode-go/qwen4-max')
+  await expect(models.locator('option:checked')).toContainText('OpenCode Go · qwen4-max · 共享订阅')
+  await expect(models.locator('option').filter({ hasText: /OpenCode · deepseek-v4-pro · 按量计费/ })).toHaveCount(1)
   await expect(page.getByLabel('OpenCode 个人 API Key')).toHaveCount(0)
   await page.getByLabel('任务描述').fill('测试系统订阅')
   await page.getByRole('button', { name: '开始 Run' }).click()

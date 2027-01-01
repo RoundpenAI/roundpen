@@ -44,9 +44,27 @@ Select **Approval cancelled**, **Question cancelled** or **Command failed** in t
 3. **Prepare the tools you need.** Open **Development environment** to inspect requirements, source files and available space. Select the relevant folders and click **Prepare selected**. Minimal images prompt for a one-time setup. Skip this step for a code review.
 4. **Run and review.** Click **Start run**. Review the answer, command output and Git diff. The diff includes new, unignored files. Avoid concurrent edits to the repository during a Run. You can confirm a local branch commit and draft a pull request. You control when to push or publish it.
 
+### Send messages during a Run
+
+During a Run, press Enter, ⌘ / Ctrl + Enter or the send arrow to queue a message. Shift + Enter inserts a line break. Each message starts a separate Run in order with the current repository and executor. Queuing never grants permissions. Up to eight messages wait in memory until processed or the service restarts.
+
+**Tool approvals** apply to a single request or to the current Run. A Run decision covers steering and follow-ups on that Run. New Runs, including queued messages and retries, start without those decisions. Restarting the service or recreating the assistant runtime clears them. The toolbar’s auto-approval setting is independent.
+
+Each queued message has its own controls.
+
+- **Steer** sends that message to the active Run and removes it from the queue. This is unavailable during approvals and for standalone Codex or OpenCode CLI sessions.
+- **Interrupt and send** stops the current Run and processes the selected message first. Other messages keep their order.
+- **Remove** returns the message to the composer alongside your draft.
+
+The stop button in the toolbar interrupts only the current Run. Queued messages and completed file edits remain intact.
+
+### Preview a project on the NAS
+
+After building a static site, open the preview from the project. Reopening the same build reuses its temporary data. The entry link requires the project owner’s login. You can generate a separate share link. Anyone with the resulting preview URL can access it for up to an hour. Revoking previews clears the links and temporary data. Pages can read and write JSON with GET and PUT at `./_data/key`. Keep sensitive data out of previews.
+
 ### Use Codex with a personal ChatGPT plan
 
-Sign in to Codex with ChatGPT on your computer. Open a trusted Roundpen installation over HTTPS, choose **Codex** in the composer and import or paste `~/.codex/auth.json`. See [Codex credential storage](https://developers.openai.com/codex/auth/#credential-storage) if the file is missing. Keep this file out of chat, support tickets and repositories.
+Sign in to Codex with ChatGPT on your computer. Open a trusted Roundpen installation over HTTPS, choose **Codex** from the model menu in the composer and import or paste `~/.codex/auth.json`. See [Codex credential storage](https://developers.openai.com/codex/auth/#credential-storage) if the file is missing. Keep this file out of chat, support tickets and repositories.
 
 Roundpen encrypts the login per user and checks its format. Codex checks access at runtime. Enable developer site access and Docker for the assistant. Older images download the client on first use. OpenAI receives the task, files read and tool results. Runs use the default Codex model. You can save Codex as your personal web chat default. Scheduled tasks and background agents cannot use this login.
 
@@ -64,7 +82,7 @@ Requests to this service share workspace usage. With [Use balance](https://openc
 
 ### Chat and run tasks with OpenCode
 
-Choose an assistant with network access to developer sites or higher. Click **OpenCode** in the composer. The first launch can take a few minutes. OpenCode and the model provider receive your task, files read and tool results. Keep sensitive data out. With Shell off, the assistant uses an empty temporary directory. With Shell on, use **Git** to select a checkout. OpenCode has no terminal access.
+Choose an assistant with network access to developer sites or higher. Choose **OpenCode Free** or **Personal Go** from the model menu in the composer. The first launch can take a few minutes. OpenCode and the model provider receive your task, files read and tool results. Keep sensitive data out. With Shell off, the assistant uses an empty temporary directory. With Shell on, use **Git** to select a checkout. OpenCode has no terminal access.
 
 - **OpenCode Free** needs no key. Roundpen checks the CLI catalog and stops if no eligible zero-cost model is available.
 - **OpenCode Go** uses your personal [OpenCode Console](https://opencode.ai/console) API key. Verify your key, check five-hour, weekly and monthly usage, then pick a model. Keys are encrypted per user. Disconnect to remove yours. Roundpen blocks a new Run if a limit is already reached. Disable [Use balance](https://opencode.ai/docs/console/go/#usage-beyond-limits) in OpenCode to prevent overage charges during a Run.
@@ -73,6 +91,7 @@ A temporary selection applies to one Run, then your chat default is restored. **
 
 - **Browser and NAS** actions include navigating, inspecting, clicking and typing, listing granted folders, finding files, reading text, creating folders, copying, moving and renaming. Approve each action and workspace edit individually. Assistant capabilities, network rules and directory grants still apply. Deletion, page scripts and batch file operations are unavailable.
 - **Schedules and background agents** can use separate executors. Select a Go model above first if desired. Save your choices in the OpenCode panel. Both default to the platform assistant. Changes apply to future jobs across your account, including existing schedules. If your allowance runs out, a model becomes unavailable or you disconnect Go, affected jobs stop with an error. You can switch back to the default assistant.
+- **Scheduled task results** appear by name on the home screen of the originating chat. Select a result to open its run, or use assistant details for tasks created outside a chat. Three consecutive failures pause the schedule. Success or manual resumption resets the count.
 - **Scheduled tasks** can read granted files, save progress, request confirmation and submit results. Browse mode allows navigation and snapshots of listed sites. **Project workers** require Shell access. Implementers and testers can edit project files directly. Reviewers are read-only. Keep the default assistant for jobs requiring terminal commands.
 
 ### On-demand development environments
@@ -85,6 +104,10 @@ A temporary selection applies to one Run, then your chat default is restored. **
 | Rust | `rust-toolchain.toml`, `rust-toolchain`, `Cargo.toml`, `Cargo.lock` |
 
 Choose a language manually for a Git project without a recognized manifest. Inspection reads declarations and checks installed tools. Setup installs the selected toolchains and creates Python virtual environments outside the repository. Dependency commands are suggestions for a separate task, where normal permissions apply to project scripts. New development containers share a persistent cache per user. Older containers display a notice if their cache is temporary.
+
+In persistent Docker agent sandboxes, install user commands in `~/.local/bin`. Interactive and scheduled Bash tools search this directory after managed toolchains and system binaries. Keep any private libraries in the home directory. System package installation still depends on the container user's permissions.
+
+The sandbox keeps the workspace owner's numeric UID and GID. Roundpen fills in missing account records in the standard container so SSH, Git and rsync can find `/home/roundpen`. SSH still requires valid credentials and a verified host key.
 
 fnOS tries mirrors in China first. Other installations default to upstream sources. Set `ROUNDPEN_DEV_MIRROR` to `cn`, `official` or `offline` and restart the service. When network access is disabled, setup can only reuse local tools. `ROUNDPEN_IMAGE_MIRRORS` controls container image pulls separately. See [download sources and limits](docs/development-environments.md).
 

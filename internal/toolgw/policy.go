@@ -16,6 +16,9 @@ func checkPolicy(p *policy.Profile, name string, args json.RawMessage) (deny boo
 	}
 	name = strings.TrimSpace(name)
 
+	if (name == "browser_download" || name == "browser_test_preview") && !policy.CheckCapability(p, "shell").Allowed {
+		return true, "capability:shell", "workspace access disabled"
+	}
 	if capName := capabilityForTool(name); capName != "" {
 		d := policy.CheckCapability(p, capName)
 		if !d.Allowed {
@@ -41,7 +44,7 @@ func checkPolicy(p *policy.Profile, name string, args json.RawMessage) (deny boo
 
 func capabilityForTool(name string) string {
 	switch {
-	case name == "Bash" || name == "KillShell":
+	case name == "Bash" || name == "KillShell" || name == "CheckProjectRelease":
 		return "shell"
 	case strings.HasPrefix(name, "browser_"):
 		return "browser"

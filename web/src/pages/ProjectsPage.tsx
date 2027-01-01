@@ -23,6 +23,7 @@ import {
 } from '../api'
 import { useT, type MessageKey } from '../i18n'
 import { useAssistantLayout } from '../components/AssistantLayout'
+import { DeleteProjectButton } from '../components/DeleteProjectButton'
 import { useMatchMedia } from '../lib/useMatchMedia'
 
 const ALL = 'all'
@@ -216,7 +217,14 @@ export function ProjectsPage() {
         )
       },
     }
-    if (narrow) return [nameCol]
+    const actions: ColumnProps<Project> = {
+      title: t('projects.actions'),
+      width: 88,
+      render: (_: unknown, row: Project) => (
+        <DeleteProjectButton project={row} onDeleted={() => setReloadToken(n => n + 1)} />
+      ),
+    }
+    if (narrow) return [nameCol, actions]
     return [
       {
         title: 'Runs',
@@ -258,6 +266,7 @@ export function ProjectsPage() {
           </Typography.Text>
         ),
       },
+      actions,
     ]
   }, [narrow, t])
 

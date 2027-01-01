@@ -142,19 +142,23 @@ func IsCancelled(m *Message) bool {
 
 // ToolMeta is stored in agent_messages.meta for role=tool rows.
 type ToolMeta struct {
-	Changes any    `json:"changes,omitempty"`
-	Type    string `json:"type"`
-	ToolID  string `json:"toolId"`
-	Title   string `json:"title,omitempty"`
-	Status  string `json:"status,omitempty"`
-	Kind    string `json:"kind,omitempty"`
-	Input   any    `json:"input,omitempty"`
-	Output  any    `json:"output,omitempty"`
+	Progress string `json:"progress,omitempty"`
+	Changes  any    `json:"changes,omitempty"`
+	Type     string `json:"type"`
+	ToolID   string `json:"toolId"`
+	Title    string `json:"title,omitempty"`
+	Status   string `json:"status,omitempty"`
+	Kind     string `json:"kind,omitempty"`
+	Input    any    `json:"input,omitempty"`
+	Output   any    `json:"output,omitempty"`
 }
 
 // MergeToolMeta keeps existing tool fields when a live update omits them.
 func MergeToolMeta(prev, patch ToolMeta) ToolMeta {
 	out := prev
+	if patch.Progress != "" {
+		out.Progress = patch.Progress
+	}
 	if patch.Changes != nil {
 		out.Changes = patch.Changes
 	}
@@ -206,6 +210,19 @@ func (s *Store) Create(ctx context.Context, userID, title, providerID, sandboxID
 // CreateKind inserts a session of kind "chat", "routine", or "worker".
 // Routine and worker sessions are hidden from the primary-chat lookup.
 func (s *Store) CreateKind(ctx context.Context, userID, title, providerID, sandboxID, assistantID, kind string) (*Session, error) {
+	return insertSession(ctx, s.DB, userID, title, providerID, sandboxID, assistantID, kind)
+}
+
+// CreateChatTx binds a new session to the durable job which owns it.
+func CreateChatTx(ctx context.Context, tx *sql.Tx, userID, title, providerID, assistantID string) (*Session, error) {
+	return insertSession(ctx, tx, userID, title, providerID, "", assistantID, "chat")
+}
+
+type sessionWriter interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+func insertSession(ctx context.Context, db sessionWriter, userID, title, providerID, sandboxID, assistantID, kind string) (*Session, error) {
 	if kind != "chat" && kind != "routine" && kind != "worker" {
 		return nil, fmt.Errorf("invalid session kind %q", kind)
 	}
@@ -222,7 +239,7 @@ func (s *Store) CreateKind(ctx context.Context, userID, title, providerID, sandb
 		CreatedAt:   now,
 		UpdatedAt:   now,
 	}
-	_, err := s.DB.ExecContext(ctx, `
+	_, err := db.ExecContext(ctx, `
 		INSERT INTO agent_sessions (id, user_id, title, provider_id, sandbox_id, assistant_id, kind, status, created_at, updated_at)
 		VALUES ($1,$2,$3,$4,$5,NULLIF($6,''),$7,$8,$9,$10)`,
 		sess.ID, sess.UserID, sess.Title, sess.ProviderID, sess.SandboxID, sess.AssistantID, sess.Kind, sess.Status, sess.CreatedAt, sess.UpdatedAt,
@@ -359,6 +376,25 @@ func (s *Store) Delete(ctx context.Context, id string) error {
 // AddMessage appends a message (no Run association).
 func (s *Store) AddMessage(ctx context.Context, sessionID, role, content string, meta any) (*Message, error) {
 	return s.AddRunMessage(ctx, sessionID, "", role, content, meta)
+}
+
+// SaveRoutineNotice keeps one link per task on its originating chat's home.
+// A scheduled result must not bump the chat's recency or replace a Run answer.
+func (s *Store) SaveRoutineNotice(ctx context.Context, userID, sessionID, creatorID, routineKey, content string, meta map[string]string) error {
+	raw, err := json.Marshal(meta)
+	if err != nil {
+		return err
+	}
+	_, err = s.DB.ExecContext(ctx, `
+		INSERT INTO agent_messages (id,session_id,role,content,meta,created_at)
+		SELECT $1,id,'event',$2,$3,clock_timestamp()
+		FROM agent_sessions
+		WHERE id=$4 AND user_id=$5 AND kind='chat' AND status='active'
+		  AND ($6='' OR assistant_id=$6)
+		ON CONFLICT (id) DO UPDATE SET content=EXCLUDED.content, meta=EXCLUDED.meta, created_at=EXCLUDED.created_at
+		WHERE agent_messages.session_id=EXCLUDED.session_id AND agent_messages.meta->>'type'='routine_result'`,
+		"routine-result-"+sessionID+"-"+routineKey, content, raw, sessionID, userID, creatorID)
+	return err
 }
 
 // AddRunMessage appends a message optionally linked to a Run.
@@ -542,7 +578,7 @@ func (s *Store) ListMessagesPage(ctx context.Context, sessionID string, limit in
 			LEFT JOIN agent_runs r ON r.id = m.run_id AND m.role = 'user'`
 	if beforeID == "" {
 		rows, err = s.DB.QueryContext(ctx, msgSelect+`
-			WHERE m.session_id=$1
+			WHERE m.session_id=$1 AND (m.meta->>'type') IS DISTINCT FROM 'routine_misrouted'
 			ORDER BY m.created_at DESC, m.id DESC
 			LIMIT $2`, sessionID, fetch)
 	} else {
@@ -559,7 +595,7 @@ func (s *Store) ListMessagesPage(ctx context.Context, sessionID string, limit in
 			return nil, false, err
 		}
 		rows, err = s.DB.QueryContext(ctx, msgSelect+`
-			WHERE m.session_id=$1
+			WHERE m.session_id=$1 AND (m.meta->>'type') IS DISTINCT FROM 'routine_misrouted'
 			  AND (m.created_at, m.id) < ($2::timestamptz, $3::text)
 			ORDER BY m.created_at DESC, m.id DESC
 			LIMIT $4`, sessionID, anchorAt, anchorID, fetch)
@@ -639,7 +675,8 @@ func (s *Store) ListModelMessages(ctx context.Context, sessionID string, limit i
 			FROM agent_messages m
 			LEFT JOIN agent_runs r ON r.id=m.run_id AND m.role='user'
 			LEFT JOIN focus f ON true
-			WHERE m.session_id=$1 AND (f.id IS NULL OR m.created_at<f.started_at OR m.run_id=f.id
+			WHERE m.session_id=$1 AND COALESCE(m.meta->>'type','') NOT IN ('routine_result','routine_misrouted')
+			  AND (f.id IS NULL OR m.created_at<f.started_at OR m.run_id=f.id
 			  OR (m.role='event' AND m.meta->>'type'='clear'))
 			ORDER BY m.created_at DESC,m.id DESC LIMIT $2
 		) recent ORDER BY created_at,id`, sessionID, limit)
@@ -660,7 +697,7 @@ func (s *Store) ListMessages(ctx context.Context, sessionID string, limit int) (
 		       coalesce(m.run_id,''), coalesce(r.ordinal,0), coalesce(r.status,''), coalesce(r.repository,'')
 		FROM agent_messages m
 		LEFT JOIN agent_runs r ON r.id = m.run_id AND m.role = 'user'
-		WHERE m.session_id=$1 ORDER BY m.created_at ASC, m.id ASC LIMIT $2`, sessionID, limit)
+		WHERE m.session_id=$1 AND (m.meta->>'type') IS DISTINCT FROM 'routine_misrouted' ORDER BY m.created_at ASC, m.id ASC LIMIT $2`, sessionID, limit)
 	if err != nil {
 		return nil, err
 	}

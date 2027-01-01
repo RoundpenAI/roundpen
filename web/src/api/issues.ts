@@ -187,7 +187,7 @@ export const issues = {
     api<{ tasks: IssueTask[] }>(`/v1/issues/${key}/tasks`),
   createTask: (
     key: string,
-    body: { title: string; detail?: string; position?: number },
+    body: { title: string; detail?: string; position?: number; planDocKey?: string },
   ) =>
     api<{ task: IssueTask }>(`/v1/issues/${key}/tasks`, {
       method: 'POST',

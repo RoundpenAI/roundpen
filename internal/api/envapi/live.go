@@ -44,6 +44,10 @@ func (h *Handler) liveLink(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErr(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
+	if h.BrowserPrivate != nil && h.BrowserPrivate(r.Context(), user.Username) {
+		httpx.WriteErr(w, http.StatusConflict, "助手浏览器已占用，请使用会话中的私密接管面板")
+		return
+	}
 	if h.Envs == nil {
 		httpx.WriteErr(w, http.StatusServiceUnavailable, "environments not configured")
 		return
@@ -114,6 +118,10 @@ func (h *Handler) live(w http.ResponseWriter, r *http.Request) {
 	user := auth.GetUser(r.Context())
 	if user == nil {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if h.BrowserPrivate != nil && h.BrowserPrivate(r.Context(), user.Username) {
+		httpx.WriteErr(w, http.StatusConflict, "助手浏览器已占用，请使用会话中的私密接管面板")
 		return
 	}
 	if h.Envs == nil || h.Dial == nil {

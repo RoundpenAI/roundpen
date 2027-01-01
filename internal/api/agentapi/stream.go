@@ -67,7 +67,7 @@ type streamIn struct {
 	RequestID string `json:"requestId,omitempty"`
 	Enabled   bool   `json:"enabled"`
 	Mode      string `json:"mode,omitempty"`
-	// ID is a queue item reference (unqueue); ClientMsgID echoes the sender's
+	// ID is a queue item reference (withdraw, steer or interrupt); ClientMsgID echoes the sender's
 	// optimistic row so the queue snapshot can be matched per client.
 	ID          string `json:"id,omitempty"`
 	ClientMsgID string `json:"clientMsgId,omitempty"`
@@ -278,12 +278,16 @@ func (h *Handler) sessionAction(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteErr(w, http.StatusBadRequest, "unknown Run executor")
 			return
 		}
-	case "steer", "enqueue":
+	case "steer", "enqueue", "interrupt", "steer_queued", "interrupt_queued":
 		if in.RunID == "" && in.Type == "steer" {
 			run.steer(in.Text, in.ClientMsgID)
 			break
 		}
-		if sess.UserID != user.Username || sess.Kind != "chat" || !run.direct(in.RunID, in.Text, in.Type == "enqueue") {
+		if sess.UserID != user.Username || sess.Kind != "chat" || !run.direct(in) {
+			if in.Type == "steer_queued" || in.Type == "interrupt_queued" {
+				httpx.WriteErr(w, http.StatusConflict, "当前任务或队列已变化，未执行此操作。")
+				return
+			}
 			httpx.WriteErr(w, http.StatusConflict, "当前任务已结束或无法接收此消息，草稿已保留。")
 			return
 		}

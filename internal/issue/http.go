@@ -104,7 +104,7 @@ func (h *Handler) createIssue(w http.ResponseWriter, r *http.Request) {
 		Title     string `json:"title"`
 		Summary   string `json:"summary"`
 		SessionID string `json:"sessionId"` // 助手工具传入；控制台不传
-		ProjectID string `json:"projectId"` // optional; auto from coordinator session when omitted
+		ProjectID string `json:"projectId"` // optional, inferred from the project session
 	}
 	if !decodeBody(w, r, &body) {
 		return
@@ -132,9 +132,12 @@ func (h *Handler) createIssue(w http.ResponseWriter, r *http.Request) {
 		in.AssistantID = assistantID
 		in.Origin = OriginChat
 		if in.ProjectID == "" && h.Projects != nil {
-			if pid, err := h.Projects.ProjectIDForSession(r.Context(), user.Username, body.SessionID); err == nil {
-				in.ProjectID = pid
+			pid, err := h.Projects.ProjectIDForSession(r.Context(), user.Username, body.SessionID)
+			if err != nil {
+				writeStoreErr(w, err)
+				return
 			}
+			in.ProjectID = pid
 		}
 	}
 	it, err := h.Store.Create(r.Context(), user.Username, in)

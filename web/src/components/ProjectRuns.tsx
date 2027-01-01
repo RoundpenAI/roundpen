@@ -4,7 +4,10 @@ import { IconChevronRight, IconFolder, IconPlay, IconRefresh } from '@douyinfe/s
 import { Toast } from '@douyinfe/semi-ui-19'
 import { projects, runsApi, type Project, type StoredRun } from '../api'
 import { useT } from '../i18n'
+import { ProjectHosting, RunHosting } from './ProjectHosting'
+import { IssueBoardPanel } from './IssueBoardPanel'
 import { AssistantActions } from './AssistantActions'
+import { DeleteProjectButton } from './DeleteProjectButton'
 import { pickHomeAssistant } from '../lib/assistants'
 import { runSessionUrl } from '../lib/runs'
 import { useAssistantLayout } from './AssistantLayout'
@@ -48,6 +51,8 @@ export function RunProject({ stored, active }: { stored: StoredRun; active: bool
           <span className="rp-truncate">{record.projectName}</span>
         </Link>
       )}
+      {!active && !editing && record.projectKey && !record.projectDetached &&
+        <RunHosting key={record.projectKey} projectKey={record.projectKey} repository={record.repository} />}
       {!active &&
         (editing ? (
           <>
@@ -205,10 +210,11 @@ export function ProjectRuns({ project: p, onChange }: Props) {
     if (!current) return
     setBusy(true)
     try {
+      if (!p.automatic && p.repoUrl?.trim()) await projects.ensureRepo(p.key)
       const { sessionId } = await projects.runSession(p.key, current.id)
       navigate('/a/' + current.id + '/s/' + sessionId)
-    } catch {
-      Toast.error(t('projects.runFailed'))
+    } catch (error) {
+      Toast.error(error instanceof Error ? error.message : t('projects.runFailed'))
     } finally {
       setBusy(false)
     }
@@ -262,6 +268,8 @@ export function ProjectRuns({ project: p, onChange }: Props) {
               </button>
             </div>
           )}
+          <DeleteProjectButton project={p} disabled={busy}
+            onDeleted={() => navigate('/projects', { replace: true })} />
         </details>
       </div>
       {p.parentKey && (
@@ -333,6 +341,8 @@ export function ProjectRuns({ project: p, onChange }: Props) {
           </div>
         )}
       </section>
+      {active && <ProjectHosting project={p} />}
+      {p.automatic && <IssueBoardPanel embedded compact projectId={p.id} />}
       <div className="project-actions">
         <h3>{t('run.recent')}</h3>
         <button className="rp-icon" aria-label={t('projects.refresh')} onClick={() => refresh((n) => n + 1)}>

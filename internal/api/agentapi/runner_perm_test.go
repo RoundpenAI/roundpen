@@ -269,18 +269,18 @@ func TestRunnerWorkerAutoAllowsBashWithoutClients(t *testing.T) {
 	}
 }
 
-func TestRunnerWorkerAutoAllowsBrowserL2WithoutClients(t *testing.T) {
+func TestRunnerWorkerCannotSubmitBrowserActions(t *testing.T) {
 	eval := &stubEvaluator{verdict: automode.Verdict{Decision: automode.Allow, Rule: "routine"}}
 	r, _ := permTestRunner(t, eval)
 	r.session.Kind = "worker"
 
-	for _, tool := range []string{"browser_click", "browser_type", "browser_evaluate", "browser_navigate"} {
+	for _, tool := range []string{"browser_click", "browser_type", "browser_evaluate", "browser_press"} {
 		resp, err := r.onPermission(permRequest(tool, sysagentOptions(), nil))
 		if err != nil {
 			t.Fatalf("%s: %v", tool, err)
 		}
-		if resp.Outcome.Selected == nil || string(resp.Outcome.Selected.OptionId) != "allow" {
-			t.Fatalf("worker %s must auto-allow without clients, got %+v", tool, resp.Outcome)
+		if resp.Outcome.Cancelled == nil {
+			t.Fatalf("worker %s must not mutate browser, got %+v", tool, resp.Outcome)
 		}
 	}
 	if eval.calls != 0 {
@@ -488,12 +488,12 @@ func TestRunnerHardDenyPreCheck(t *testing.T) {
 
 type stubPush struct {
 	has      bool
-	payloads []webpush.Payload
+	payloads chan webpush.Payload
 }
 
 func (s *stubPush) HasSubscription(context.Context, string) bool { return s.has }
 func (s *stubPush) Notify(_ context.Context, _ string, p webpush.Payload) {
-	s.payloads = append(s.payloads, p)
+	s.payloads <- p
 }
 
 func TestRunnerAutoOffKeepsInteractivePath(t *testing.T) {
@@ -541,7 +541,7 @@ func TestRunnerWaitsForPermissionWhenPushSubscribed(t *testing.T) {
 	eval := &stubEvaluator{verdict: automode.Verdict{Decision: automode.Allow}}
 	r, _ := permTestRunner(t, eval)
 	r.mode = automode.ModeEdit
-	push := &stubPush{has: true}
+	push := &stubPush{has: true, payloads: make(chan webpush.Payload, 1)}
 	r.handler.Push = push
 
 	type result struct {
@@ -558,11 +558,12 @@ func TestRunnerWaitsForPermissionWhenPushSubscribed(t *testing.T) {
 	select {
 	case got := <-done:
 		t.Fatalf("onPermission returned early without clients: %+v err=%v", got.resp, got.err)
-	case <-time.After(800 * time.Millisecond):
-	}
-
-	if len(push.payloads) == 0 || push.payloads[0].Type != "permission" {
-		t.Fatalf("expected permission push, got %+v", push.payloads)
+	case payload := <-push.payloads:
+		if payload.Type != "permission" {
+			t.Fatalf("expected permission push, got %+v", payload)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for permission push")
 	}
 
 	r.answerPermission("call-1", "allow")

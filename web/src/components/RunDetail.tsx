@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { MarkdownRender, Spin, Toast } from '@douyinfe/semi-ui-19'
+import { Spin, Toast } from '@douyinfe/semi-ui-19'
 import {
   IconArrowLeft, IconCheckList, IconChevronDown, IconChevronRight, IconCopy,
   IconEdit, IconMore, IconRefresh,
@@ -12,15 +12,20 @@ import { publicAsset } from '../lib/publicAsset'
 import { activityCounts, runPrompt, runSessionUrl, type Run } from '../lib/runs'
 import { CodingProgress, PatchReview } from './RunCoding'
 import { RunProject } from './ProjectRuns'
-import { RunActivity } from './RunActivity'
+import { RunActivity, WorkTime } from './RunActivity'
+import { SentImages } from './RunImages'
+import { splitImagePrompt } from '../lib/runDrafts'
 import { RunStatus, RunTime } from './RunHome'
-import { RunDelivery } from './RunDelivery'
+import { RunDelivery, RunOutputs } from './RunDelivery'
+import { AppMarkdown } from './AppMarkdown'
 
-function Request({ text }: { text: string }) {
+function Request({ text: raw }: { text: string }) {
+  const { text, paths } = splitImagePrompt(raw)
   const t = useT()
   const [expanded, setExpanded] = useState(false)
   const preview = Array.from(text.split('\n', 3).join('\n')).slice(0, 100).join('')
   return <div className="run-request">
+    <SentImages paths={paths} />
     <h1>{expanded || preview === text ? text : preview.trimEnd() + '…'}</h1>
     {preview !== text && <button className="rp-link" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
       {t(expanded ? 'run.fold' : 'run.prompt')}<IconChevronDown />
@@ -139,9 +144,10 @@ export function RunDetail({ run, latest, assistantName, fill, shell, retry, stor
       </div>}
       {record && <RunProject key={'project-' + record.id} stored={record} active={active} />}
       <Request text={runPrompt(run.request)} />
-      {run.followUps.map(({ request, priorReply, priorError }) => (
+      {run.followUps.map(({ request, priorReply, priorError, priorWork }) => (
         <Fragment key={request.id}>
-          {priorReply && <MarkdownRender className="run-markdown" raw={priorReply} format="md" />}
+          <RunActivity run={run} work={priorWork} active={false} focusIssue={0} />
+          {priorReply && <AppMarkdown className="run-markdown" raw={priorReply} />}
           {priorError && <details className="run-error">
             <summary>{t('run.errorDetail')}</summary><pre>{priorError}</pre>
           </details>}
@@ -159,15 +165,21 @@ export function RunDetail({ run, latest, assistantName, fill, shell, retry, stor
             : assistantName || stored?.assistantName || 'Roundpen'}</strong>
           <span role="status">
             {run.state === 'running' ? <span className="run-progress"><Spin size="small" />
-              {run.pending ? t(`run.phase.${run.pending}`) : t(run.reply ? 'run.writing' : 'run.working')}
-            </span> : approval || issue || status}
+              <WorkTime active start={run.work.started} />
+              <span>{run.pending ? t(`run.phase.${run.pending}`) : t(run.reply ? 'run.writing' : 'run.working')}</span>
+            </span> : run.state === 'approval' ? <span className="run-progress">
+              {approval || status}<WorkTime active start={run.work.started} />
+            </span> : issue || status}
           </span>
           <RunTime iso={stored?.startedAt || run.request.createdAt} />
           <MoreActions run={run} fill={fill} retry={retry} active={active} />
         </div>
+        <RunActivity key={latestPromptId ?? run.request.id} focusIssue={focusIssue} run={run} work={run.work}
+          finishedAt={record?.finishedAt} active={active} reviewApproval={reviewApproval} />
         {run.reply && (run.request.meta?.reviewOf
           ? active ? <pre>{run.reply}</pre> : <PatchReview run={run} fix={run.state === 'finished' ? launch : undefined} />
-          : <MarkdownRender className="run-markdown" raw={run.reply} format="md" />)}
+          : <AppMarkdown className="run-markdown" raw={run.reply} />)}
+        {!active && <RunOutputs outputs={record?.outputs} />}
         {run.error && <details className="run-error">
           <summary>{t('run.errorDetail')}</summary>
           <pre>{run.error}</pre>
@@ -190,7 +202,6 @@ export function RunDetail({ run, latest, assistantName, fill, shell, retry, stor
             {t('run.retry')} · Git Diff
           </button> : <Spin size="small" />
       )}
-      <RunActivity focusIssue={focusIssue} run={run} active={active} reviewApproval={reviewApproval} />
     </>
   )
 }

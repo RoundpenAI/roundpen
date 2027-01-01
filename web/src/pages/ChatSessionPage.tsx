@@ -1,8 +1,8 @@
-import { lazy, Suspense, useContext, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { Banner, Spin } from '@douyinfe/semi-ui-19'
 import { IconArrowLeft, IconChevronRight, IconDesktop, IconSetting } from '@douyinfe/semi-icons'
-import { runsApi, projects, type AgentMessage, type Project } from '../api'
+import { agents, runsApi, projects, type AgentMessage, type Project } from '../api'
 import { AgentBrowserPanel } from '../components/AgentBrowserPanel'
 import { RunApproval } from '../components/RunApproval'
 import { useAssistantLayout } from '../components/AssistantLayout'
@@ -10,6 +10,7 @@ import { RunComposer, RunStatus } from '../components/RunHome'
 import { useT } from '../i18n'
 import { configuredModel, systemService } from '../lib/openCode'
 import { MetricsContext } from '../lib/productMetrics'
+import { useRunImages } from '../lib/useRunImages'
 import { useRunDrafts } from '../lib/runDrafts'
 import { collectRuns, runPrompt } from '../lib/runs'
 import { useRunSession } from '../lib/useRunSession'
@@ -31,6 +32,7 @@ function Session({ id }: { id: string }) {
   const [trialPack] = useState(() => (location.state as { skillPack?: string } | null)?.skillPack)
   const [params, setParams] = useSearchParams()
   const drafts = useRunDrafts()
+  const images = useRunImages(id)
   const metrics = useContext(MetricsContext)
   const [draft, setDraft] = useState(() => drafts.get(id))
   const [executorOverride, setOpenCode] = useState<string>()
@@ -39,10 +41,19 @@ function Session({ id }: { id: string }) {
   const [choice, setRepository] = useState<string | null | undefined>()
   const [project, setProject] = useState<Project>()
   const [projectError, setProjectError] = useState(false)
-  const [showBrowser, setShowBrowser] = useState(false)
-  const live = useRunSession(id, refreshPending, { onRejected(text, options) {
+  const [showBrowser, setShowBrowser] = useState(() => params.get('browser') === '1')
+  const [browserWidth, setBrowserWidth] = useState(40)
+  const resizeBrowser = (percent: number) => setBrowserWidth(Math.min(72, Math.max(30, Math.round(percent))))
+  const scroller = useRef<HTMLDivElement>(null)
+  const fill = (text: string) => {
+    const body = images.restore(text)
+    setDraft(prev => [prev.trimEnd(), body].filter(Boolean).join('\n'))
+    scroller.current?.parentElement?.querySelector('textarea')?.focus()
+  }
+  const live = useRunSession(id, refreshPending, { onQueueFailure: fill, onRejected(text, options) {
     if (!options.retryOf) {
-      setDraft(prev => [text, prev].filter(Boolean).join('\n'))
+      const body = images.restore(text)
+      setDraft(prev => [body, prev].filter(Boolean).join('\n'))
       setRepository(options.repository ?? null)
       setOpenCode(options.executor?.startsWith('opencode-go/') ? 'opencode-go/' : options.executor || '')
     }
@@ -50,10 +61,9 @@ function Session({ id }: { id: string }) {
   } })
   const { session, messages, perm, queued, busy, wsOpen, error, histReady } = live
   const assistant = assistants.find(a => a.id === session?.assistantId)
-  const pendingHandled = useRef(false)
-  const scroller = useRef<HTMLDivElement>(null)
-  const [reviewTicket, setReviewTicket] = useState<string | null>(null)
-  const reviewApproval = perm ? () => setReviewTicket(perm.ticketId) : undefined
+  const [dismissedTicket, setDismissedTicket] = useState<string | null>(null)
+  const reviewingApproval = !!perm && dismissedTicket !== perm.ticketId
+  const reviewApproval = perm ? () => setDismissedTicket(null) : undefined
   const state = perm ? 'approval' : queued ? 'queued' : busy ? 'running' : undefined
   const selected = params.get('run')
   const record = params.get('record')
@@ -72,6 +82,16 @@ function Session({ id }: { id: string }) {
     }
     return collectRuns(messages, state)
   }, [messages, state, history, first])
+  // Routine summaries have their own channel on the source chat home.
+  const notices = useMemo(() => {
+    const latest = new Map<string, AgentMessage>()
+    for (const m of messages) {
+      if (m.role === 'event' && m.meta?.type === 'routine_result' && m.meta.routineKey) {
+        latest.set(m.meta.routineKey, m)
+      }
+    }
+    return [...latest]
+  }, [messages])
   const current = runs.at(-1)
   const nextNumber = runs.reduce((max, item) => Math.max(max, item.number), 0) + 1
   const recent = selected === null ? undefined : runs.find(r => r.number === Number(selected))
@@ -122,12 +142,11 @@ function Session({ id }: { id: string }) {
   const followUpId = session?.providerId === 'sysadmin' && (!session.kind || session.kind === 'chat')
     && !run?.request.repository && !repository && original === openCode && (!openCode || configuredModel(openCode))
     ? run?.request.runId : undefined
-  const submit = (text: string, replace = false) => {
+  const submit = async (text: string, replace = false) => {
     if (followUpId && !replace) {
-      void live.followUp(followUpId, text).then(sent => {
-        if (sent) setDraft(value => value.trim() === text ? '' : value)
-      })
-      return
+      const sent = await live.followUp(followUpId, text)
+      if (sent) setDraft(value => value === draft ? '' : value)
+      return sent
     }
     const ongoing = !!openCode && !configuredModel(openCode) && continueChat && !replace
     live.submit(text, { repository: repository?.trim(), useRules: (!!repository && rulesRepo === repository && (!openCode || configuredModel(openCode))) || undefined, executor: replace ? undefined : openCode || undefined, continueChat: ongoing || undefined })
@@ -136,27 +155,23 @@ function Session({ id }: { id: string }) {
     trust('')
     setRepository(undefined)
     setParams({ run: String(nextNumber) }, { replace })
+    return true
   }
 
-  const submitPending = useEffectEvent((text: string) => {
-    // Let the user review the handoff before sending it to an external service.
-    if (openCode) setDraft(prev => [prev, text].filter(Boolean).join('\n'))
-    else submit(text, true)
-  })
-
-  // Browser tasks hand off an explicit prompt when entering this route.
   useEffect(() => {
-    if (!histReady || pendingHandled.current || busy || queued) return
-    const key = 'roundpen.pendingPrompt.' + id
-    let pending = (location.state as { pendingPrompt?: string } | null)?.pendingPrompt
-    try {
-      pending ||= sessionStorage.getItem(key) ?? ''
-      sessionStorage.removeItem(key)
-    } catch { /* storage may be disabled */ }
-    if (!pending?.trim()) return
-    pendingHandled.current = true
-    submitPending(pending.trim())
-  }, [histReady, busy, queued, id, location.state])
+    if (params.get('browser') === '1') setShowBrowser(true)
+  }, [id, params])
+
+  useEffect(() => {
+    if (!busy || !live.browserSeen || showBrowser) return
+    let stopped = false
+    const check = () => void agents.browserStatus(id).then(st => {
+      if (!stopped && st.reason && st.takeover) setShowBrowser(true)
+    }).catch(() => {})
+    check()
+    const timer = window.setInterval(check, 3000)
+    return () => { stopped = true; window.clearInterval(timer) }
+  }, [id, busy, live.browserSeen, showBrowser])
 
   useEffect(() => {
     scroller.current?.scrollTo(0, 0)
@@ -172,10 +187,6 @@ function Session({ id }: { id: string }) {
     {projectError ? <Link className="rp-link" to="/projects">{t('projects.loadFailed')} · {t('projects.back')}</Link> : <Spin />}
   </div>
 
-  const fill = (text: string) => {
-    setDraft(prev => [prev.trimEnd(), text].filter(Boolean).join('\n'))
-    scroller.current?.parentElement?.querySelector('textarea')?.focus()
-  }
   const retry = () => {
     if (!run?.request.runId || busy || queued) return
     const executor = run.request.meta?.executor
@@ -188,16 +199,21 @@ function Session({ id }: { id: string }) {
   const tools = pack && !project && (
     <Suspense fallback={null}><ChatSkillCards key={pack} sku={pack} fill={fill} /></Suspense>
   )
+  // The running turn can change while the user is viewing a previous Run,
+  // e.g. when the next queued prompt starts. Address the live Run explicitly.
+  const activeId = live.activeRunId || perm?.runId ||
+    (current && ['running', 'approval'].includes(current.state) ? current.request.runId : undefined)
+  const controls = busy && activeId && (!session?.kind || session.kind === 'chat')
   const composer = (
-    <RunComposer project={project} assistantId={assistant?.id} sessionId={id} draft={draft} change={setDraft} submit={submit} repository={repository} setRepository={setRepository}
+    <RunComposer images={images} project={project} assistantId={assistant?.id} sessionId={id} draft={draft} change={setDraft} submit={submit} repository={repository} setRepository={setRepository}
       useRules={!!repository && rulesRepo === repository} onTrust={enable => trust(enable ? repository || '' : '')}
-      direct={busy && current === run && run?.request.runId && live.canSteer
-        ? (kind, text) => live.direct(kind, run.request.runId!, text) : undefined}
+      direct={controls && activeId ? action => live.direct(activeId, action) : undefined}
+      restore={fill} canSteer={live.canSteer && !perm}
       pendingRuns={live.pendingRuns} directing={live.directing}
       services={session?.openCodeServices}
       modelOwner={session?.providerId === 'sysadmin' && (!session.kind || session.kind === 'chat') ? session.userId : undefined}
       showOpenCode={session?.providerId === 'sysadmin' && !!assistant && assistant.networkTier !== 'none'}
-      openCode={busy || queued ? current?.request.meta?.executor || '' : openCode} setOpenCode={value => { setOpenCode(value); if (!value || configuredModel(value)) setContinueChat(false) }}
+      openCode={busy || queued ? current?.request.meta?.executor || '' : openCode} setOpenCode={value => { setOpenCode(value); if (value !== openCode) setContinueChat(false) }}
       continueChat={continueChat} setContinueChat={setContinueChat}
       connected={wsOpen} auto={live.autoMode} toggleAuto={live.toggleAuto}
       busy={busy} queued={queued} shell={assistant?.capabilities?.shell}
@@ -251,7 +267,8 @@ function Session({ id }: { id: string }) {
       </header>
       {error && current?.error !== error && <div role="alert"><Banner type="danger" description={error} /></div>}
       {messages.length >= 2000 && <p className="run-quiet-note">{t('run.historyLimit')}</p>}
-      <div className={showBrowser ? 'chat-browser-split is-open' : 'chat-browser-split'}>
+      <div className={showBrowser ? 'chat-browser-split is-open' : 'chat-browser-split'}
+        style={showBrowser ? { gridTemplateColumns: `minmax(0, 1fr) minmax(280px, ${browserWidth}%)` } : undefined}>
         <div className="chat-pane">
           {state && current?.state === state && current !== run && (
             reviewApproval ? (
@@ -267,6 +284,22 @@ function Session({ id }: { id: string }) {
           <div ref={scroller} className="run-scroll chat-pane-scroll">
             <div className={run ? 'run-width run-detail' : 'run-width'}>
               {!run && tools}
+              {!selected && session?.assistantId && notices.length > 0 && (
+                <section className="routine-notices" aria-label={t('routines.section')}>
+                  {notices.map(([key, notice]) => {
+                    const { title, status, summary, routineRunKey } = notice.meta!
+                    const label = status === 'succeeded' ? t('routines.runStatus.succeeded')
+                      : status === 'failed' ? t('routines.runStatus.failed') : t('routines.runStatus.cancelled')
+                    return <Link key={key} to={`/a/${session.assistantId}/routines/${encodeURIComponent(key)}?run=${encodeURIComponent(routineRunKey ?? '')}`}>
+                      <span>{t('routines.section')} · <strong>{title}</strong></span>
+                      <span data-status={status}>{label}</span>
+                      <time dateTime={notice.createdAt}>{new Date(notice.createdAt).toLocaleString()}</time>
+                      <IconChevronRight />
+                      {summary && <small>{summary}</small>}
+                    </Link>
+                  })}
+                </section>
+              )}
               {selected && !run && (lookup && archived?.id !== lookup ? <Spin /> :
                 <p role="alert" className="run-warning">{t('run.missing')}</p>)}
               {run ? (
@@ -283,10 +316,11 @@ function Session({ id }: { id: string }) {
               ) : composer}
             </div>
           </div>
-          {perm ? (
+          {reviewingApproval && perm && (
             <RunApproval key={perm.ticketId} live={live} number={current?.number}
-              onClose={reviewTicket === perm.ticketId ? () => setReviewTicket(null) : undefined} />
-          ) : run && (
+              onClose={() => setDismissedTicket(perm.ticketId)} />
+          )}
+          {run && (
             <div className="run-dock">
               <div className="run-width">{tools}{composer}</div>
             </div>
@@ -294,7 +328,30 @@ function Session({ id }: { id: string }) {
         </div>
         {showBrowser && (
           <div className="chat-browser-side">
-            <AgentBrowserPanel sessionId={id} active busy={busy || live.browserSeen} onClose={() => setShowBrowser(false)} />
+            <div
+              className="chat-browser-divider"
+              role="separator"
+              aria-label="调整浏览器宽度"
+              aria-orientation="vertical"
+              aria-valuemin={30}
+              aria-valuemax={72}
+              aria-valuenow={browserWidth}
+              tabIndex={0}
+              title="拖动调整宽度，双击复原"
+              onDoubleClick={() => setBrowserWidth(40)}
+              onPointerDown={e => e.currentTarget.setPointerCapture(e.pointerId)}
+              onPointerMove={e => {
+                if (!e.currentTarget.hasPointerCapture(e.pointerId)) return
+                const split = e.currentTarget.closest('.chat-browser-split')?.getBoundingClientRect()
+                if (split?.width) resizeBrowser((split.right - e.clientX) * 100 / split.width)
+              }}
+              onKeyDown={e => {
+                if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+                e.preventDefault()
+                resizeBrowser(browserWidth + (e.key === 'ArrowLeft' ? 5 : -5))
+              }}
+            />
+            <AgentBrowserPanel key={id} sessionId={id} active busy={busy || live.browserSeen} onClose={() => setShowBrowser(false)} />
           </div>
         )}
       </div>

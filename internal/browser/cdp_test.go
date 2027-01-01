@@ -89,3 +89,17 @@ func TestBuildWSURL(t *testing.T) {
 		}
 	}
 }
+
+func TestBrowserlessSessionURL(t *testing.T) {
+	for raw, want := range map[string]string{
+		"ws://local/chrome":               "ws://local/chrome?timeout=600000",
+		"wss://local/chromium?token=x":    "wss://local/chromium?token=x&timeout=600000",
+		"ws://local/chrome?timeout=75000": "ws://local/chrome?timeout=75000",
+		"ws://local/devtools/browser/abc": "ws://local/devtools/browser/abc",
+		"ws://local/":                     "ws://local/",
+	} {
+		if got := browserlessSessionURL(raw); got != want {
+			t.Errorf("browserlessSessionURL(%q)=%q, want %q", raw, got, want)
+		}
+	}
+}

@@ -29,8 +29,8 @@ export function SystemServices({ services, executor, change, disabled }: Service
   </>
 }
 
-export function OpenCodePanel({ executor, change, continueChat, setContinueChat, isolated, services, allowCLI }: ServiceProps & {
-  allowCLI: boolean
+export function OpenCodePanel({ executor, change, continueChat, setContinueChat, isolated, selected }: Props & {
+  selected?: OpenCodeService
   isolated: boolean
   continueChat: boolean
   setContinueChat: (value: boolean) => void
@@ -41,12 +41,9 @@ export function OpenCodePanel({ executor, change, continueChat, setContinueChat,
   const go = executor.startsWith('opencode-go/')
   return (
     <div className="run-external-note">
-      <SystemServices services={services} executor={executor} change={change} />
-      {allowCLI && <div className="run-oc-options">
-        <button className="rp-link" aria-pressed={executor === 'opencode'} onClick={() => change('opencode')}>{t('run.openCode')}</button>
-        <button className="rp-link" aria-pressed={go} onClick={() => { if (!go) change('opencode-go/') }}>{services.length ? t('settings.ocPersonalGo') : 'OpenCode Go'}</button>
-        <a href="https://opencode.ai/console" target="_blank" rel="noreferrer">{t('run.ocConsole')} ↗</a>
-      </div>}
+      {system && (selected ? <p>{t('run.ocSystemHint')} {t(selected.vendor === 'opencode-go' ? 'run.ocSharedHint' : 'run.ocMeteredHint')}</p>
+        : <span role="alert">{t('run.ocUnavailable')}</span>)}
+      {!system && <a href="https://opencode.ai/console" target="_blank" rel="noreferrer">{t('run.ocConsole')} ↗</a>}
       {go && <GoAccount executor={executor} change={change} />}
       {!system && <p>{isolated && t('run.ocIsolated')} {t('run.openCodeHint')} {t(go ? 'run.ocBilling' : 'run.ocFree')}</p>}
       <label className="run-oc-continue">

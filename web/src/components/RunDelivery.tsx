@@ -4,7 +4,35 @@ import { IconArrowUpRight, IconBranch, IconChevronRight, IconCopy, IconDownload,
 import { Spin, Toast } from '@douyinfe/semi-ui-19'
 import { api, environments, runsApi, type StoredRun } from '../api'
 import { useT } from '../i18n'
+import { formatBytes } from '../lib/workspaceFiles'
 import { compareLink, patchPreview, pushCommand, type Forge } from '../lib/runPatch'
+
+export function RunOutputs({ outputs }: Pick<StoredRun, 'outputs'>) {
+  const t = useT()
+  if (!outputs?.length) return null
+  return <section className="run-outputs" aria-label={t('run.outputs')}>
+    {outputs.map(({ name, downloadPath, inlinePath, previewPath, media, bytes }) => (
+      <figure key={downloadPath}>
+        {previewPath && <a className="rp-link" href={previewPath} target="_blank" rel="noreferrer">
+          <IconArrowUpRight />{t('projects.preview')}
+        </a>}
+        {media === 'image' && inlinePath && <a href={inlinePath} target="_blank" rel="noreferrer">
+          <img src={inlinePath} alt={name} loading="lazy" />
+        </a>}
+        {media === 'video' && inlinePath &&
+          <video aria-label={name} src={inlinePath} playsInline controls preload="metadata" />}
+        {media === 'audio' && inlinePath &&
+          <audio aria-label={name} src={inlinePath} controls preload="metadata" />}
+        <figcaption>
+          <a href={downloadPath} download={name} className="rp-link" aria-label={t('run.downloadOutput', { name })}>
+            <IconDownload /><span>{name}</span>
+          </a>
+          <small>{formatBytes(bytes)}</small>
+        </figcaption>
+      </figure>
+    ))}
+  </section>
+}
 
 export function Patch({ text }: { text: string }) {
   const t = useT()

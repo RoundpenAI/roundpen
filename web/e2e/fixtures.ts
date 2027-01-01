@@ -8,9 +8,9 @@ const cdpEndpoint = process.env.PLAYWRIGHT_CDP_ENDPOINT
 
 export const test = cdpEndpoint
   ? base.extend({
-      browser: async ({ playwright }, use) => {
+      browser: async ({ playwright }, provideBrowser) => {
         const browser = await playwright.chromium.connectOverCDP(cdpEndpoint)
-        await use(browser)
+        await provideBrowser(browser)
         await browser.close()
       },
     })

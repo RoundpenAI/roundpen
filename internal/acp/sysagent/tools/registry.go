@@ -34,6 +34,7 @@ type Tool struct {
 	Mutating    bool
 	// ApprovalGuard captures the target versions before asking the user,
 	// returning a check to run immediately before an approved call.
+	PrepareTarget func(context.Context, Actor, json.RawMessage) (string, func(context.Context) context.Context, error)
 	ApprovalGuard func(context.Context, Actor, json.RawMessage) (func(context.Context) error, error)
 	Call          func(ctx context.Context, actor Actor, args json.RawMessage) (string, error)
 }

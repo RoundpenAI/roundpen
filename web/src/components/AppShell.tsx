@@ -30,7 +30,10 @@ import { publicAsset } from '../lib/publicAsset'
 import { useT } from '../i18n'
 import { useUiPreference } from './SemiAppProvider'
 import { localizePermissionTitle } from '../lib/localizePermission'
+import { ticketSessionPath } from '../lib/assistTickets'
+import { SessionApproval } from './RunApproval'
 import { useAssistantLayout } from './AssistantLayout'
+import type { AssistTicket } from '../api'
 import {
   matchPrimaryMenu,
   readPrimaryCollapsed,
@@ -62,6 +65,10 @@ function faviconSrc() {
   return publicAsset('favicon.svg')
 }
 
+function revealProject(button: HTMLButtonElement | null) {
+  if (button) requestAnimationFrame(() => button.scrollIntoView({ block: 'nearest' }))
+}
+
 export function AppShell() {
   const auth = useAuth()
   const t = useT()
@@ -78,8 +85,10 @@ export function AppShell() {
   const [collapsed, setCollapsed] = useState(readPrimaryCollapsed)
   const [mobileOpen, setMobileOpen] = useState(false)
   const [inbox, setInbox] = useState(false)
+  const [reviewTicket, setReviewTicket] = useState<AssistTicket | null>(null)
   const active = matchPrimaryMenu(location.pathname)
   const menus = visiblePrimaryMenus(user?.role === 'admin')
+  const topProjects = projectList.filter(p => !p.parentKey && p.status === 'active')
 
   useEffect(() => {
     document.body.classList.add('chat-lock')
@@ -90,6 +99,20 @@ export function AppShell() {
     setMobileOpen(false)
     setInbox(false)
     navigate(to)
+  }
+
+  const openTicket = (ticket: AssistTicket) => {
+    setMobileOpen(false)
+    setInbox(false)
+    if (ticket.kind === 'permission' && ticket.sessionId) {
+      setReviewTicket(ticket)
+      return
+    }
+    if (ticket.kind === 'captcha' && ticket.sessionId && ticket.assistantId) {
+      go(`/a/${ticket.assistantId}/s/${ticket.sessionId}?browser=1`)
+      return
+    }
+    go(ticketSessionPath(ticket) ?? `/a/${ticket.assistantId}`)
   }
 
   const openRuns = () => {
@@ -166,13 +189,19 @@ export function AppShell() {
           onClick={() => go('/projects')}>
           <IconApps />{!compact && t('nav.projects')}
         </button>
-        {!compact && projectList.filter(p => !p.parentKey && (p.pinned || (p.runCount ?? 0) > 1))
-          .slice(0, 5).map(p => <button key={p.key} className="rp-nav-item rp-recent-project"
-            title={p.name + ' · ' + p.repoPath} aria-current={key === p.key ? 'page' : undefined}
-            onClick={() => go('/projects/' + p.key)}>
-            {p.pinned ? <span className="project-pin">★</span> : <IconFolder />}
-            <span className="rp-truncate">{p.name}</span>
-          </button>)}
+        {!compact && topProjects.length > 0 && (
+          <div className="rp-project-list">
+            {topProjects.map(p => (
+              <button key={p.key} className="rp-nav-item rp-recent-project"
+                ref={key === p.key ? revealProject : undefined}
+                title={p.name + ' · ' + p.repoPath} aria-current={key === p.key ? 'page' : undefined}
+                onClick={() => go('/projects/' + p.key)}>
+                {p.pinned ? <span className="project-pin">★</span> : <IconFolder />}
+                <span className="rp-truncate">{p.name}</span>
+              </button>
+            ))}
+          </div>
+        )}
       </div>
       <div className="rp-nav-group rp-assistants">
         {!compact && <div className="rp-nav-label">{t('nav.agents')}</div>}
@@ -296,22 +325,39 @@ export function AppShell() {
           <p className="rp-muted">{t('nav.noPending')}</p>
         )}
         {pending.map((ticket) => (
-          <button
-            className="rp-nav-item"
-            key={ticket.id}
-            onClick={() =>
-              go(
-                ticket.sessionId
-                  ? `/a/${ticket.assistantId}/s/${ticket.sessionId}`
-                  : `/a/${ticket.assistantId}`,
-              )
-            }
-          >
-            <span className="rp-truncate">{localizePermissionTitle(ticket.title, t)}</span>
-            <IconChevronRight />
-          </button>
+          <div className="rp-inbox-item" key={ticket.id}>
+            <button
+              className="rp-nav-item"
+              onClick={() => openTicket(ticket)}
+            >
+              <span className="rp-inbox-title">{localizePermissionTitle(ticket.title, t)}</span>
+            </button>
+            {ticket.kind === 'permission' && ticket.sessionId ? (
+              <button
+                type="button"
+                className="rp-primary"
+                aria-haspopup="dialog"
+                onClick={() => openTicket(ticket)}
+              >
+                {t('run.openApproval')}
+              </button>
+            ) : (
+              <IconChevronRight />
+            )}
+          </div>
         ))}
       </SideSheet>
+      {reviewTicket?.sessionId && (
+        <SessionApproval
+          key={reviewTicket.id}
+          sessionId={reviewTicket.sessionId}
+          ticketId={reviewTicket.id}
+          close={() => {
+            setReviewTicket(null)
+            void refreshPending()
+          }}
+        />
+      )}
       <div className="rp-shell-content">
         <div className="rp-mobile-bar">
           <button

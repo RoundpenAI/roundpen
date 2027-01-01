@@ -628,8 +628,8 @@ func (s *Store) CreateTask(ctx context.Context, userID, keyOrID string, in TaskI
 	if in.PlanDocKey != "" {
 		if err := tx.QueryRowContext(ctx, `
 			SELECT id FROM issue_docs
-			WHERE (id = $2 OR key = $2) AND issue_id = $3`,
-			userID, in.PlanDocKey, issueID).Scan(&planDocID); err != nil {
+			WHERE (id = $1 OR key = $1) AND issue_id = $2 AND kind = 'plan'`,
+			in.PlanDocKey, issueID).Scan(&planDocID); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return nil, ErrNotFound
 			}

@@ -107,16 +107,29 @@ func TestStore_IssueLifecycle(t *testing.T) {
 	}
 
 	// plan → triaged；任务开工 → running；全部完成 → verified
-	if _, err := st.WriteDoc(ctx, user, it.Key, DocInput{Kind: DocPlan, ContentMD: "# Plan", Status: DocCurrent}); err != nil {
+	plan, err := st.WriteDoc(ctx, user, it.Key, DocInput{Kind: DocPlan, ContentMD: "# Plan", Status: DocCurrent})
+	if err != nil {
 		t.Fatal(err)
 	}
 	got, _, _, _ = st.Get(ctx, user, it.Key)
 	if got.Status != StatusTriaged {
 		t.Fatalf("plan current must advance to triaged, got %s", got.Status)
 	}
-	tk, err := st.CreateTask(ctx, user, it.Key, TaskInput{Title: "加表", Position: 1})
+	other, err := st.Create(ctx, user, CreateInput{Title: "another issue"})
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, tc := range []struct{ key, doc string }{{other.Key, plan.Key}, {it.Key, doc2.Key}} {
+		if _, err := st.CreateTask(ctx, user, tc.key, TaskInput{Title: "wrong plan", PlanDocKey: tc.doc}); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("unrelated doc accepted: %v", err)
+		}
+	}
+	tk, err := st.CreateTask(ctx, user, it.Key, TaskInput{Title: "加表", Position: 1, PlanDocKey: plan.Key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tk.PlanDocID != plan.ID {
+		t.Fatal("missing plan link")
 	}
 	if !strings.HasPrefix(tk.Key, "TSK-") {
 		t.Fatalf("want TSK- key, got %q", tk.Key)

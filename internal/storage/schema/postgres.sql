@@ -124,12 +124,15 @@ CREATE TABLE IF NOT EXISTS llmgw_transactions (
     request_truncated           BOOLEAN NOT NULL DEFAULT false,
     response_truncated          BOOLEAN NOT NULL DEFAULT false,
     upstream_request_truncated  BOOLEAN NOT NULL DEFAULT false,
-    user_id                     TEXT NOT NULL DEFAULT '',
-    prompt_tokens               INTEGER NOT NULL DEFAULT 0,
-    completion_tokens           INTEGER NOT NULL DEFAULT 0,
-    total_tokens                INTEGER NOT NULL DEFAULT 0,
     created_at                  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Apply migration 0045 to existing transaction tables as well as new ones.
+ALTER TABLE llmgw_transactions
+    ADD COLUMN IF NOT EXISTS user_id TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS prompt_tokens INTEGER NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS completion_tokens INTEGER NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS total_tokens INTEGER NOT NULL DEFAULT 0;
 
 CREATE TABLE IF NOT EXISTS llmgw_free_usage (
     user_id             TEXT PRIMARY KEY,
@@ -1211,7 +1214,8 @@ BEGIN
         ON CONFLICT DO NOTHING;
         UPDATE agent_messages m SET run_id=r.id
         FROM legacy_run_rows l JOIN agent_runs r USING (session_id, ordinal)
-        WHERE m.id=l.id AND m.run_id IS NULL;
+        WHERE m.id=l.id AND m.run_id IS NULL
+          AND COALESCE(m.meta->>'type','') NOT IN ('routine_result','routine_misrouted');
     END IF;
 END;
 $backfill$;
@@ -1360,3 +1364,33 @@ CREATE INDEX IF NOT EXISTS agent_followup_time_idx ON agent_messages(created_at)
 CREATE INDEX IF NOT EXISTS assist_ticket_resolved_time_idx ON assist_tickets(resolved_at) WHERE resolved_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS routine_run_start_time_idx ON routine_runs(started_at) WHERE started_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS worker_session_time_idx ON agent_sessions(created_at) WHERE kind='worker';
+
+-- Match the runner's public answer boundary for pre-upgrade transcripts.
+-- A later follow-up supersedes earlier replies, including an empty one.
+UPDATE agent_runs r SET status = 'review'
+WHERE r.status = 'finished' AND (
+    SELECT a.content = '(no response)' OR btrim(a.content) = ''
+        OR a.meta->>'answerStart' = char_length(a.content)::text
+    FROM agent_messages a
+    WHERE a.run_id = r.id AND a.role = 'assistant' AND a.meta->>'type' = 'assistant'
+        AND a.created_at >= (SELECT max(u.created_at) FROM agent_messages u
+            WHERE u.run_id = r.id AND u.role = 'user' AND (u.id = r.id OR u.meta->>'type' = 'follow_up'))
+    ORDER BY a.created_at DESC, a.id DESC LIMIT 1
+);
+
+-- Existing schedules get a fresh attempt after the scheduler identity fix.
+ALTER TABLE routines ADD COLUMN IF NOT EXISTS consecutive_failures INTEGER NOT NULL DEFAULT 0;
+
+-- Preserve the text of verified historical deliveries, but stop treating
+-- them as answers in whichever chat happened to be most recently active.
+UPDATE agent_messages m
+SET role='event', run_id=NULL, meta=jsonb_build_object('routineKey',r.key,'routineRunKey',e.key,
+    'title',r.title,'status',e.status,'summary',e.summary,'type',
+    CASE WHEN r.created_by_session_id=m.session_id THEN 'routine_result' ELSE 'routine_misrouted' END)
+FROM routine_runs e JOIN routines r ON e.routine_id=r.id AND e.user_id=r.user_id
+JOIN agent_sessions s ON s.user_id=r.user_id AND s.assistant_id=e.assistant_id
+WHERE m.session_id=s.id AND m.role='assistant' AND m.meta IS NULL
+    AND m.content LIKE 'RTN-% RUN-%（%'
+    AND e.key=split_part(split_part(m.content,' ',2),'（',1)
+    AND m.created_at BETWEEN e.finished_at AND e.finished_at + interval '1 minute'
+    AND m.content=r.key||' '||e.key||'（'||e.status||'）：'||e.summary;

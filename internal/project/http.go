@@ -18,6 +18,7 @@ import (
 	"github.com/RoundpenAI/roundpen/internal/assistant"
 	"github.com/RoundpenAI/roundpen/internal/gitcred"
 	"github.com/RoundpenAI/roundpen/internal/httpx"
+	"github.com/RoundpenAI/roundpen/internal/preview"
 	"github.com/RoundpenAI/roundpen/internal/storage"
 	"github.com/RoundpenAI/roundpen/internal/workspace"
 	"github.com/google/uuid"
@@ -49,7 +50,6 @@ type IssueResolver interface {
 // DirSeeder best-effort creates projects/<slug>/ and Shared Context on disk,
 // and clones repoURL into that path when the tree has no .git yet.
 type DirSeeder interface {
-	EnsureProjectTree(ctx context.Context, userID, slug string) error
 	EnsureProjectRepo(ctx context.Context, userID, slug, repoURL string) error
 }
 
@@ -60,6 +60,8 @@ type GitCreds interface {
 
 // Handler serves /v1/projects.
 type Handler struct {
+	sites      preview.Sites
+	Workspace  func(context.Context, string) (string, error)
 	Summarize  func(context.Context, string, string) (string, error)
 	Store      *Store
 	Assistants Assistants
@@ -76,6 +78,9 @@ type Handler struct {
 
 // Mount registers project routes.
 func (h *Handler) Mount(mux *http.ServeMux) {
+	if h.Workspace != nil {
+		h.mountHosting(mux)
+	}
 	mux.HandleFunc("GET /v1/projects", h.list)
 	mux.HandleFunc("POST /v1/projects/{key}/run-session", h.runSession)
 	mux.HandleFunc("POST /v1/projects/{key}/merge", h.merge)
@@ -83,6 +88,7 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/projects", h.create)
 	mux.HandleFunc("GET /v1/projects/{key}", h.get)
 	mux.HandleFunc("PATCH /v1/projects/{key}", h.patch)
+	mux.HandleFunc("DELETE /v1/projects/{key}", h.deleteProject)
 	mux.HandleFunc("POST /v1/projects/{key}/ensure-session", h.ensureSession)
 	mux.HandleFunc("POST /v1/projects/{key}/ensure-repo", h.ensureRepo)
 	mux.HandleFunc("GET /v1/projects/{key}/workers", h.listWorkers)
@@ -206,6 +212,25 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"project": p})
+}
+
+func (h *Handler) deleteProject(w http.ResponseWriter, r *http.Request) {
+	user := auth.GetUser(r.Context())
+	if user == nil {
+		httpx.WriteErr(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	p, err := h.Store.Get(r.Context(), user.Username, r.PathValue("key"))
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	if err := h.Store.Delete(r.Context(), user.Username, p.ID); err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	h.sites.RevokeProject(user.Username, p.ID)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) patch(w http.ResponseWriter, r *http.Request) {
@@ -931,6 +956,8 @@ func writeStoreErr(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, ErrNotFound):
 		httpx.WriteErr(w, http.StatusNotFound, "project not found")
+	case errors.Is(err, ErrProjectBusy):
+		httpx.WriteErr(w, http.StatusConflict, err.Error())
 	case errors.Is(err, ErrSlugTaken):
 		httpx.WriteErr(w, http.StatusConflict, "project slug already exists")
 	case errors.Is(err, ErrSubNotFound):

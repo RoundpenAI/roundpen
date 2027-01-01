@@ -3,6 +3,7 @@ package manager
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -381,7 +382,7 @@ func (m *Manager) Start(ctx context.Context, sessionID, sandboxID string, provid
 			Profile:        opts.Project.Profile,
 			ProjectKey:     strings.TrimSpace(opts.Project.Key),
 			AssistantID:    assistantID,
-			Browser:        &tools.BrowserBinder{Hub: m.sys.BrowserHub, Slots: m.sys.BrowserSlots, SessionID: sessionID},
+			Browser:        &tools.BrowserBinder{Hub: m.sys.BrowserHub, Slots: m.sys.BrowserSlots, SessionID: sessionID, AssistantID: assistantID, Workspace: binder},
 			Agent:          binder,
 			ExpertRun:      m.expertRunner(),
 			ModelSourceOwn: m.sys.ModelSourceOwn,
@@ -679,6 +680,13 @@ func (m *Manager) PromptRun(ctx context.Context, sessionID, text, repo, executor
 	return m.prompt(ctx, sessionID, text, repo, executor, false)
 }
 
+type runIDKey struct{}
+
+// WithRunID carries the store-issued Run ID, never an ID from the prompt body.
+func WithRunID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, runIDKey{}, id)
+}
+
 type repositoryRulesKey struct{}
 
 // WithRepositoryRules scopes trusted project conventions to the next ACP prompt.
@@ -691,6 +699,7 @@ func (m *Manager) PromptReview(ctx context.Context, sid, text, executor string) 
 }
 
 func (m *Manager) prompt(ctx context.Context, sessionID, text, repo, executor string, review bool) (acp.StopReason, error) {
+	defer m.sys.BrowserHub.ReleaseAgent(sessionID)
 	rt, ok := m.Get(sessionID)
 	if !ok {
 		return "", fmt.Errorf("runtime not found")
@@ -722,6 +731,9 @@ func (m *Manager) prompt(ctx context.Context, sessionID, text, repo, executor st
 	}
 	if rt.Provider.Mode != "stdio" {
 		req.Meta = map[string]any{sysagent.PromptMetaRepositoryKey: repo, sysagent.PromptMetaExecutorKey: executor, sysagent.PromptMetaReviewKey: review}
+		if id, _ := ctx.Value(runIDKey{}).(string); id != "" && !review && rt.Provider.Mode == "sysadmin" {
+			req.Meta[sysagent.PromptMetaRunIDKey] = id
+		}
 		if rules, _ := ctx.Value(repositoryRulesKey{}).(string); rules != "" && !review && repo != "" && rt.Provider.Mode == "sysadmin" {
 			req.Meta[sysagent.PromptMetaRulesKey] = rules
 		}
@@ -754,4 +766,36 @@ func (m *Manager) restorePreamble(ctx context.Context, sessionID, current string
 		return ""
 	}
 	return sysagent.RestorePreamble(rows, current)
+}
+
+// InspectBrowser uses the normal tool gateway for both the user-supplied
+// target and the final observation. The reporting model has no tool access.
+func (m *Manager) InspectBrowser(ctx context.Context, rt *Runtime, target string, temporary bool) (browser.Snapshot, error) {
+	var snap browser.Snapshot
+	if rt == nil || rt.Profile != "browser-inspect" || rt.assistantID == "" || m.sys.PolicyFor == nil || m.sys.BrowserSlots == nil {
+		return snap, errors.New("浏览器检查不可用")
+	}
+	reg := tools.NewRegistry()
+	tools.RegisterBrowser(reg, &tools.BrowserBinder{Hub: m.sys.BrowserHub, Slots: m.sys.BrowserSlots, SessionID: rt.SessionID, AssistantID: rt.assistantID, Temporary: temporary})
+	gw := toolgw.New(reg)
+	invoke := func(name string, args json.RawMessage) toolgw.Result {
+		p := m.sys.PolicyFor(ctx, rt.actor.Username, rt.assistantID)
+		return gw.Invoke(ctx, toolgw.Call{Actor: rt.actor, AssistantID: rt.assistantID, SessionID: rt.SessionID, Name: name, Args: args, Policy: p})
+	}
+	args, _ := json.Marshal(map[string]string{"url": target})
+	if res := invoke("browser_explore", args); res.Err != nil {
+		return snap, res.Err
+	}
+	res := invoke("browser_snapshot", json.RawMessage("{}"))
+	if res.Err != nil {
+		return snap, res.Err
+	}
+	if err := json.Unmarshal([]byte(res.Content), &snap); err != nil {
+		return snap, err
+	}
+	p := m.sys.PolicyFor(ctx, rt.actor.Username, rt.assistantID)
+	if !policy.CheckNetwork(p, snap.URL).Allowed {
+		return browser.Snapshot{}, errors.New("跳转后的网页超出助手网络权限")
+	}
+	return snap, nil
 }

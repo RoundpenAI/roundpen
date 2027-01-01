@@ -3,10 +3,12 @@ package userenv
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/RoundpenAI/roundpen/internal/agentenv"
+	"github.com/RoundpenAI/roundpen/internal/backend"
 	"github.com/RoundpenAI/roundpen/internal/config"
 	"github.com/RoundpenAI/roundpen/internal/sandbox"
 	"github.com/RoundpenAI/roundpen/internal/storage"
@@ -196,6 +198,9 @@ func TestBrowserSlotEnvCarriesTokenAndLaunchArgs(t *testing.T) {
 	if env["MAX_CONCURRENT_SESSIONS"] != "3" {
 		t.Fatalf("MAX_CONCURRENT_SESSIONS = %q", env["MAX_CONCURRENT_SESSIONS"])
 	}
+	if env["TIMEOUT"] != "600000" {
+		t.Fatalf("TIMEOUT = %q", env["TIMEOUT"])
+	}
 	if env["CONNECTION_TIMEOUT"] != "600000" {
 		t.Fatalf("CONNECTION_TIMEOUT = %q", env["CONNECTION_TIMEOUT"])
 	}
@@ -280,6 +285,43 @@ func TestEnsureBrowserReplacesFailed(t *testing.T) {
 	}
 	if _, err := boxes.Get(ctx, "dead"); !errors.Is(err, sandbox.ErrNotFound) {
 		t.Fatalf("failed sandbox should be deleted: %v", err)
+	}
+}
+
+func TestEnsureBrowserReplacesOnlyMissingManagedContainer(t *testing.T) {
+	for _, tc := range []struct {
+		name, slot, owner string
+		rebuild           bool
+	}{
+		{"managed", SlotBrowser, "alice", true},
+		{"other slot", SlotAgent, "alice", false},
+		{"other user", SlotBrowser, "bob", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			boxes := &fakeSandboxes{connectErr: fmt.Errorf("connect start: %w", backend.ErrContainerMissing)}
+			svc := &Service{Store: &memSlots{}, Sandboxes: boxes}
+			old, err := svc.EnsureBrowser(ctx, "alice")
+			if err != nil {
+				t.Fatal(err)
+			}
+			sb := boxes.byID[old.Key]
+			sb.Status = sandbox.StatusStopped
+			sb.Metadata["slot"], sb.Metadata["userId"] = tc.slot, tc.owner
+			target, err := svc.EnsureBrowser(ctx, "alice")
+			if !tc.rebuild {
+				if !errors.Is(err, backend.ErrContainerMissing) || boxes.deletes != 0 || boxes.creates != 1 {
+					t.Fatalf("unexpected replacement: %v, creates=%d deletes=%d", err, boxes.creates, boxes.deletes)
+				}
+				return
+			}
+			if err != nil || target.Key == old.Key || boxes.deletes != 1 || boxes.creates != 2 {
+				t.Fatalf("missing browser not replaced: %+v, %v", target, err)
+			}
+			if again, err := svc.EnsureBrowser(ctx, "alice"); err != nil || again.Key != target.Key {
+				t.Fatalf("did not reuse replacement: %+v, %v", again, err)
+			}
+		})
 	}
 }
 

@@ -27,6 +27,10 @@ func (c *RoundpenHTTP) client() *http.Client {
 }
 
 func (c *RoundpenHTTP) do(ctx context.Context, actor Actor, method, path string, body any) (string, error) {
+	return c.doLimit(ctx, actor, method, path, body, 1<<20)
+}
+
+func (c *RoundpenHTTP) doLimit(ctx context.Context, actor Actor, method, path string, body any, limit int64) (string, error) {
 	base := strings.TrimRight(c.BaseURL, "/")
 	var rdr io.Reader
 	if body != nil {
@@ -51,7 +55,13 @@ func (c *RoundpenHTTP) do(ctx context.Context, actor Actor, method, path string,
 		return "", err
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode >= 400 {
+		limit = min(limit, 1<<20)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit))
+	if err != nil {
+		return "", err
+	}
 	if resp.StatusCode >= 400 {
 		return "", fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
 	}

@@ -102,8 +102,9 @@ function ProjectDetail({ projectKey: key }: { projectKey: string }) {
   const [newSecret, setNewSecret] = useState<string | null>(null)
   const [ci, setCi] = useState<ProjectCIStatus | null>(null)
   const [ciLoading, setCiLoading] = useState(false)
-  const [cloning, setCloning] = useState(false)
-  const [cloneError, setCloneError] = useState<string | null>(null)
+  const [panels, setPanels] = useState<string[]>([])
+  const showWorkers = panels.includes('issues') || panels.includes('workers')
+  const showSettings = panels.includes('settings')
 
   const loadWorkers = useCallback(async (projectKey: string) => {
     setWorkersLoading(true)
@@ -154,26 +155,6 @@ function ProjectDetail({ projectKey: key }: { projectKey: string }) {
     }
   }, [])
 
-  const runEnsureRepo = useCallback(
-    async (projectKey: string) => {
-      setCloning(true)
-      setCloneError(null)
-      try {
-        await projects.ensureRepo(projectKey)
-        setCloneError(null)
-        Toast.success(t('projects.repo.cloned'))
-      } catch (e: unknown) {
-        const message =
-          e instanceof Error ? e.message : t('projects.repo.cloneFailed')
-        setCloneError(message)
-        Toast.error(message)
-      } finally {
-        setCloning(false)
-      }
-    },
-    [t],
-  )
-
   const decideReview = async (decision: 'passed' | 'changes_requested') => {
     if (!project || !selectedReviewer) return
     setDeciding(true)
@@ -199,57 +180,36 @@ function ProjectDetail({ projectKey: key }: { projectKey: string }) {
     }
   }
 
+  function changePanels(next: string[]) {
+    if (!showWorkers && (next.includes('issues') || next.includes('workers'))) void loadWorkers(key)
+    if (!showSettings && next.includes('settings')) {
+      void loadSubscriptions(key)
+      void loadCI(key)
+    }
+    setPanels(next)
+  }
+
   // Refresh worker progress while anything is queued/running.
   useEffect(() => {
-    if (!project?.key) return
+    if (!showWorkers || !project?.key) return
     const live = workers.some(
       (w) => w.status === 'running' || w.status === 'queued',
     )
     if (!live) return
     const id = window.setInterval(() => void loadWorkers(project.key), 8_000)
     return () => window.clearInterval(id)
-  }, [project?.key, workers, loadWorkers])
+  }, [project?.key, workers, loadWorkers, showWorkers])
 
   useEffect(() => {
     let cancelled = false
     setLoading(true)
-    setCloneError(null)
     projects
       .get(key)
-      .then(async (res) => {
+      .then((res) => {
         if (cancelled) return
         setProject(res.project)
         setError(null)
         setSubRepo(res.project.repoUrl || '')
-        const sideLoads = res.project.automatic ? Promise.resolve() : Promise.all([
-          loadWorkers(res.project.key),
-          loadSubscriptions(res.project.key),
-          loadCI(res.project.key),
-        ])
-        if (
-          !res.project.automatic && res.project.status === 'active' &&
-          res.project.repoUrl?.trim()
-        ) {
-          // Initial ensure: avoid success toast on every page open.
-          setCloning(true)
-          setCloneError(null)
-          try {
-            await projects.ensureRepo(res.project.key)
-            if (!cancelled) setCloneError(null)
-          } catch (e: unknown) {
-            if (!cancelled) {
-              const message =
-                e instanceof Error ? e.message : t('projects.repo.cloneFailed')
-              setCloneError(message)
-              Toast.error(message)
-            }
-          } finally {
-            if (!cancelled) setCloning(false)
-          }
-        } else {
-          setCloning(false)
-        }
-        await sideLoads
       })
       .catch((e: unknown) => {
         if (cancelled) return
@@ -262,7 +222,7 @@ function ProjectDetail({ projectKey: key }: { projectKey: string }) {
     return () => {
       cancelled = true
     }
-  }, [key, t, loadWorkers, loadSubscriptions, loadCI])
+  }, [key, t])
 
   async function openCoordinator() {
     if (!project || opening) return
@@ -529,49 +489,6 @@ function ProjectDetail({ projectKey: key }: { projectKey: string }) {
 
       <ProjectRuns key={project.id} project={project} onChange={setProject} />
 
-      {cloning ? (
-        <Banner
-          type="info"
-          description={
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-              <Spin size="small" />
-              {t('projects.repo.cloning')}
-            </span>
-          }
-          closeIcon={null}
-          style={{ marginBottom: 16 }}
-        />
-      ) : null}
-      {cloneError ? (
-        <Banner
-          type="danger"
-          description={
-            <div
-              style={{
-                display: 'flex',
-                flexWrap: 'wrap',
-                alignItems: 'center',
-                gap: 12,
-              }}
-            >
-              <span style={{ flex: '1 1 12rem' }}>{cloneError}</span>
-              <Button
-                size="small"
-                theme="solid"
-                type="danger"
-                loading={cloning}
-                disabled={!project.repoUrl?.trim()}
-                onClick={() => void runEnsureRepo(project.key)}
-              >
-                {t('projects.repo.retry')}
-              </Button>
-            </div>
-          }
-          closeIcon={null}
-          style={{ marginBottom: 16 }}
-        />
-      ) : null}
-
       {project.automatic ? (
         <div className="project-actions">
           <Button loading={archiving} onClick={() => void toggleArchive()}>
@@ -579,7 +496,7 @@ function ProjectDetail({ projectKey: key }: { projectKey: string }) {
           </Button>
         </div>
       ) : (
-      <Collapse>
+      <Collapse lazyRender onChange={keys => changePanels(Array.isArray(keys) ? keys : keys ? [keys] : [])}>
         <Collapse.Panel header={t('projects.issues.title')} itemKey="issues">
         <Button
           theme="light"
@@ -761,7 +678,7 @@ function ProjectDetail({ projectKey: key }: { projectKey: string }) {
                       theme="borderless"
                       onClick={() => void openWorker(selectedReviewer)}
                     >
-                      {t('projects.openChat')}
+                      {t('projects.openReview')}
                     </Button>
                   ) : null}
                 </div>
@@ -770,10 +687,8 @@ function ProjectDetail({ projectKey: key }: { projectKey: string }) {
           ) : null}
 
           {project.status === 'active' ? (
-            <div style={{ marginTop: 20 }}>
-              <Typography.Title heading={6} style={{ marginBottom: 8 }}>
-                {t('projects.delegate.title')}
-              </Typography.Title>
+            <details style={{ marginTop: 20 }}>
+              <summary>{t('projects.delegate.title')}</summary>
               <Typography.Paragraph type="tertiary" style={{ marginBottom: 12 }}>
                 {t('projects.delegate.guide')}
               </Typography.Paragraph>
@@ -827,7 +742,7 @@ function ProjectDetail({ projectKey: key }: { projectKey: string }) {
                   </Button>
                 </div>
               </div>
-            </div>
+            </details>
           ) : null}
         </Collapse.Panel>
 

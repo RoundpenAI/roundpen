@@ -18,7 +18,7 @@ func TestSystemPromptForProfile(t *testing.T) {
 	}
 	for profile, needles := range cases {
 		got := systemPromptForProfile(profile)
-		for _, n := range needles {
+		for _, n := range append(needles, "color:green", "color:red", "> [!WARNING]\n> ") {
 			if !strings.Contains(got, n) {
 				t.Fatalf("profile %q missing %q", profile, n)
 			}

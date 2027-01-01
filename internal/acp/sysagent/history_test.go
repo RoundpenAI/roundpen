@@ -302,3 +302,44 @@ func TestExternalRunNotReplayed(t *testing.T) {
 		t.Fatalf("unexpected replay: %#v", got)
 	}
 }
+
+type oldHostingAdvice struct{}
+
+func (oldHostingAdvice) ListModelMessages(context.Context, string, int) ([]*agentsession.Message, error) {
+	return []*agentsession.Message{
+		{Role: "user", Content: "部署了吗"},
+		{Role: "assistant", Content: "需要你在发布主机上执行。"},
+		{Role: "user", Content: "先给我预览地址"},
+	}, nil
+}
+
+func TestSystemDeliveryInResumedProject(t *testing.T) {
+	const id = "e969171b-c927-4e64-a98b-3c74ab456203"
+	const preview = "/app/roundpen/v1/projects/PRJ-2/preview"
+	reg := tools.NewRegistry()
+	tools.RegisterSession(reg, tools.SessionSurface{Agent: &tools.AgentBinder{}, API: &tools.RoundpenHTTP{}, ProjectKey: "PRJ-2"})
+	calls := 0
+	reg.Register(tools.Tool{Name: "GetProjectHosting", Call: func(_ context.Context, actor tools.Actor, raw json.RawMessage) (string, error) {
+		calls++
+		if string(raw) != `{"projectKey":"PRJ-2"}` || actor.Username != "owner" {
+			t.Fatal("wrong project or owner")
+		}
+		return `{"projectKey":"PRJ-2","repoPath":"repos/chess","previewPath":"` + preview + `","script":true}`, nil
+	}})
+	a := New(Deps{Tools: reg, SessionID: "chat", ProjectKey: "PRJ-2", RepoPath: "repos/chess", Actor: tools.Actor{Username: "owner", APIKey: "test-key-only"}, History: oldHostingAdvice{}})
+	ctx := tools.WithOutputRun(t.Context(), id)
+	msgs := a.buildPromptMessages(ctx, "先给我预览地址", false)
+	for _, part := range []string{WorkflowGuide, VerificationGuide, planGuide, "GetProjectHosting", "CheckProjectRelease", "GetRunOutputs", "/workspace/outputs/" + id + "/", "does not authorize", "downloadPath"} {
+		if !strings.Contains(msgs[0].Content, part) {
+			t.Error("missing instruction", part)
+		}
+	}
+	if len(msgs) != 5 || !strings.Contains(msgs[3].Content, preview) || !msgs[3].referenceOnly || msgs[4].Content != "先给我预览地址" || strings.Contains(turnDigest(msgs), preview) {
+		t.Fatal("missing or mis-scoped live evidence", formatRoles(msgs))
+	}
+	a.buildPromptMessages(ctx, "unrelated isolated request", true)
+	a.buildPromptMessages(context.WithValue(ctx, runShellDirKey{}, "/workspace/repos/another"), "another checkout", false)
+	if calls != 1 {
+		t.Fatalf("unexpected lookup across isolation or worktree: %d", calls)
+	}
+}

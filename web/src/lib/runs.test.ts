@@ -72,7 +72,7 @@ test('only public answer text reaches the reply for a live or stored run', () =>
   ])
   for (const item of [live, stored]) {
     assert.equal(item.reply, answer)
-    assert.deepEqual(item.updates, [intro])
+    assert.deepEqual(item.work.entries.filter(e => e.type === 'progress').map(e => e.text), [intro])
     assert.equal(item.otherTools.length, 1)
     assert.equal(item.decisions.length, 0)
   }
@@ -83,18 +83,22 @@ test('only public answer text reaches the reply for a live or stored run', () =>
 
 test('missing or failed answers preserve the failure signal without showing placeholders', () => {
   const [empty] = collectRuns([
-    { ...row('user'), runStatus: 'finished' },
+    { ...row('user'), runStatus: 'review' },
     row('assistant', { type: 'assistant' }, '(no response)'),
   ])
   assert.equal(empty.state, 'review')
   assert.equal(empty.reply, undefined)
+  assert.equal(empty.issue?.reason, 'answerIncomplete')
+  // A partial transcript must not override the server's final state.
+  assert.equal(collectRuns([{ ...row('user'), runStatus: 'finished' }])[0].state, 'finished')
+  assert.equal(collectRuns([row('user'), row('assistant', {}, '(no response)')])[0].state, 'review')
   const [progress] = collectRuns([
-    { ...row('user'), runStatus: 'finished' },
+    { ...row('user'), runStatus: 'review' },
     row('assistant', { type: 'assistant', answerStart: 3 }, '检查中'),
   ])
   assert.equal(progress.state, 'review')
   assert.equal(progress.reply, undefined)
-  assert.deepEqual(progress.updates, ['检查中'])
+  assert.deepEqual(progress.work.entries.filter(e => e.type === 'progress').map(e => e.text), ['检查中'])
   const [failed] = collectRuns([
     row('user'), row('assistant', { type: 'agent_message' }, 'partial'),
     row('event', { type: 'error' }, 'upstream error'),
@@ -102,7 +106,7 @@ test('missing or failed answers preserve the failure signal without showing plac
   assert.equal(failed.state, 'failed')
   assert.equal(failed.error, 'upstream error')
   assert.equal(failed.reply, undefined)
-  assert.deepEqual(failed.updates, ['partial'])
+  assert.deepEqual(failed.work.entries.filter(e => e.type === 'progress').map(e => e.text), ['partial'])
 })
 
 test('replying to an older Run keeps its prompt, previous answer and audit trail under one number', () => {
@@ -173,7 +177,7 @@ test('steering, plan events and patch results stay inside one Run', () => {
     row('assistant'),
   ])
   assert.equal(runs.length, 1)
-  assert.deepEqual(runs[0].steers, ['skip docs'])
+  assert.deepEqual(runs[0].work.entries.filter(e => e.type === 'steer').map(e => e.text), ['skip docs'])
   assert.equal(runs[0].plan[0].content, 'scan')
   assert.deepEqual([...runs[0].files.keys()], ['demo/a', 'demo/b', 'demo/c'])
 })
@@ -190,4 +194,23 @@ test('only identical reruns recover failed commands, edits mark earlier checks s
   assert.equal(run.commands[0].recovered, true)
   assert.equal(run.commands[1].stale, true)
   assert.equal(run.failures, 0)
+})
+
+test('ordered public work is identical live and after reload, grouped within each turn', () => {
+  const command = (id: string, progress?: string) => ({ ...row('tool', { title: 'Bash', status: 'completed', progress, input: { command: id } }), id })
+  const prompt = { ...row('user'), runId: 'r' }
+  const intro = '先检查 🔍'
+  const again = '再验证'
+  const message = (s: string) => row('assistant', { type: 'agent_message' }, s)
+  const live = collectRuns([prompt, message(intro), command('one'), command('two'),
+    row('assistant', { type: 'reasoning' }, 'hidden'), message(again), command('three'), row('assistant', {}, '完成')])[0]
+  const [history] = collectRuns([prompt, command('one', intro), command('two'), command('three', again),
+    row('assistant', { answerStart: Array.from(intro + again).length }, intro + again + '完成'),
+    { ...row('user', { type: 'follow_up' }), runId: 'r' }, command('four')])
+  assert.equal(history.followUps[0].priorReply, live.reply)
+  assert.deepEqual(history.followUps[0].priorWork, live.work)
+  assert.deepEqual(live.work.entries.map(e => e.type === 'commands' ? e.commands.map(c => c.command) :
+    e.type === 'progress' ? e.text : e.type), [intro, ['one','two'], again, ['three']])
+  assert.equal(history.work.entries.length, 1)
+  assert.equal(history.work.entries[0].type, 'commands')
 })

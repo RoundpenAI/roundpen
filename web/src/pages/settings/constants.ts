@@ -21,37 +21,6 @@ export const emptySettings: AppSettings = {
   suggestedPrompts: { global: [], byKind: {} },
 }
 
-export type AutoModeListKey = 'environment' | 'allow' | 'softDeny' | 'hardDeny'
-
-export const AUTOMODE_DEFAULTS_TOKEN = '$defaults'
-
-export const AUTOMODE_LISTS: {
-  key: AutoModeListKey
-  labelKey: MessageKey
-  hintKey: MessageKey
-}[] = [
-  {
-    key: 'environment',
-    labelKey: 'settings.automode.environment',
-    hintKey: 'settings.automode.environmentHint',
-  },
-  {
-    key: 'allow',
-    labelKey: 'settings.automode.allow',
-    hintKey: 'settings.automode.allowHint',
-  },
-  {
-    key: 'softDeny',
-    labelKey: 'settings.automode.softDeny',
-    hintKey: 'settings.automode.softDenyHint',
-  },
-  {
-    key: 'hardDeny',
-    labelKey: 'settings.automode.hardDeny',
-    hintKey: 'settings.automode.hardDenyHint',
-  },
-]
-
 export const SANDBOX_TTL_OPTIONS: { value: number; labelKey: MessageKey }[] = [
   { value: 600, labelKey: 'settings.ttl.10m' },
   { value: 900, labelKey: 'settings.ttl.15m' },

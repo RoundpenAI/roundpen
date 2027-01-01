@@ -33,6 +33,7 @@ type preparedCall struct {
 	ready           bool // true → invoke; false → result/status already set
 	parallelSafe    bool
 	guard           func(context.Context) error
+	bindTarget      func(context.Context) context.Context
 	skillAfterAllow bool // count toward skillInvocations when invoke succeeds
 }
 
@@ -214,6 +215,9 @@ func (a *Agent) prepareToolCall(
 	}
 	tool, ok := a.deps.Tools.Get(name)
 	title := name
+	if strings.HasPrefix(name, "browser_") {
+		argsObj = tools.BrowserInputForDisplay(name, args)
+	}
 	if err := a.conn.SessionUpdate(ctx, acp.SessionNotification{
 		SessionId: acp.SessionId(sid),
 		Update: acp.StartToolCall(
@@ -249,8 +253,8 @@ func (a *Agent) prepareToolCall(
 	autoDenied := false
 	autoDenyReason := ""
 	if !blockedByPlanMode && mutating {
-		if decided, ok := a.toolPermCached(sid, name); ok {
-			allowed = decided
+		if decided, cached := promptGrants(ctx).lookup(name, args); cached && !decided {
+			allowed = false
 		} else {
 			mode := a.permMode(sid)
 			req := automode.Request{
@@ -269,7 +273,31 @@ func (a *Agent) prepareToolCall(
 				out.guard = guard
 			}
 			switch {
-			case mode == automode.ModeAll || approvedRepeat(ctx, name, args) ||
+			case strings.HasPrefix(name, "browser_") && automode.RequiresConfirm(name):
+				if v, blocked := automode.PreCheck(req); blocked {
+					allowed = false
+					autoDenied = true
+					autoDenyReason = formatAutoReason(v)
+					out.autoVerdict = v
+				} else {
+					var err error
+					if tool.PrepareTarget != nil {
+						var label string
+						label, out.bindTarget, err = tool.PrepareTarget(ctx, a.deps.Actor, args)
+						if err != nil {
+							out.status = acp.ToolCallStatusFailed
+							out.result = tools.FormatToolError(err)
+							return out, nil
+						}
+						title += " · " + label
+					}
+					allowed, err = a.askToolPermission(ctx, sid, tc.ID, name, title, automode.Verdict{Rule: "browser_once", Reason: "请在浏览器预览核对目标，页面操作可能提交表单或更改账号数据"}, args)
+					if err != nil {
+						return preparedCall{}, err
+					}
+				}
+				// A Run grant skips the prompt, never the mandatory precheck.
+			case cached || mode == automode.ModeAll ||
 				(mode == automode.ModeEdit && automode.IsWorkspaceEdit(name, "")):
 				if v, ok := automode.PreCheck(req); ok {
 					allowed = false
@@ -380,7 +408,7 @@ func (a *Agent) finishOne(
 		return recs, messages, err
 	}
 	messages = appendVisionAware(messages, prep.tc.ID, prep.name, prep.result)
-	recs = append(recs, toolCallRec{name: prep.name, args: string(prep.args), result: prep.result})
+	recs = append(recs, toolCallRec{name: prep.name, args: string(tools.BrowserInputForDisplay(prep.name, prep.args)), result: prep.result, failed: prep.status != acp.ToolCallStatusCompleted})
 	return recs, messages, nil
 }
 
@@ -478,7 +506,7 @@ func (a *Agent) finishWave(
 			*skillInvocations++
 		}
 		messages = appendVisionAware(messages, p.tc.ID, p.name, out.result)
-		recs = append(recs, toolCallRec{name: p.name, args: string(p.args), result: out.result})
+		recs = append(recs, toolCallRec{name: p.name, args: string(tools.BrowserInputForDisplay(p.name, p.args)), result: out.result, failed: out.status != acp.ToolCallStatusCompleted})
 	}
 	return recs, messages, nil
 }
@@ -496,6 +524,9 @@ func (a *Agent) invokePrepared(ctx context.Context, sid string, prep preparedCal
 		}}
 	}
 	toolCtx := tools.WithSteerWatch(tools.WithInteractor(ctx, si), a.sessionSteer(sid))
+	if prep.bindTarget != nil {
+		toolCtx = prep.bindTarget(toolCtx)
+	}
 	inv := a.deps.Gateway.Invoke(toolCtx, toolgw.Call{
 		Actor:       a.deps.Actor,
 		SessionID:   a.deps.SessionID,
